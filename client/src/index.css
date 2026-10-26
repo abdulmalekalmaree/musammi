@@ -1,0 +1,144 @@
+@font-face {
+  font-family: 'Warsh';
+  src: url('/warsh.10.woff2') format('woff2');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --bg-primary: #071518;
+  --bg-secondary: #0f2327;
+  --bg-card: #152d32;
+  --bg-card-hover: #1b383f;
+  --text-primary: #e6f0f2;
+  --text-secondary: #8faab0;
+  --text-muted: #57757c;
+  --gold-primary: #d4a73b;
+  --gold-glow: #f0c355;
+  --accent-red: #e05252;
+  --accent-green: #2eb872;
+  --accent-blue: #3b82f6;
+  --border-color: #1f3f47;
+  --font-arabic: 'Tajawal', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-quran: 'Warsh', 'Amiri', serif;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body {
+  height: 100%;
+  width: 100%;
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-arabic);
+  line-height: 1.8;
+  letter-spacing: normal;
+  direction: rtl;
+  text-align: start;
+  overflow-x: hidden;
+}
+
+#root {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.font-warsh {
+  font-family: var(--font-quran) !important;
+  line-height: 2.2 !important;
+  word-spacing: 4px;
+}
+
+/* Glassmorphism & Custom Elements */
+.glass-panel {
+  background: rgba(15, 35, 39, 0.75);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border-color);
+}
+
+.glow-gold {
+  box-shadow: 0 0 25px rgba(212, 167, 59, 0.25);
+}
+
+.glow-red {
+  box-shadow: 0 0 25px rgba(224, 82, 82, 0.4);
+}
+
+/* Button & Touch Target Polish */
+button, select, input {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background: linear-gradient(135deg, #d4a73b 0%, #b8861e 100%);
+  color: #071518;
+  font-weight: 700;
+  border-radius: 14px;
+  padding: 0.9rem 1.6rem;
+  min-height: 52px;
+  border: none;
+  cursor: pointer;
+  transition: transform 0.15s ease, filter 0.15s ease;
+  user-select: none;
+}
+
+.btn-primary:active {
+  transform: scale(0.97);
+  filter: brightness(0.9);
+}
+
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  padding: 0.8rem 1.4rem;
+  min-height: 48px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.btn-secondary:active {
+  background: var(--bg-card-hover);
+}
+
+/* Audio wave pulse */
+@keyframes micPulse {
+  0% { transform: scale(1); opacity: 0.8; }
+  50% { transform: scale(1.15); opacity: 0.4; }
+  100% { transform: scale(1); opacity: 0.8; }
+}
+
+.mic-active {
+  animation: micPulse 1.8s infinite ease-in-out;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--bg-primary);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-color);
+  border-radius: 3px;
+}

@@ -1,0 +1,17 @@
+{
+  "name": "حفظ ورش — التسميع الذكي المباشر",
+  "short_name": "حفظ ورش",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1315",
+  "theme_color": "#0d1b1e",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
