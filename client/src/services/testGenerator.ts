@@ -4,7 +4,6 @@ import {
   loadMutashabihatData,
   getSurahByNo,
 } from './quranData';
-import { toArabicIndic } from '../utils/arabic';
 
 export type QuestionType =
   | 'continue_ayah' // (a) continue from start of ayah for N ayat
@@ -157,7 +156,7 @@ export async function generateTestExam(options: {
             ayahNo: juzFirstAyah.a,
             pageNo: juzFirstAyah.p,
             juzNo: juzFirstAyah.j,
-            cueText: `افتتاح الجزء ${toArabicIndic(juzFirstAyah.j)} (سورة ${sMeta?.name_ar})`,
+            cueText: `افتتاح الجزء ${juzFirstAyah.j} (سورة ${sMeta?.name_ar})`,
             expectedText: nextAyat.map((a) => a.t).join(' '),
             expectedAyatList: nextAyat,
           };

@@ -1,7 +1,5 @@
-const CACHE_NAME = 'hifz-warsh-v1';
-const ASSETS_TO_CACHE = [
-  '/',
-  '/index.html',
+const CACHE_NAME = 'hifz-warsh-v2';
+const STATIC_DATA_ASSETS = [
   '/manifest.json',
   '/icon.svg',
   '/warsh.10.woff2',
@@ -13,7 +11,7 @@ const ASSETS_TO_CACHE = [
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(ASSETS_TO_CACHE);
+      return cache.addAll(STATIC_DATA_ASSETS);
     })
   );
   self.skipWaiting();
@@ -33,13 +31,17 @@ self.addEventListener('activate', (e) => {
 });
 
 self.addEventListener('fetch', (e) => {
-  // Pass WebSocket and API requests straight through
-  if (e.request.url.includes('/api/') || e.request.url.startsWith('ws')) {
+  const url = e.request.url;
+
+  // Never cache API calls, WebSockets, or HTML documents (index.html)
+  if (url.includes('/api/') || url.startsWith('ws') || e.request.mode === 'navigate') {
     return;
   }
+
+  // Cache-first for large static Quran data and fonts
   e.respondWith(
-    caches.match(e.request).then((res) => {
-      return res || fetch(e.request);
+    caches.match(e.request).then((cached) => {
+      return cached || fetch(e.request);
     })
   );
 });

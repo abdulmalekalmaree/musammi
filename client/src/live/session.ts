@@ -1,0 +1,521 @@
+// The whole live session: mic → Gemini Live → speaker, like the Gemini Live app, tuned for recitation.
+//
+// Turn-taking (verified against gemini-3.8-live in test/live_check.ts):
+// - Automatic VAD drops melodic recitation, so turns are driven manually at the reciter's pauses.
+// - After activityEnd the next activityStart must wait until the model has answered
+//   (generationComplete), or ~1.5 s of no output (it chose silence); a start sent earlier is either
+//   dropped or cancels the answer. Audio recorded meanwhile is held and flushed after the start.
+// - After a tool call (open_mushaf, exam_question) the spoken answer («تفضّل») comes in a later
+//   generation, so the stretch stays closed until a generation with audio completes (or 8 s).
+// - A stretch ends at a short pause while reciting and at a longer one while talking, so talking is not
+//   cut mid-sentence. The transcript only arrives when a stretch closes, so the mode comes from the last
+//   stretch (did it follow the mushaf?), and open_mushaf switches to reciting right away.
+
+import { PauseSegmenter } from './pauses';
+import { formatReference, PositionTracker, rangeFrom, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
+import { riwayaBrief } from './prompt';
+import { riwayaOf, type RiwayaKey } from './riwayat';
+
+/** The mushaf of one riwaya, as the session needs it. */
+export interface MushafData {
+  key: RiwayaKey;
+  quran: Ayah[];
+  surahs: SurahInfo[];
+  diffs: HafsDiffs;
+  toHafs: Record<string, number>;
+}
+
+export type SessionState = 'connecting' | 'listening' | 'reconnecting' | 'closed';
+
+export interface ShownCard {
+  title: string;
+  text: string; // Warsh text
+}
+
+export interface SessionEvents {
+  onState: (s: SessionState, detail?: string) => void;
+  onYou: (text: string, done: boolean) => void; // live transcript of the current stretch
+  onTeacher: (text: string) => void; // what the teacher said (one turn)
+  onSpeaking: (on: boolean) => void;
+  onLevel: (level: number) => void;
+  onPosition: (label: string) => void;
+  onCard: (card: ShownCard) => void;
+  onReciting: (where: { s: number; a: number }) => void;
+  onPrayer: (on: boolean) => void;
+}
+
+export interface SessionDeps {
+  getToken: (resumeHandle: string | null, riwaya: RiwayaKey) => Promise<{ token: string; model: string }>;
+  mushaf: MushafData;
+  switchRiwaya: (key: RiwayaKey) => Promise<MushafData>; // loads it and updates the screen
+  fromHafs: (surah: number, ayah: number) => Promise<{ s: number; a: number } | null>; // Kufi number → this riwaya
+  pastSessions: () => string;
+  tafsir: (hafsId: number, book?: string) => Promise<Record<string, unknown>>;
+  library: (book: string, query: string) => Promise<Record<string, unknown>>;
+  nextExamQuestion: (opts: { surah?: number; juz?: number }) => Promise<{ n: number; title: string; cue: string; question: string; expected: string }>;
+}
+
+const WS_BASE = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.';
+const ARABIC = /[ء-ي]/;
+const QUOTA = /quota|RESOURCE_EXHAUSTED|rate.?limit|exceeded/i;
+const QUOTA_MSG = 'انتهت الحصة المجانية من Gemini لهذا اليوم. تتجدّد غداً إن شاء الله.';
+const IDLE_MS = 3 * 60 * 1000; // no recitation and no reply from the teacher for this long → end (saves the quota)
+const PRAYER_IDLE_MS = 20 * 60 * 1000; // sujud, tashahhud and du'a are long silences
+const LAPSE_MS = 3500; // in salat: silence inside an ayah this long → the teacher is told, and may give the fath
+const IDLE_MSG = 'انتهت الجلسة تلقائياً بعد 3 دقائق دون تلاوة أو حوار، توفيراً للحصة.';
+const VOICE_GAIN = 0.8;
+const SOFT_GAIN = 0.45; // «أعِد»، «أحسنت»: a quiet word over the recitation
+
+// The model sometimes "says" placeholders instead of staying silent: <no speech>, {pause}, <!-- … -->, ___
+export function cleanSpoken(text: string): string {
+  const t = text
+    .replace(/<!--[\s\S]*?-->|<[^>]*>|\{[^}]*\}/g, ' ')
+    .replace(/[_\-—–​]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return ARABIC.test(t) ? t : '';
+}
+
+const WORKLET = `
+class Tap extends AudioWorkletProcessor {
+  constructor() { super(); this.buf = new Float32Array(1600); this.n = 0; }
+  process(inputs) {
+    const ch = inputs[0][0];
+    if (ch) for (let i = 0; i < ch.length; i++) {
+      this.buf[this.n++] = ch[i];
+      if (this.n === 1600) { this.port.postMessage(this.buf.slice(0)); this.n = 0; }
+    }
+    return true;
+  }
+}
+registerProcessor('tap', Tap);`;
+
+function toBase64(bytes: Uint8Array): string {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+export class RecitationSession {
+  private ws: WebSocket | null = null;
+  private resumeHandle: string | null = null;
+  private stopped = false;
+  private ready = false;
+
+  private micCtx: AudioContext | null = null;
+  private outCtx: AudioContext | null = null;
+  private stream: MediaStream | null = null;
+  private playing: AudioBufferSourceNode[] = [];
+  private playEnd = 0;
+  private wakeLock: { release: () => Promise<void> } | null = null;
+
+  private seg = new PauseSegmenter();
+  private tracker = new PositionTracker();
+  private lastRecitedAt = 0; // last time the live transcript matched the mushaf text
+  private reciting = false; // the last stretch followed the mushaf (or a place was just opened)
+  private lastActiveAt = 0; // recitation or a spoken reply; silence and background voices do not count
+  private praying = false;
+  private lapseSent = false; // one nudge per stop
+  private closing = false;
+  private held: string[] = [];
+  private idleTimer: ReturnType<typeof setTimeout> | undefined;
+  private hardTimer: ReturnType<typeof setTimeout> | undefined;
+  private voicedRunMs = 0;
+  private afterTool = false; // a tool call's answer («تفضّل») comes in a later generation
+  private toolPending = false; // a tool is running: the turn must stay closed
+  private genHadAudio = false;
+  private turnGain: GainNode | null = null;
+
+  private you = '';
+  private teacher = '';
+  private voiced = false; // this turn has real Arabic words (not a silent <no speech> clip)
+  private pending: string[] = []; // audio held until we know the turn is voiced
+  private current: { s: number; a: number } | null = null;
+
+  constructor(private deps: SessionDeps, private ev: SessionEvents) {}
+
+  /** Call from a user gesture (tap): audio contexts must be created/resumed inside it. */
+  async start() {
+    this.stopped = false;
+    this.lastActiveAt = Date.now();
+    this.ev.onState('connecting');
+    this.outCtx = new AudioContext({ sampleRate: 24000 });
+    this.micCtx = new AudioContext({ sampleRate: 16000 });
+    // Without a user gesture (auto-start) the browser may keep audio suspended: give up rather than hang.
+    await Promise.race([Promise.all([this.outCtx.resume(), this.micCtx.resume()]), new Promise((r) => setTimeout(r, 1500))]);
+    if (this.outCtx.state !== 'running') throw new Error('اضغط الدائرة للبدء');
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
+    await this.micCtx.audioWorklet.addModule(url);
+    URL.revokeObjectURL(url);
+    const tap = new AudioWorkletNode(this.micCtx, 'tap');
+    tap.port.onmessage = (e: MessageEvent<Float32Array>) => this.onMic(e.data);
+    this.micCtx.createMediaStreamSource(this.stream).connect(tap);
+    try {
+      this.wakeLock = await (navigator as any).wakeLock?.request('screen');
+    } catch {
+      /* not critical */
+    }
+    await this.connect();
+  }
+
+  stop() {
+    this.stopped = true;
+    this.ready = false;
+    clearTimeout(this.idleTimer);
+    clearTimeout(this.hardTimer);
+    if (this.ws) {
+      this.ws.onclose = null;
+      this.ws.close(1000);
+    }
+    this.ws = null;
+    this.stopPlayback();
+    this.stream?.getTracks().forEach((t) => t.stop());
+    this.micCtx?.close();
+    this.outCtx?.close();
+    this.micCtx = this.outCtx = null;
+    this.wakeLock?.release().catch(() => {});
+    this.wakeLock = null;
+    this.ev.onState('closed');
+  }
+
+  // ── connection ─────────────────────────────────────────────────────────
+  private async connect(): Promise<void> {
+    const { token, model } = await this.deps.getToken(this.resumeHandle, this.deps.mushaf.key);
+    await new Promise<void>((resolve, reject) => {
+      const ws = new WebSocket(WS_BASE + 'BidiGenerateContentConstrained?access_token=' + encodeURIComponent(token));
+      ws.binaryType = 'arraybuffer';
+      this.ws = ws;
+      let settled = false;
+      // The whole setup (prompt, tools, manual turns, transcription, resumption) is locked into the token.
+      ws.onopen = () => this.send({ setup: { model } });
+      ws.onmessage = (e) => {
+        const msg = JSON.parse(typeof e.data === 'string' ? e.data : new TextDecoder().decode(e.data));
+        if (msg.setupComplete !== undefined && !settled) {
+          settled = true;
+          this.ready = true;
+          this.ev.onState('listening');
+          // Open the first stretch (or resume after a reconnect, flushing what was held).
+          this.closing = true;
+          this.reopen();
+          resolve();
+          return;
+        }
+        this.handle(msg);
+      };
+      ws.onerror = () => {
+        if (!settled) {
+          settled = true;
+          reject(new Error('تعذّر الاتصال بخدمة Gemini Live'));
+        }
+      };
+      ws.onclose = (e) => {
+        this.ready = false;
+        if (!settled) {
+          settled = true;
+          reject(new Error(e.reason || `انقطع الاتصال (${e.code})`));
+          return;
+        }
+        if (!this.stopped) this.reconnect(e.reason || `code ${e.code}`);
+      };
+    });
+  }
+
+  private async reconnect(why: string) {
+    if (this.stopped) return;
+    if (QUOTA.test(why)) {
+      this.stop();
+      this.ev.onState('closed', QUOTA_MSG);
+      return;
+    }
+    this.ev.onState('reconnecting', why);
+    this.closing = true; // hold the mic audio until the new connection is up
+    for (let i = 0; i < 5 && !this.stopped; i++) {
+      try {
+        await this.connect();
+        return;
+      } catch {
+        await new Promise((r) => setTimeout(r, 1000 * (i + 1)));
+      }
+    }
+    if (!this.stopped) {
+      this.stop();
+      this.ev.onState('closed', QUOTA.test(why) ? QUOTA_MSG : 'تعذّر استئناف الجلسة');
+    }
+  }
+
+  private send(obj: unknown) {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(obj));
+  }
+
+  // ── mic & turns ────────────────────────────────────────────────────────
+  private onMic(f32: Float32Array) {
+    const pcm = new Int16Array(f32.length);
+    for (let i = 0; i < f32.length; i++) pcm[i] = Math.max(-1, Math.min(1, f32[i])) * 0x7fff;
+    const data = toBase64(new Uint8Array(pcm.buffer));
+    const now = Date.now();
+    if (this.ready && now - Math.max(this.lastActiveAt, this.lastRecitedAt) > (this.praying ? PRAYER_IDLE_MS : IDLE_MS)) {
+      this.stop();
+      this.ev.onState('closed', IDLE_MSG);
+      return;
+    }
+    this.seg.talking = !this.reciting;
+    const cut = this.seg.feed(pcm);
+    this.ev.onLevel(this.seg.level);
+
+    // Client-side barge-in for long answers only: a one-word «أعد» must play over the recitation.
+    this.voicedRunMs = this.seg.speaking ? this.voicedRunMs + 100 : 0;
+    if (this.voicedRunMs >= 500 && this.outCtx && this.playEnd - this.outCtx.currentTime > 1) this.stopPlayback();
+
+    if (!this.ready || this.closing) {
+      this.held.push(data);
+      if (this.held.length > 150) this.held.shift(); // keep at most ~15 s
+      return;
+    }
+    this.send({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data } } });
+    if (this.seg.speaking) this.lapseSent = false;
+    // In salat the reciter cannot ask for help: a long stop inside an ayah is reported as a turn of its own.
+    if (this.praying && !this.lapseSent && this.seg.silentMs >= LAPSE_MS && this.tracker.midAyah() && now - this.lastRecitedAt < 15000) {
+      this.lapseSent = true;
+      this.send({ realtimeInput: { activityEnd: {} } });
+      this.send({ realtimeInput: { text: '(توقّف المصلي وسط الآية)' } });
+      this.closing = true;
+      this.finishYou();
+      clearTimeout(this.hardTimer);
+      this.hardTimer = setTimeout(() => this.reopen(), 5000);
+      return;
+    }
+    if (cut) {
+      this.send({ realtimeInput: { activityEnd: {} } });
+      this.closing = true;
+      this.finishYou();
+      clearTimeout(this.hardTimer);
+      this.hardTimer = setTimeout(() => this.reopen(), 5000);
+    }
+  }
+
+  private reopen() {
+    if (!this.closing || !this.ready || this.toolPending) return;
+    clearTimeout(this.idleTimer);
+    clearTimeout(this.hardTimer);
+    this.closing = false;
+    this.send({ realtimeInput: { activityStart: {} } });
+    for (const data of this.held) this.send({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data } } });
+    this.held = [];
+  }
+
+  private finishYou() {
+    if (this.you) this.ev.onYou(this.you, true);
+    this.you = '';
+  }
+
+  // ── server messages ────────────────────────────────────────────────────
+  private handle(msg: any) {
+    if (msg.sessionResumptionUpdate?.resumable && msg.sessionResumptionUpdate.newHandle) {
+      this.resumeHandle = msg.sessionResumptionUpdate.newHandle;
+    }
+    if (msg.goAway) {
+      const old = this.ws;
+      if (old) {
+        old.onclose = null;
+        old.close();
+      }
+      this.ready = false;
+      this.reconnect('goAway');
+      return;
+    }
+    if (msg.voiceActivity?.type === 'ACTIVITY_END' && this.closing) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = setTimeout(() => this.reopen(), 1500);
+    }
+    if (msg.toolCall?.functionCalls) {
+      // a lookup can take seconds: no timer may reopen the turn (that would cancel the answer)
+      this.afterTool = true;
+      this.toolPending = true;
+      clearTimeout(this.idleTimer);
+      clearTimeout(this.hardTimer);
+      this.onTools(msg.toolCall.functionCalls);
+    }
+
+    const sc = msg.serverContent;
+    if (!sc) return;
+    if (sc.inputTranscription?.text) {
+      const t: string = sc.inputTranscription.text;
+      if (ARABIC.test(t)) {
+        if (this.tracker.feed(t + ' ')) {
+          this.lastRecitedAt = Date.now();
+          this.reciting = true;
+        } else if (t.trim().split(/\s+/).length >= 2) this.reciting = false;
+        if (this.tracker.skipped) this.reportSkip(this.tracker.skipped);
+        this.you += t;
+        this.ev.onYou(this.you.trim(), false);
+      }
+    }
+    for (const part of sc.modelTurn?.parts ?? []) {
+      if (part.inlineData?.data) {
+        clearTimeout(this.idleTimer);
+        this.genHadAudio = true;
+        if (this.voiced) this.play(part.inlineData.data);
+        else this.pending.push(part.inlineData.data);
+      }
+    }
+    if (sc.outputTranscription?.text) {
+      this.teacher += sc.outputTranscription.text;
+      // a reply that turns out longer than a remark goes back to the normal level
+      if (this.voiced && this.turnGain && this.outCtx && cleanSpoken(this.teacher).split(/\s+/).length > 3)
+        this.turnGain.gain.setTargetAtTime(VOICE_GAIN, this.outCtx.currentTime, 0.3);
+      if (!this.voiced && cleanSpoken(this.teacher)) {
+        this.voiced = true;
+        this.lastActiveAt = Date.now();
+        this.startTurnAudio(cleanSpoken(this.teacher));
+        this.pending.forEach((d) => this.play(d));
+        this.pending = [];
+      }
+    }
+    if (sc.generationComplete || sc.turnComplete) {
+      const said = cleanSpoken(this.teacher);
+      if (said) this.ev.onTeacher(said);
+      this.teacher = '';
+      this.voiced = false;
+      this.pending = [];
+      const spoke = this.genHadAudio;
+      this.genHadAudio = false;
+      if (this.afterTool && !spoke) {
+        // the tool's answer is still to come
+        clearTimeout(this.idleTimer);
+        this.idleTimer = setTimeout(() => {
+          this.afterTool = false;
+          this.reopen();
+        }, 8000);
+      } else {
+        this.afterTool = false;
+        this.reopen();
+      }
+    }
+  }
+
+  /** The model misses skipped ayat (a jump to a similar ayah); the client's alignment tells it plainly. */
+  private reportSkip({ from, to }: { from: Ayah; to: Ayah }) {
+    this.tracker.skipped = null;
+    const name = this.deps.mushaf.surahs.find((x) => x.no === to.s)?.name_ar ?? '';
+    const ask = this.praying
+      ? 'افتح عليه الآن بأول كلمات الآية المتروكة، بصوت خافت.'
+      : 'قل له «أعِد» الآن كما تنبّهه على أي خطأ (دون أن تقرأ له شيئاً)، إلا إذا كان قد أخبرك أنه يقصد الانتقال.';
+    this.send({ realtimeInput: { text: `(ملاحظة آلية من التطبيق: يبدو أن القارئ انتقل في سورة ${name} من نحو الآية ${from.a} إلى نحو الآية ${to.a} وترك ما بينهما؛ تحقّق بالنص المرجعي. ${ask})` } });
+  }
+
+  private async onTools(calls: { id: string; name: string; args?: any }[]) {
+    const responses = [];
+    for (const c of calls) {
+      const args = c.args ?? {};
+      let response: Record<string, unknown> = { result: 'ok' };
+      try {
+        const m = this.deps.mushaf;
+        if (c.name === 'open_mushaf') {
+          let at = { s: Number(args.surah), a: Number(args.ayah) || 1 };
+          if (args.numbering === 'hafs') at = (await this.deps.fromHafs(at.s, at.a)) ?? at;
+          const range = rangeFrom(m.quran, at.s, at.a);
+          if (range.length) {
+            this.tracker.setRange(range);
+            this.reciting = true;
+            this.current = { s: range[0].s, a: range[0].a };
+            const name = m.surahs.find((x) => x.no === range[0].s)?.name_ar ?? '';
+            this.ev.onPosition(`سورة ${name} · من الآية ${range[0].a}`);
+            this.ev.onReciting(this.current);
+            response = { result: formatReference(range, m.surahs, m.diffs, riwayaOf(m.key).short) };
+          } else response = { error: `لا توجد هذه الآية في مصحف ${riwayaOf(m.key).short}` };
+        } else if (c.name === 'show_ayah') {
+          const s = Number(args.surah) || this.current?.s;
+          const a = Number(args.ayah) || this.current?.a;
+          const ayah = m.quran.find((x) => x.s === s && x.a === a);
+          if (ayah) {
+            const name = m.surahs.find((x) => x.no === ayah.s)?.name_ar ?? '';
+            this.ev.onCard({ title: `سورة ${name} · الآية ${ayah.a}`, text: ayah.t });
+          }
+        } else if (c.name === 'exam_question') {
+          const q = await this.deps.nextExamQuestion({ surah: args.surah, juz: args.juz });
+          this.ev.onCard({ title: `السؤال ${q.n} · ${q.title}`, text: q.cue });
+          response = { number: q.n, question: q.question, cue_shown_on_screen: q.cue, EXPECTED: q.expected };
+        } else if (c.name === 'tafsir') {
+          const key = `${Number(args.surah) || this.current?.s || 1}:${Number(args.ayah) || this.current?.a || 1}`;
+          const hafsId = m.toHafs[key];
+          response = hafsId ? await this.deps.tafsir(hafsId, args.book) : { error: 'لا توجد هذه الآية' };
+        } else if (c.name === 'library_search') {
+          response = await this.deps.library(String(args.book), String(args.query ?? ''));
+        } else if (c.name === 'set_riwaya') {
+          const next = await this.deps.switchRiwaya(args.riwaya);
+          this.deps.mushaf = next;
+          this.tracker.setRange([]);
+          this.current = null;
+          response = { result: `صارت الرواية المختارة: ${riwayaOf(next.key).name}. احكم بها من الآن، واستدعِ open_mushaf للموضع.\n${riwayaBrief(riwayaOf(next.key))}` };
+        } else if (c.name === 'prayer_mode') {
+          this.praying = Boolean(args.on);
+          this.ev.onPrayer(this.praying);
+        } else if (c.name === 'past_sessions') {
+          response = { result: this.deps.pastSessions() || 'لا توجد جلسات سابقة على هذا الجهاز.' };
+        }
+      } catch (err) {
+        response = { error: String(err) };
+      }
+      responses.push({ id: c.id, name: c.name, response });
+    }
+    this.send({ toolResponse: { functionResponses: responses } });
+    this.toolPending = false;
+    // now wait for the spoken answer (generation with audio), or give the turn back after 8 s
+    clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => {
+      this.afterTool = false;
+      this.reopen();
+    }, 8000);
+  }
+
+  // ── playback ───────────────────────────────────────────────────────────
+  /** Called once per voiced turn, before its first chunk plays. Short remarks are played softer. */
+  private startTurnAudio(firstWords: string) {
+    const ctx = this.outCtx;
+    if (!ctx) return;
+    this.turnGain = ctx.createGain();
+    this.turnGain.gain.value = firstWords.split(/\s+/).length <= 2 && firstWords.length <= 14 ? SOFT_GAIN : VOICE_GAIN;
+    this.turnGain.connect(ctx.destination);
+  }
+
+  private play(b64: string) {
+    const ctx = this.outCtx;
+    if (!ctx) return;
+    const bin = atob(b64);
+    const n = bin.length >> 1;
+    const buf = ctx.createBuffer(1, n, 24000);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) {
+      const v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8);
+      ch[i] = (v >= 0x8000 ? v - 0x10000 : v) / 32768;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(this.turnGain ?? ctx.destination);
+    const at = Math.max(ctx.currentTime, this.playEnd);
+    src.start(at);
+    this.playEnd = at + buf.duration;
+    this.playing.push(src);
+    this.ev.onSpeaking(true);
+    src.onended = () => {
+      this.playing = this.playing.filter((x) => x !== src);
+      if (!this.playing.length) this.ev.onSpeaking(false);
+    };
+  }
+
+  private stopPlayback() {
+    for (const s of this.playing) {
+      try {
+        s.stop();
+      } catch {
+        /* already stopped */
+      }
+    }
+    this.playing = [];
+    this.playEnd = 0;
+    this.ev.onSpeaking(false);
+  }
+}

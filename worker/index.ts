@@ -1,116 +1,123 @@
-/**
- * Cloudflare Worker Backend for Hifz-Warsh
- * Mints ephemeral tokens for Gemini Live API and protects with APP_PASSWORD
- */
+// The app on Cloudflare, so it works with the laptop off (deployed with `npx wrangler deploy`).
+//
+// - Static app (client/dist, incl. riwayat data and Ibn Juzay's tafsir under /tafsir/) via the ASSETS binding.
+// - /api/live/token: the ephemeral Gemini Live token, with the session prompt for the chosen riwaya.
+// - /api/sessions: finished sessions kept in KV; the laptop copies them into sessions/ (scripts/pull_sessions.mjs).
+// - /api/tafsir, /api/library: Ibn Juzay from the static files; everything else from the laptop's local
+//   Shamela (LIBRARY_ORIGIN, through the tunnel) when the laptop is on.
+import { GoogleGenAI } from '@google/genai';
+import { liveConfig } from '../client/src/live/prompt';
 
-export interface Env {
+interface Env {
+  ASSETS: { fetch: (req: Request | string) => Promise<Response> };
+  SESSIONS: KVNamespace;
   GEMINI_API_KEY: string;
-  APP_PASSWORD: string;
-  JWT_SECRET?: string;
+  ACCESS_KEY: string;
+  LIVE_MODEL?: string;
+  LIBRARY_ORIGIN: string; // the laptop server, e.g. https://hifz.benjelloun.dev (the tunnel)
+}
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
+
+const QUOTA_MSG = 'انتهت الحصة المجانية من Gemini لهذا اليوم. تتجدّد غداً إن شاء الله.';
+const OFFLINE_MSG = 'هذا الكتاب في مكتبة الحاسوب، والحاسوب مطفأ الآن. ابن جُزَيّ متاح دائماً.';
+
+function keyOk(req: Request, env: Env): boolean {
+  const given = req.headers.get('X-Access-Key') || '';
+  if (!env.ACCESS_KEY || given.length !== env.ACCESS_KEY.length) return false;
+  let diff = 0;
+  for (let i = 0; i < given.length; i++) diff |= given.charCodeAt(i) ^ env.ACCESS_KEY.charCodeAt(i);
+  return diff === 0;
+}
+
+async function token(req: Request, env: Env): Promise<Response> {
+  const body = (await req.json().catch(() => ({}))) as { handle?: string; riwaya?: string };
+  const model = 'models/' + (env.LIVE_MODEL || 'gemini-3.8-live');
+  try {
+    const client = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY, apiVersion: 'v1alpha' });
+    const now = Date.now();
+    const t = await client.authTokens.create({
+      config: {
+        uses: 1,
+        expireTime: new Date(now + 30 * 60 * 1000).toISOString(),
+        newSessionExpireTime: new Date(now + 2 * 60 * 1000).toISOString(),
+        liveConnectConstraints: {
+          model,
+          config: { ...(liveConfig(body.riwaya) as object), sessionResumption: body.handle ? { handle: body.handle } : {} },
+        },
+      },
+    });
+    return json({ ok: true, token: t.name, model });
+  } catch (e) {
+    const msg = String((e as Error)?.message || e);
+    const quota = /quota|RESOURCE_EXHAUSTED|rate limit|429/i.test(msg);
+    return json({ ok: false, error: quota ? QUOTA_MSG : 'تعذّر إصدار تصريح الاتصال المباشر' }, quota ? 429 : 500);
+  }
+}
+
+/** Forward to the laptop's server (local Shamela); a short timeout so a sleeping laptop fails fast. */
+async function viaLaptop(req: Request, env: Env, url: URL): Promise<Response> {
+  try {
+    const r = await fetch(env.LIBRARY_ORIGIN + url.pathname + url.search, {
+      headers: { 'X-Access-Key': env.ACCESS_KEY },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (r.status >= 502) throw new Error('laptop off'); // Cloudflare's own error for an idle tunnel
+    return new Response(r.body, { status: r.status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
+  } catch {
+    return json({ ok: false, error: OFFLINE_MSG }, 503);
+  }
+}
+
+async function tafsir(req: Request, env: Env, url: URL): Promise<Response> {
+  const book = url.searchParams.get('book') || 'ibn_juzay';
+  const hafs = Number(url.searchParams.get('hafs'));
+  if (book !== 'ibn_juzay') return viaLaptop(req, env, url);
+  if (!hafs) return json({ ok: false, error: 'لا توجد هذه الآية' }, 404);
+  const index = await (await env.ASSETS.fetch(new URL('/tafsir/hafs_surah.json', url))).json<number[]>();
+  const surah = index[hafs];
+  const r = await env.ASSETS.fetch(new URL(`/tafsir/ibn_juzay/${surah}.json`, url));
+  if (!r.ok || !r.headers.get('content-type')?.includes('json')) return viaLaptop(req, env, url); // not exported yet
+  const d = await r.json<{ book: string; author: string; ayat: Record<string, { text: string; part: string; page: number }> }>();
+  const a = d.ayat[hafs];
+  if (!a) return json({ ok: false, error: 'لا يوجد كلام لابن جُزَيّ على هذه الآية' }, 404);
+  return json({ ok: true, book: d.book, author: d.author, part: a.part, page: a.page, text: a.text });
+}
+
+async function sessions(req: Request, env: Env, url: URL): Promise<Response> {
+  if (req.method === 'POST') {
+    const body = (await req.json().catch(() => null)) as { at?: number } | null;
+    if (!body) return json({ ok: false }, 400);
+    const at = Number(body.at) || Date.now();
+    await env.SESSIONS.put(`s:${new Date(at).toISOString()}`, JSON.stringify(body));
+    return json({ ok: true });
+  }
+  // GET: the laptop pulls what it does not have yet (?after=<last key>)
+  const after = url.searchParams.get('after') || '';
+  const list = await env.SESSIONS.list({ prefix: 's:', limit: 200 });
+  const keys = list.keys.map((k) => k.name).filter((k) => k > after);
+  const items = await Promise.all(keys.map(async (k) => ({ key: k, value: await env.SESSIONS.get(k, 'json') })));
+  return json({ ok: true, items });
+}
+
+async function manifest(env: Env, url: URL): Promise<Response> {
+  const m = await (await env.ASSETS.fetch(new URL('/manifest.json', url))).json<Record<string, unknown>>();
+  const k = url.searchParams.get('k') || '';
+  if (env.ACCESS_KEY && k === env.ACCESS_KEY) m.start_url = '/?k=' + encodeURIComponent(k);
+  return new Response(JSON.stringify(m), { headers: { 'Content-Type': 'application/manifest+json' } });
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
-
-    // CORS Headers
-    const corsHeaders = {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    };
-
-    if (request.method === 'OPTIONS') {
-      return new Response(null, { headers: corsHeaders });
-    }
-
-    // Endpoint: Login
-    if (url.pathname === '/api/auth/login' && request.method === 'POST') {
-      try {
-        const body: { password?: string } = await request.json();
-        if (body.password === env.APP_PASSWORD) {
-          const timestamp = Date.now();
-          const token = btoa(JSON.stringify({ t: timestamp, p: true }));
-          return new Response(JSON.stringify({ ok: true, token }), {
-            headers: { 'Content-Type': 'application/json', ...corsHeaders },
-          });
-        }
-        return new Response(
-          JSON.stringify({ ok: false, error: 'كلمة المرور غير صحيحة' }),
-          { status: 401, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
-        );
-      } catch {
-        return new Response(JSON.stringify({ ok: false, error: 'Bad Request' }), {
-          status: 400,
-          headers: corsHeaders,
-        });
-      }
-    }
-
-    // Endpoint: Live Token
-    if (url.pathname === '/api/live/token' && request.method === 'POST') {
-      const authHeader = request.headers.get('Authorization');
-      if (!authHeader || !authHeader.startsWith('Bearer ')) {
-        return new Response(
-          JSON.stringify({ ok: false, error: 'غير مصرح لك (يرجى تسجيل الدخول)' }),
-          { status: 401, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
-        );
-      }
-
-      try {
-        // Mint ephemeral token via Gemini REST API
-        const geminiRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1alpha/authTokens?key=${env.GEMINI_API_KEY}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              config: {
-                uses: 1,
-                liveConnectConstraints: {
-                  model: 'models/gemini-3.8-live',
-                  config: {
-                    responseModalities: ['AUDIO'],
-                  },
-                },
-              },
-            }),
-          }
-        );
-
-        if (!geminiRes.ok) {
-          const errText = await geminiRes.text();
-          return new Response(
-            JSON.stringify({
-              ok: false,
-              error: 'فشل استخراج تصريح الاتصال المباشر',
-              details: errText,
-            }),
-            { status: 500, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
-          );
-        }
-
-        const data: { name?: string } = await geminiRes.json();
-        return new Response(
-          JSON.stringify({
-            ok: true,
-            token: data.name,
-            model: 'models/gemini-3.8-live',
-          }),
-          { headers: { 'Content-Type': 'application/json', ...corsHeaders } }
-        );
-      } catch (err: unknown) {
-        return new Response(
-          JSON.stringify({
-            ok: false,
-            error: 'خطأ داخلي في الخادم',
-            details: err instanceof Error ? err.message : String(err),
-          }),
-          { status: 500, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
-        );
-      }
-    }
-
-    return new Response('Hifz Warsh Backend API', { headers: corsHeaders });
+  async fetch(req: Request, env: Env): Promise<Response> {
+    const url = new URL(req.url);
+    if (url.pathname === '/manifest.json' && url.searchParams.has('k')) return manifest(env, url);
+    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
+    if (!keyOk(req, env)) return json({ ok: false, error: 'افتح التطبيق من رابطك الخاص مرة واحدة' }, 401);
+    if (url.pathname === '/api/live/token' && req.method === 'POST') return token(req, env);
+    if (url.pathname === '/api/tafsir') return tafsir(req, env, url);
+    if (url.pathname === '/api/library') return viaLaptop(req, env, url);
+    if (url.pathname === '/api/sessions') return sessions(req, env, url);
+    return json({ ok: false, error: 'Endpoint not found' }, 404);
   },
 };

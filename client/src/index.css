@@ -1,27 +1,23 @@
-@font-face {
-  font-family: 'Warsh';
-  src: url('/warsh.10.woff2') format('woff2');
-  font-weight: normal;
-  font-style: normal;
-  font-display: swap;
-}
+/* المُسَمِّع — a Maghrebi mushaf at the hour before Fajr.
+   Night indigo ground, parchment text, and the coloured ink dots of Maghrebi vocalisation: each riwaya
+   has its own ink (--ink, set from riwayat.ts), which colours the rosette, its badge and the teacher's
+   voice. The rosette (khatam of zellige) is the one bold element; everything else stays quiet. */
 
 :root {
-  --bg-primary: #071518;
-  --bg-secondary: #0f2327;
-  --bg-card: #152d32;
-  --bg-card-hover: #1b383f;
-  --text-primary: #e6f0f2;
-  --text-secondary: #8faab0;
-  --text-muted: #57757c;
-  --gold-primary: #d4a73b;
-  --gold-glow: #f0c355;
-  --accent-red: #e05252;
-  --accent-green: #2eb872;
-  --accent-blue: #3b82f6;
-  --border-color: #1f3f47;
-  --font-arabic: 'Tajawal', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-quran: 'Warsh', 'Amiri', serif;
+  --night: #101634; /* sky before dawn */
+  --night-2: #172046;
+  --night-3: #1f2a58;
+  --rule: #2c3866;
+  --parchment: #efe4cc; /* main text */
+  --parchment-dim: #b9b29f;
+  --faint: #7d7f99;
+  --ink: #d9b45f; /* riwaya ink; Warsh saffron by default */
+  --ink-soft: color-mix(in srgb, var(--ink) 18%, transparent);
+  --ink-glow: color-mix(in srgb, var(--ink) 35%, transparent);
+  --ui: 'Tajawal', 'Cairo', 'Noto Sans Arabic', system-ui, sans-serif;
+  --kufi: 'Reem Kufi', 'Tajawal', sans-serif;
+  --quran: 'Mushaf-warsh', 'Amiri', serif;
+  color-scheme: dark;
 }
 
 * {
@@ -31,114 +27,468 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-html, body {
+html,
+body,
+#root {
   height: 100%;
-  width: 100%;
-  background-color: var(--bg-primary);
-  color: var(--text-primary);
-  font-family: var(--font-arabic);
-  line-height: 1.8;
-  letter-spacing: normal;
-  direction: rtl;
-  text-align: start;
-  overflow-x: hidden;
 }
 
-#root {
-  min-height: 100vh;
+body {
+  /* dawn rising from below, and a faint zellige lattice */
+  background:
+    radial-gradient(130% 55% at 50% 118%, #3a2f5c 0%, transparent 62%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 56 56'%3E%3Cg fill='none' stroke='%23ffffff' stroke-opacity='0.035' stroke-width='1'%3E%3Crect x='14' y='14' width='28' height='28'/%3E%3Crect x='14' y='14' width='28' height='28' transform='rotate(45 28 28)'/%3E%3C/g%3E%3C/svg%3E"),
+    var(--night);
+  background-attachment: fixed;
+  color: var(--parchment);
+  font-family: var(--ui);
+  line-height: 1.85;
+  overscroll-behavior: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+
+/* ── shell ─────────────────────────────────────────── */
+.app {
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  max-width: 640px;
+  margin-inline: auto;
+  padding: max(12px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+}
+
+.brand {
+  font-family: var(--kufi);
+  font-weight: 600;
+  font-size: 1.5rem;
+  line-height: 1.2;
+  color: var(--parchment);
+}
+
+/* the riwaya badge: an ink dot and the riwaya's name, like a marginal note */
+.riwaya {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding-inline: 12px 14px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ink) 45%, transparent);
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 0.98rem;
+}
+
+.riwaya:disabled {
+  cursor: default;
+  opacity: 0.9;
+}
+
+.ink {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--row-ink, var(--ink));
+  box-shadow: 0 0 10px var(--row-ink, var(--ink));
+  flex-shrink: 0;
+}
+
+/* ── stage ─────────────────────────────────────────── */
+.stage {
   display: flex;
   flex-direction: column;
-}
-
-.font-warsh {
-  font-family: var(--font-quran) !important;
-  line-height: 2.2 !important;
-  word-spacing: 4px;
-}
-
-/* Glassmorphism & Custom Elements */
-.glass-panel {
-  background: rgba(15, 35, 39, 0.75);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid var(--border-color);
-}
-
-.glow-gold {
-  box-shadow: 0 0 25px rgba(212, 167, 59, 0.25);
-}
-
-.glow-red {
-  box-shadow: 0 0 25px rgba(224, 82, 82, 0.4);
-}
-
-/* Button & Touch Target Polish */
-button, select, input {
-  font-family: inherit;
-  font-size: inherit;
-}
-
-.btn-primary {
-  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
-  background: linear-gradient(135deg, #d4a73b 0%, #b8861e 100%);
-  color: #071518;
+  gap: 6px;
+  min-height: 0;
+  padding-top: 8px;
+}
+
+.stage.has-content {
+  justify-content: flex-start;
+}
+
+.status {
+  color: var(--parchment-dim);
+  font-size: 1rem;
+  min-height: 1.85em;
+}
+
+.where {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 0.9rem;
+  color: var(--faint);
+}
+
+.prayer {
+  color: var(--ink);
   font-weight: 700;
-  border-radius: 14px;
-  padding: 0.9rem 1.6rem;
-  min-height: 52px;
-  border: none;
-  cursor: pointer;
-  transition: transform 0.15s ease, filter 0.15s ease;
-  user-select: none;
 }
 
-.btn-primary:active {
+.note {
+  color: var(--parchment-dim);
+  font-size: 0.95rem;
+  text-align: center;
+  max-width: 34ch;
+}
+
+/* ── the rosette ───────────────────────────────────── */
+.orb {
+  --level: 0;
+  --size: 172px;
+  width: var(--size);
+  height: var(--size);
+  display: grid;
+  place-items: center;
+  position: relative;
+  flex-shrink: 0;
+  color: var(--parchment);
+  transition: width 0.4s ease, height 0.4s ease, transform 0.2s ease;
+}
+
+.orb > * {
+  grid-area: 1 / 1;
+}
+
+.has-content .orb {
+  --size: 104px;
+}
+
+.has-content .orb .mic {
+  width: 26px;
+  height: 26px;
+}
+
+.orb:active {
   transform: scale(0.97);
-  filter: brightness(0.9);
 }
 
-.btn-secondary {
-  display: inline-flex;
+.rosette {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.rosette .star rect {
+  fill: var(--night-2);
+  stroke: color-mix(in srgb, var(--ink) 70%, transparent);
+  stroke-width: 1.4;
+  vector-effect: non-scaling-stroke;
+}
+
+.rosette .star {
+  transform-origin: center;
+  transition: transform 0.6s ease;
+}
+
+.rosette .ring {
+  fill: none;
+  stroke: var(--ink-soft);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.mic {
+  position: relative;
+  color: var(--ink);
+  transition: color 0.3s ease;
+}
+
+/* listening: the star swells with the voice */
+.orb.on .rosette .star {
+  transform: scale(calc(1 + var(--level) * 0.14));
+  transition: transform 0.08s linear;
+}
+
+.orb.on .rosette .star rect {
+  fill: var(--night-3);
+  filter: drop-shadow(0 0 calc(4px + var(--level) * 18px) var(--ink-glow));
+}
+
+/* the teacher speaks: the star is filled with ink and turns slowly */
+.orb.speaking .rosette .star rect {
+  fill: var(--ink);
+  stroke: var(--ink);
+}
+
+.orb.speaking .rosette .star {
+  animation: turn 9s linear infinite;
+}
+
+.orb.speaking .mic {
+  color: var(--night);
+}
+
+.orb.busy .rosette .ring {
+  stroke: var(--ink);
+  stroke-dasharray: 18 152;
+  transform-origin: center;
+  animation: turn 1.1s linear infinite;
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ── captions ──────────────────────────────────────── */
+.captions {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 10px 4px 24px;
+  mask-image: linear-gradient(to bottom, transparent 0, #000 28px);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 28px);
+}
+
+.line {
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+/* what I say, in the riwaya's mushaf font (already loaded for the ayah card; no extra cost) */
+.line.you {
+  color: var(--parchment-dim);
+  font-family: var(--quran);
+  font-size: 1.5rem;
+  line-height: 1.95;
+}
+
+.line.you.live {
+  color: var(--parchment);
+}
+
+.line.you.live::after {
+  content: '';
+  display: inline-block;
+  width: 2px;
+  height: 1.1em;
+  margin-inline-start: 4px;
+  vertical-align: -0.2em;
+  background: var(--ink);
+  animation: blink 1s steps(1) infinite;
+}
+
+/* the teacher's words: in ink, set off by a short rule at the line start */
+.line.teacher {
+  color: var(--ink);
+  font-size: 1.4rem;
+  font-weight: 700;
+  line-height: 1.75;
+  padding-inline-start: 14px;
+  border-inline-start: 2px solid var(--ink-glow);
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* ── ayah / exam card: a page of the mushaf ────────── */
+.card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: start;
+  background: linear-gradient(180deg, #f3e8cf, #e9dcbd);
+  color: #2a2140;
+  border-radius: 6px 6px 18px 18px;
+  padding: 14px 18px 18px;
+  box-shadow: 0 20px 40px rgba(4, 6, 20, 0.5);
+  border-top: 4px solid var(--ink);
+}
+
+.card-title {
+  font-size: 0.85rem;
+  color: #6e6280;
+  font-weight: 700;
+}
+
+.quran {
+  font-family: var(--quran);
+  font-size: 1.9rem;
+  line-height: 2.25;
+}
+
+/* ── hints ─────────────────────────────────────────── */
+.hints {
+  color: var(--parchment-dim);
+  text-align: center;
+  font-size: 1rem;
+  margin-top: 22px;
+  max-width: 36ch;
+  display: flex;
+  flex-direction: column;
   align-items: center;
+  gap: 6px;
+}
+
+.faint {
+  color: var(--faint);
+  font-size: 0.92rem;
+}
+
+.link {
+  color: var(--ink);
+  font-size: 0.95rem;
+  margin-top: 10px;
+  padding: 6px 10px;
+}
+
+.bottom {
+  display: flex;
   justify-content: center;
-  gap: 0.5rem;
-  background: var(--bg-card);
-  color: var(--text-primary);
-  border: 1px solid var(--border-color);
-  border-radius: 14px;
-  padding: 0.8rem 1.4rem;
+  padding-top: 8px;
+}
+
+.end {
+  min-width: 140px;
   min-height: 48px;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  background: var(--night-2);
+  color: var(--parchment);
+}
+
+/* ── sheets ────────────────────────────────────────── */
+.sheet {
+  position: fixed;
+  inset: 0;
+  background: var(--night);
+  display: flex;
+  flex-direction: column;
+  padding: max(12px, env(safe-area-inset-top)) 16px 16px;
+  max-width: 640px;
+  margin-inline: auto;
+  z-index: 10;
+}
+
+.sheet-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--kufi);
+  font-size: 1.25rem;
+  min-height: 48px;
+}
+
+.sheet-body {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
+}
+
+.sheet details {
+  background: var(--night-2);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  padding: 10px 14px;
+}
+
+.sheet summary {
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  color: var(--parchment-dim);
 }
 
-.btn-secondary:active {
-  background: var(--bg-card-hover);
+.sheet .line.teacher {
+  font-size: 1.1rem;
 }
 
-/* Audio wave pulse */
-@keyframes micPulse {
-  0% { transform: scale(1); opacity: 0.8; }
-  50% { transform: scale(1.15); opacity: 0.4; }
-  100% { transform: scale(1); opacity: 0.8; }
+.sheet .line.you {
+  font-size: 1.2rem;
 }
 
-.mic-active {
-  animation: micPulse 1.8s infinite ease-in-out;
+/* riwaya picker: each row a line of its own mushaf, in its own ink */
+.riwaya-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas: 'dot text' 'sample sample';
+  align-items: center;
+  gap: 2px 12px;
+  text-align: start;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--rule);
+  background: var(--night-2);
 }
 
-/* Scrollbar */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+.riwaya-row.current {
+  border-color: var(--row-ink);
+  background: color-mix(in srgb, var(--row-ink) 10%, var(--night-2));
 }
-::-webkit-scrollbar-track {
-  background: var(--bg-primary);
+
+.riwaya-row .ink {
+  grid-area: dot;
 }
-::-webkit-scrollbar-thumb {
-  background: var(--border-color);
-  border-radius: 3px;
+
+.riwaya-row-text {
+  grid-area: text;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.5;
+}
+
+.riwaya-row-name {
+  font-weight: 700;
+  color: var(--parchment);
+}
+
+.riwaya-row-count {
+  font-size: 0.85rem;
+  color: var(--faint);
+}
+
+.riwaya-row-sample {
+  grid-area: sample;
+  font-size: 1.6rem;
+  line-height: 2;
+  color: var(--row-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orb,
+  .rosette .star,
+  .orb.speaking .rosette .star,
+  .orb.busy .rosette .ring,
+  .line.you.live::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+.sheet-head .link {
+  font-family: var(--ui);
+  margin-top: 0;
 }

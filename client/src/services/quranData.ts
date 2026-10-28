@@ -1,5 +1,4 @@
-import surahsRaw from '../assets/warsh_surahs.json';
-import { toArabicIndic } from '../utils/arabic';
+import { DEFAULT_RIWAYA, type RiwayaKey } from '../live/riwayat';
 
 export interface SurahMeta {
   no: number;
@@ -38,63 +37,65 @@ export interface MutashabihGroup {
   occurrences: MutashabihOccurrence[];
 }
 
-export const SURAHS: SurahMeta[] = surahsRaw as SurahMeta[];
+// Everything below follows the current riwaya (client/public/riwayat/<key>/, scripts/build_riwayat.py).
+// Each riwaya has its own text, font, ayah counting and surah ayah counts.
 
-let quranCache: CompactAyah[] | null = null;
-let mutashabihatCache: MutashabihGroup[] | null = null;
-
-export async function loadQuranData(): Promise<CompactAyah[]> {
-  if (quranCache) return quranCache;
-  const res = await fetch('/warsh_quran.json');
-  if (!res.ok) throw new Error('فشل تحميل بيانات مصحف ورش');
-  quranCache = (await res.json()) as CompactAyah[];
-  return quranCache;
+export interface RiwayaData {
+  key: RiwayaKey;
+  quran: CompactAyah[];
+  surahs: SurahMeta[];
+  diffs: Record<string, [string, string][]>; // words read differently from Hafs, by "surah:ayah"
+  toHafs: Record<string, number>; // "surah:ayah" → Hafs global ayah id
 }
 
-export async function loadMutashabihatData(): Promise<MutashabihGroup[]> {
-  if (mutashabihatCache) return mutashabihatCache;
-  const res = await fetch('/mutashabihat.json');
-  if (!res.ok) throw new Error('فشل تحميل بيانات المتشابهات');
-  mutashabihatCache = (await res.json()) as MutashabihGroup[];
-  return mutashabihatCache;
+let current: RiwayaKey = DEFAULT_RIWAYA;
+const cache = new Map<RiwayaKey, Promise<RiwayaData>>();
+const mutashabihatCache = new Map<RiwayaKey, Promise<MutashabihGroup[]>>();
+const loaded = new Map<RiwayaKey, RiwayaData>();
+
+const get = async <T,>(key: RiwayaKey, file: string, fallback?: T): Promise<T> => {
+  const res = await fetch(`/riwayat/${key}/${file}`);
+  if (!res.ok) {
+    if (fallback !== undefined) return fallback;
+    throw new Error('تعذّر تحميل بيانات المصحف');
+  }
+  return res.json();
+};
+
+export function loadRiwaya(key: RiwayaKey): Promise<RiwayaData> {
+  if (!cache.has(key)) {
+    const p = Promise.all([
+      get<CompactAyah[]>(key, 'quran.json'),
+      get<SurahMeta[]>(key, 'surahs.json'),
+      get<Record<string, [string, string][]>>(key, 'diff.json', {}),
+      get<Record<string, number>>(key, 'to_hafs.json', {}),
+    ]).then(([quran, surahs, diffs, toHafs]) => {
+      const d = { key, quran, surahs, diffs, toHafs };
+      loaded.set(key, d);
+      return d;
+    });
+    p.catch(() => cache.delete(key));
+    cache.set(key, p);
+  }
+  return cache.get(key)!;
+}
+
+/** Switch the riwaya used by the exam generator and lookups below. */
+export async function setRiwaya(key: RiwayaKey): Promise<RiwayaData> {
+  const d = await loadRiwaya(key);
+  current = key;
+  return d;
+}
+
+export async function loadQuranData(): Promise<CompactAyah[]> {
+  return (await loadRiwaya(current)).quran;
+}
+
+export function loadMutashabihatData(): Promise<MutashabihGroup[]> {
+  if (!mutashabihatCache.has(current)) mutashabihatCache.set(current, get<MutashabihGroup[]>(current, 'mutashabihat.json', []));
+  return mutashabihatCache.get(current)!;
 }
 
 export function getSurahByNo(no: number): SurahMeta | undefined {
-  return SURAHS.find((s) => s.no === no);
-}
-
-export async function getSurahAyat(surahNo: number): Promise<CompactAyah[]> {
-  const quran = await loadQuranData();
-  return quran.filter((a) => a.s === surahNo);
-}
-
-export async function getAyah(surahNo: number, ayahNo: number): Promise<CompactAyah | undefined> {
-  const quran = await loadQuranData();
-  return quran.find((a) => a.s === surahNo && a.a === ayahNo);
-}
-
-/**
- * Returns a range of ayat from (surahNo, startAyah) for count ayat (or to end of hizb/surah)
- */
-export async function getAyatRange(
-  surahNo: number,
-  startAyah: number,
-  count = 20
-): Promise<CompactAyah[]> {
-  const quran = await loadQuranData();
-  const startIndex = quran.findIndex((a) => a.s === surahNo && a.a === startAyah);
-  if (startIndex === -1) return [];
-  return quran.slice(startIndex, startIndex + count);
-}
-
-/**
- * Formats the REFERENCE TEXT block required by Appendix A
- */
-export function formatReferenceTextBlock(ayat: CompactAyah[]): string {
-  if (!ayat || ayat.length === 0) return '';
-  const surah = getSurahByNo(ayat[0].s);
-  const surahName = surah ? surah.name_ar : `سورة ${ayat[0].s}`;
-
-  const lines = ayat.map((a) => `${toArabicIndic(a.a)}. ${a.t}`);
-  return `REFERENCE TEXT (Warsh, KFGQPC):\nسورة ${surahName} (الآيات ${toArabicIndic(ayat[0].a)} إلى ${toArabicIndic(ayat[ayat.length - 1].a)}):\n${lines.join('\n')}`;
+  return loaded.get(current)?.surahs.find((s) => s.no === no);
 }

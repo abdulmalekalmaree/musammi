@@ -1,373 +1,463 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { StartScreen } from './components/StartScreen';
-import { SessionScreen } from './components/SessionScreen';
-import { TestSessionScreen } from './components/TestSessionScreen';
-import { SummaryScreen } from './components/SummaryScreen';
-import { SettingsModal } from './components/SettingsModal';
-import { PasswordModal } from './components/PasswordModal';
-import { HistoryModal, SavedSession } from './components/HistoryModal';
-import {
-  LiveQuranSession,
-  LiveSessionSettings,
-} from './services/liveSession';
-import {
-  CompactAyah,
-  getAyatRange,
-  formatReferenceTextBlock,
-  getSurahByNo,
-} from './services/quranData';
-import {
-  TestQuestion,
-  generateTestExam,
-  QuestionType,
-} from './services/testGenerator';
-import { LocalQuranAligner } from './services/localAligner';
-import { soundAlerts } from './services/soundAlerts';
-import { toArabicIndic } from './utils/arabic';
+import React, { useEffect, useRef, useState } from 'react';
+import { RecitationSession, type MushafData, type SessionState, type ShownCard } from './live/session';
+import { RIWAYAT, riwayaOf, type RiwayaKey } from './live/riwayat';
+import { loadRiwaya, setRiwaya, type SurahMeta } from './services/quranData';
+import { generateTestExam, type TestQuestion } from './services/testGenerator';
+
+type Line = { id: number; who: 'you' | 'teacher'; text: string; live?: boolean };
+type Past = { at: number; riwaya?: RiwayaKey; where?: { s: number; a: number }[]; lines: { who: 'you' | 'teacher'; text: string }[] };
+
+const ACCESS_KEY = 'hifz_warsh_access_key';
+const HISTORY_KEY = 'hifz_warsh_history';
+const SYNCED_KEY = 'hifz_warsh_history_synced';
+const RIWAYA_KEY = 'hifz_warsh_riwaya';
+
+const store = {
+  get(key: string) {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key: string, value: string | null) {
+    try {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    } catch {
+      /* private mode */
+    }
+  },
+};
+
+// The private link (…/?k=KEY) is opened once; the key is kept and removed from the address bar.
+function takeAccessKey(): string | null {
+  const url = new URL(location.href);
+  const k = url.searchParams.get('k');
+  if (k) {
+    store.set(ACCESS_KEY, k);
+    url.searchParams.delete('k');
+    history.replaceState(null, '', url.pathname + url.search + url.hash);
+  }
+  const key = store.get(ACCESS_KEY);
+  // so that «Install app» bakes the key into the home-screen app (see /manifest.json on the server)
+  if (key) document.querySelector('link[rel=manifest]')?.setAttribute('href', '/manifest.json?k=' + encodeURIComponent(key));
+  return key;
+}
+
+let surahNames: SurahMeta[] = [];
+const nameOf = (s: number) => surahNames.find((x) => x.no === s)?.name_ar ?? String(s);
+
+// Each riwaya's mushaf font (KFGQPC), loaded once when the riwaya is first used.
+const fonts = new Map<RiwayaKey, Promise<void>>();
+function useMushafFont(key: RiwayaKey) {
+  if (!fonts.has(key)) {
+    const face = new FontFace(`Mushaf-${key}`, `url(/riwayat/${key}/font.woff2)`, { display: 'swap' });
+    fonts.set(key, face.load().then((f) => void document.fonts.add(f)).catch(() => {}));
+  }
+  document.documentElement.style.setProperty('--quran', `'Mushaf-${key}', 'Amiri', serif`);
+  document.documentElement.style.setProperty('--ink', riwayaOf(key).color);
+}
+
+/** Past sessions as plain text for the past_sessions tool (newest first, the teacher's remarks with what preceded them). */
+function pastSessionsText(items: Past[]): string {
+  return items
+    .slice(0, 8)
+    .map((p) => {
+      const date = new Date(p.at).toLocaleString('ar-MA-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' });
+      const where = (p.where ?? []).map((w) => `سورة ${nameOf(w.s)} من الآية ${w.a}`).join('، ') || 'غير محدد';
+      const remarks: string[] = [];
+      p.lines.forEach((l, i) => {
+        if (l.who !== 'teacher') return;
+        const before = p.lines[i - 1]?.who === 'you' ? `بعد «${p.lines[i - 1].text.slice(-80)}»: ` : '';
+        remarks.push(`- ${before}${l.text.slice(0, 160)}`);
+      });
+      const riwaya = p.riwaya ? ` (رواية ${riwayaOf(p.riwaya).short})` : '';
+      return `## ${date}${riwaya} — ${where}\n${remarks.slice(-25).join('\n') || '- لا ملاحظات'}`;
+    })
+    .join('\n\n');
+}
+
+function loadHistory(): Past[] {
+  try {
+    return JSON.parse(store.get(HISTORY_KEY) || '[]');
+  } catch {
+    return [];
+  }
+}
 
 export const App: React.FC = () => {
-  const [screen, setScreen] = useState<'start' | 'session' | 'test' | 'summary'>('start');
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
-  const [showPasswordModal, setShowPasswordModal] = useState<boolean>(false);
-  const [showSettingsModal, setShowSettingsModal] = useState<boolean>(false);
-  const [showHistoryModal, setShowHistoryModal] = useState<boolean>(false);
+  const [accessKey] = useState<string | null>(takeAccessKey);
+  const [state, setState] = useState<SessionState | 'idle'>('idle');
+  const [note, setNote] = useState('');
+  const [lines, setLines] = useState<Line[]>([]);
+  const [speaking, setSpeaking] = useState(false);
+  const [position, setPosition] = useState('');
+  const [praying, setPraying] = useState(false);
+  const [card, setCard] = useState<ShownCard | null>(null);
+  const [history, setHistory] = useState<Past[]>(loadHistory);
+  const [showHistory, setShowHistory] = useState(false);
+  const [riwaya, setRiwayaState] = useState<RiwayaKey>(() => riwayaOf(store.get(RIWAYA_KEY)).key);
+  const [showRiwayat, setShowRiwayat] = useState(false);
 
-  // Settings
-  const [settings, setSettings] = useState<LiveSessionSettings>({
-    windowSec: 2,
-    enableManualTurns: true,
-    enableClientBargeIn: false,
-    enableLocalFallback: true,
-    voiceName: 'Puck',
-  });
-
-  // Session & Quran Data state
-  const [activeAyat, setActiveAyat] = useState<CompactAyah[]>([]);
-  const [currentAyahIndex, setCurrentAyahIndex] = useState<number>(0);
-  const [testQuestions, setTestQuestions] = useState<TestQuestion[]>([]);
-  const [transcripts, setTranscripts] = useState<
-    { text: string; isUser: boolean; time: string }[]
-  >([]);
-  const [isModelSpeaking, setIsModelSpeaking] = useState<boolean>(false);
-  const [modelMistakesText, setModelMistakesText] = useState<string>('');
-
-  const liveSessionRef = useRef<LiveQuranSession | null>(null);
-  const alignerRef = useRef<LocalQuranAligner | null>(null);
-
-  // Check auth token on mount
-  useEffect(() => {
-    const token = localStorage.getItem('hifz_warsh_auth_token');
-    if (token) {
-      setIsAuthenticated(true);
-    }
-  }, []);
-
-  // Initialize/Clean up session instance
-  const cleanupSession = () => {
-    if (liveSessionRef.current) {
-      liveSessionRef.current.close();
-      liveSessionRef.current = null;
-    }
-    alignerRef.current = null;
-    setIsModelSpeaking(false);
-  };
+  const session = useRef<RecitationSession | null>(null);
+  const orb = useRef<HTMLButtonElement>(null);
+  const captions = useRef<HTMLDivElement>(null);
+  const lineId = useRef(0);
+  const exam = useRef<{ key: string; queue: TestQuestion[]; n: number }>({ key: '', queue: [], n: 0 });
+  const where = useRef<{ s: number; a: number }[]>([]);
+  const startedAt = useRef(0);
+  const riwayaRef = useRef(riwaya);
+  riwayaRef.current = riwaya;
 
   useEffect(() => {
-    return () => {
-      cleanupSession();
-    };
+    captions.current?.scrollTo({ top: captions.current.scrollHeight, behavior: 'smooth' });
+  }, [lines]);
+
+  useEffect(() => () => session.current?.stop(), []);
+
+  useEffect(() => {
+    useMushafFont(riwaya);
+    store.set(RIWAYA_KEY, riwaya);
+    setRiwaya(riwaya).then((d) => (surahNames = d.surahs)).catch(() => {});
+  }, [riwaya]);
+
+  // Opened as the installed app («Hey Google, open حفظ ورش») or with ?start: start listening without a tap.
+  // Chrome allows audio without a gesture for home-screen apps; elsewhere start() asks for the tap.
+  useEffect(() => {
+    const standalone = matchMedia('(display-mode: standalone)').matches;
+    if (accessKey && (standalone || new URLSearchParams(location.search).has('start'))) start(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Request ephemeral token from backend
-  const fetchEphemeralToken = async (): Promise<string> => {
-    const authToken = localStorage.getItem('hifz_warsh_auth_token') || '';
+  // Sessions saved on this phone before the laptop kept them: send them once.
+  useEffect(() => {
+    if (!accessKey || store.get(SYNCED_KEY)) return;
+    const items = loadHistory();
+    Promise.all(
+      items.map((p) =>
+        fetch('/api/sessions', {
+          method: 'POST',
+          headers: { 'X-Access-Key': accessKey, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...p, synced: true }),
+        }).then((r) => r.ok),
+      ),
+    )
+      .then((oks) => oks.every(Boolean) && store.set(SYNCED_KEY, '1'))
+      .catch(() => {});
+  }, [accessKey]);
+
+  const active = state === 'connecting' || state === 'listening' || state === 'reconnecting';
+
+  const authed = () => ({ 'X-Access-Key': accessKey ?? '' });
+
+  async function getToken(handle: string | null, key: RiwayaKey) {
     const res = await fetch('/api/live/token', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${authToken}`,
-      },
+      headers: { ...authed(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ handle, riwaya: key }),
     });
-
-    if (res.status === 401) {
-      setIsAuthenticated(false);
-      setShowPasswordModal(true);
-      throw new Error('يرجى إدخال كلمة المرور للمتابعة');
-    }
-
     const data = await res.json();
-    if (!res.ok || !data.token) {
-      throw new Error(data.error || 'فشل الحصول على تصريح الاتصال المباشر');
-    }
+    if (!res.ok) throw new Error(data.error || 'تعذّر بدء الجلسة');
+    return { token: data.token as string, model: data.model as string };
+  }
 
-    return data.token;
-  };
+  async function tafsir(hafsId: number, book?: string) {
+    const q = new URLSearchParams({ hafs: String(hafsId), book: book ?? 'ibn_juzay' });
+    const res = await fetch('/api/tafsir?' + q, { headers: authed() });
+    return res.json();
+  }
 
-  // Start Recitation Mode
-  const handleStartRecitation = async (
-    surahNo: number,
-    startAyah: number,
-    rangeCount: number
-  ) => {
-    if (!isAuthenticated) {
-      setShowPasswordModal(true);
-      return;
-    }
+  async function library(book: string, query: string) {
+    const res = await fetch('/api/library?' + new URLSearchParams({ book, q: query }), { headers: authed() });
+    return res.json();
+  }
 
-    try {
-      const ayat = await getAyatRange(surahNo, startAyah, rangeCount);
-      setActiveAyat(ayat);
-      setCurrentAyahIndex(0);
-      setTranscripts([]);
-      setModelMistakesText('');
+  async function switchRiwaya(key: RiwayaKey): Promise<MushafData> {
+    const d = await setRiwaya(riwayaOf(key).key);
+    surahNames = d.surahs;
+    setRiwayaState(d.key);
+    exam.current = { key: '', queue: [], n: 0 };
+    return d;
+  }
 
-      const refBlock = formatReferenceTextBlock(ayat);
-      const token = await fetchEphemeralToken();
+  // A Kufi (Hafs mushaf) number → the same ayah in the current riwaya's counting.
+  async function fromHafs(s: number, a: number) {
+    const hafsId = (await loadRiwaya('hafs')).toHafs[`${s}:${a}`];
+    const cur = session.current ? await loadRiwaya(riwaya) : null;
+    if (!hafsId || !cur) return null;
+    let best: string | null = null;
+    for (const [k, id] of Object.entries(cur.toHafs)) if (id <= hafsId && (!best || id > cur.toHafs[best])) best = k;
+    if (!best) return null;
+    const [bs, ba] = best.split(':').map(Number);
+    return { s: bs, a: ba };
+  }
 
-      // Initialize local aligner for first ayah
-      if (ayat.length > 0) {
-        alignerRef.current = new LocalQuranAligner(ayat[0].t);
-      }
-
-      // Create Live Session
-      const session = new LiveQuranSession(
-        {
-          onStatusChange: (status) => console.log('Session status:', status),
-          onTranscript: (text, isUser) => {
-            const time = new Date().toLocaleTimeString('ar-MA', {
-              hour: '2-digit',
-              minute: '2-digit',
-              second: '2-digit',
-            });
-            setTranscripts((prev) => [...prev, { text, isUser, time }]);
-
-            // Local fallback alignment check
-            if (isUser && settings.enableLocalFallback && alignerRef.current) {
-              const res = alignerRef.current.checkTranscript(text);
-              if (res.isMistake) {
-                console.log('Local aligner flagged mistake:', res);
-                soundAlerts.playAidLocally();
-              }
-            }
-
-            // Capture mistake summary if model provides it
-            if (!isUser && (text.includes('خطأ') || text.includes('سورة') || text.includes('آية'))) {
-              setModelMistakesText((prev) => (prev ? `${prev}\n${text}` : text));
-            }
-          },
-          onModelSpeechStart: () => setIsModelSpeaking(true),
-          onModelSpeechEnd: () => setIsModelSpeaking(false),
-          onError: (err) => alert(err),
-        },
-        settings
-      );
-
-      liveSessionRef.current = session;
-      await session.startSession({
-        ephemeralToken: token,
-        referenceTextBlock: refBlock,
+  async function nextExamQuestion(opts: { surah?: number; juz?: number }) {
+    const key = `${opts.surah ?? ''}|${opts.juz ?? ''}`;
+    if (exam.current.key !== key || !exam.current.queue.length) {
+      const queue = await generateTestExam({
+        questionCount: 10,
+        scopeType: opts.surah ? 'surahs' : opts.juz ? 'juz' : 'all',
+        selectedSurahs: opts.surah ? [opts.surah] : undefined,
+        selectedJuz: opts.juz ? [opts.juz] : undefined,
       });
-
-      setScreen('session');
-    } catch (e: unknown) {
-      console.error(e);
-      alert(e instanceof Error ? e.message : 'فشل بدء الجلسة');
+      exam.current = { key, queue, n: 0 };
     }
-  };
+    const q = exam.current.queue.shift()!;
+    return {
+      n: ++exam.current.n,
+      title: q.typeName,
+      cue: q.cueText,
+      question: `${q.typeName} — سورة ${q.surahNameAr}، الآية ${q.ayahNo}`,
+      expected: q.expectedText,
+    };
+  }
 
-  // Start Test Mode
-  const handleStartTest = async (options: {
-    questionCount: number;
-    scopeType: 'all' | 'juz' | 'surahs';
-    selectedJuz?: number[];
-    selectedSurahs?: number[];
-    allowedTypes: QuestionType[];
-  }) => {
-    if (!isAuthenticated) {
-      setShowPasswordModal(true);
-      return;
-    }
-
-    try {
-      const questions = await generateTestExam(options);
-      if (questions.length === 0) {
-        alert('تعذر توليد أسئلة ضمن هذا النطاق، يرجى توسيع النطاق');
-        return;
+  function upsertYou(text: string, done: boolean) {
+    setLines((prev) => {
+      const last = prev[prev.length - 1];
+      if (last?.who === 'you' && last.live) {
+        return [...prev.slice(0, -1), { ...last, text, live: !done }];
       }
+      // the stretch's final text arrives after the teacher's reply already closed its line
+      if (done && prev.slice(-3).some((l) => l.who === 'you' && l.text === text)) return prev;
+      return [...prev, { id: ++lineId.current, who: 'you' as const, text, live: !done }].slice(-60);
+    });
+  }
 
-      setTestQuestions(questions);
-      setTranscripts([]);
-      setModelMistakesText('');
+  function addTeacher(text: string) {
+    setLines((prev) => {
+      // close any live line of mine before the teacher speaks
+      const closed = prev.map((l) => (l.live ? { ...l, live: false } : l));
+      return [...closed, { id: ++lineId.current, who: 'teacher' as const, text }].slice(-60);
+    });
+  }
 
-      const token = await fetchEphemeralToken();
-
-      // For test mode, initial reference block is empty or contains the first question expected answer
-      const refBlock = `REFERENCE TEXT (Warsh, KFGQPC):\nالسؤال الأول: ${questions[0].expectedText}`;
-
-      const session = new LiveQuranSession(
-        {
-          onTranscript: (text, isUser) => {
-            const time = new Date().toLocaleTimeString('ar-MA', {
-              hour: '2-digit',
-              minute: '2-digit',
-              second: '2-digit',
-            });
-            setTranscripts((prev) => [...prev, { text, isUser, time }]);
-          },
-          onModelSpeechStart: () => setIsModelSpeaking(true),
-          onModelSpeechEnd: () => setIsModelSpeaking(false),
-          onError: (err) => alert(err),
-        },
-        settings
-      );
-
-      liveSessionRef.current = session;
-      await session.startSession({
-        ephemeralToken: token,
-        referenceTextBlock: refBlock,
-      });
-
-      setScreen('test');
-    } catch (e: unknown) {
-      console.error(e);
-      alert(e instanceof Error ? e.message : 'فشل بدء الاختبار');
-    }
-  };
-
-  // Save session to history
-  const saveSessionToHistory = (sessionData: {
-    mode: 'recite' | 'test';
-    title: string;
-    score?: number;
-    mistakesCount: number;
-  }) => {
+  async function start(auto = false) {
+    setNote('');
+    setLines([]);
+    setCard(null);
+    setPosition('');
     try {
-      const raw = localStorage.getItem('hifz_warsh_sessions_history');
-      const list: SavedSession[] = raw ? JSON.parse(raw) : [];
-      const newEntry: SavedSession = {
-        id: `sess-${Date.now()}`,
-        date: new Date().toLocaleDateString('ar-MA', {
-          year: 'numeric',
-          month: 'short',
-          day: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-        }),
-        ...sessionData,
-      };
-      list.unshift(newEntry);
-      localStorage.setItem('hifz_warsh_sessions_history', JSON.stringify(list.slice(0, 50)));
-    } catch {
-      // ignore
+      const mushaf = await switchRiwaya(riwaya);
+      where.current = [];
+      exam.current = { key: '', queue: [], n: 0 };
+      startedAt.current = Date.now();
+      const s = new RecitationSession(
+        { getToken, mushaf, switchRiwaya, fromHafs, pastSessions: () => pastSessionsText(loadHistory()), tafsir, library, nextExamQuestion },
+        {
+          onState: (st, detail) => {
+            if (st === 'closed' && detail) {
+              // the session ended itself (idle, quota, connection): save it like «إنهاء»
+              setNote(detail);
+              if (session.current === s) stop();
+              return;
+            }
+            setState(st);
+          },
+          onYou: upsertYou,
+          onTeacher: addTeacher,
+          onSpeaking: setSpeaking,
+          onLevel: (lvl) => orb.current?.style.setProperty('--level', String(Math.min(1, lvl * 12))),
+          onPosition: setPosition,
+          onCard: setCard,
+          onPrayer: setPraying,
+          onReciting: (w) => {
+            where.current = [...where.current.filter((x) => x.s !== w.s), w];
+          },
+        },
+      );
+      session.current = s;
+      await s.start();
+    } catch (err) {
+      session.current?.stop();
+      session.current = null;
+      setState('idle');
+      const msg = err instanceof Error ? err.message : String(err);
+      if (auto) setNote('');
+      else setNote(/Permission|NotAllowed/i.test(msg) ? 'اسمح للتطبيق باستعمال الميكروفون ثم أعد المحاولة' : msg);
     }
-  };
+  }
 
-  const handleFinishRecitationSession = () => {
-    cleanupSession();
-
-    const surah = activeAyat.length > 0 ? getSurahByNo(activeAyat[0].s) : undefined;
-    const title = surah
-      ? `تسميع سورة ${surah.name_ar} (الآيات ${toArabicIndic(activeAyat[0].a)} إلى ${toArabicIndic(
-          activeAyat[activeAyat.length - 1].a
-        )})`
-      : 'جلسة تسميع مباشر';
-
-    saveSessionToHistory({
-      mode: 'recite',
-      title,
-      mistakesCount: transcripts.filter((t) => !t.isUser && t.text.includes('أعد')).length,
+  function stop() {
+    session.current?.stop();
+    session.current = null;
+    startedAt.current = 0;
+    setState('idle');
+    setSpeaking(false);
+    setPraying(false);
+    setLines((prev) => {
+      const kept = prev.filter((l) => l.text.trim()).map(({ who, text }) => ({ who, text }));
+      if (kept.length) {
+        const session: Past = { at: Date.now(), riwaya: riwayaRef.current, where: where.current, lines: kept };
+        const next = [session, ...loadHistory()].slice(0, 30);
+        fetch('/api/sessions', {
+          method: 'POST',
+          headers: { 'X-Access-Key': accessKey ?? '', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...session, ua: navigator.userAgent }),
+          keepalive: true,
+        }).catch(() => {});
+        store.set(HISTORY_KEY, JSON.stringify(next));
+        setHistory(next);
+      }
+      return prev.map((l) => ({ ...l, live: false }));
     });
+  }
 
-    setScreen('summary');
-  };
-
-  const handleFinishTestSession = (scoredQuestions: TestQuestion[]) => {
-    cleanupSession();
-    setTestQuestions(scoredQuestions);
-
-    let total = 0;
-    scoredQuestions.forEach((q) => {
-      if (q.userScoreStatus === 'first_time') total += 100;
-      else if (q.userScoreStatus === 'after_aid') total += 75;
-      else if (q.userScoreStatus === 'after_fath') total += 35;
-    });
-    const avgScore = Math.round(total / scoredQuestions.length);
-
-    saveSessionToHistory({
-      mode: 'test',
-      title: `اختبار كبار الحفاظ (${toArabicIndic(scoredQuestions.length)} أسئلة)`,
-      score: avgScore,
-      mistakesCount: scoredQuestions.filter((q) => q.userScoreStatus !== 'first_time').length,
-    });
-
-    setScreen('summary');
-  };
+  const r = riwayaOf(riwaya);
+  const status =
+    state === 'connecting' ? 'جارٍ الاتصال…'
+    : state === 'reconnecting' ? 'لحظة، أستأنف الجلسة…'
+    : state === 'listening' ? (speaking ? 'الشيخ يتكلّم' : praying ? 'معك في صلاتك' : 'أستمع إليك')
+    : 'اضغط وتكلّم';
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#071518] text-[#e6f0f2]">
-      {screen === 'start' && (
-        <StartScreen
-          onStartRecitation={handleStartRecitation}
-          onStartTest={handleStartTest}
-          onOpenSettings={() => setShowSettingsModal(true)}
-          onOpenHistory={() => setShowHistoryModal(true)}
-        />
+    <div className="app">
+      <header className="top">
+        <h1 className="brand">المُسَمِّع</h1>
+        <button
+          className="riwaya"
+          onClick={() => !active && setShowRiwayat(true)}
+          aria-label={`الرواية: ${r.name}${active ? '' : '، اضغط للتغيير'}`}
+          disabled={active}
+        >
+          <span className="ink" aria-hidden="true" />
+          <span className="riwaya-name">{r.short}</span>
+        </button>
+      </header>
+
+      <main className={`stage ${lines.length || card ? 'has-content' : ''}`}>
+        <button
+          ref={orb}
+          className={`orb ${active ? 'on' : ''} ${speaking ? 'speaking' : ''} ${state === 'connecting' || state === 'reconnecting' ? 'busy' : ''}`}
+          onClick={active ? stop : () => start()}
+          aria-label={active ? 'إنهاء الجلسة' : 'ابدأ'}
+        >
+          <Rosette />
+          <MicIcon />
+        </button>
+        <p className="status">{status}</p>
+        {(position || (praying && active)) && (
+          <p className="where">
+            {praying && active && <span className="prayer">في الصلاة</span>}
+            {position}
+          </p>
+        )}
+        {note && <p className="note">{note}</p>}
+
+        {card && (
+          <button className="card" onClick={() => setCard(null)} aria-label="إخفاء">
+            <span className="card-title">{card.title}</span>
+            <span className="quran">{card.text}</span>
+          </button>
+        )}
+
+        {lines.length > 0 ? (
+          <div className="captions" ref={captions} aria-live="polite">
+            {lines.map((l) => (
+              <p key={l.id} className={`line ${l.who} ${l.live ? 'live' : ''}`}>{l.text}</p>
+            ))}
+          </div>
+        ) : (
+          !active && (
+            <div className="hints">
+              {!accessKey && <p>افتح رابطك الخاص مرة واحدة على هذا الهاتف، ثم يتذكّرك.</p>}
+              <p>قل ما ستقرأ ثم اقرأ، واسأل شيخك عن الخطأ أو المعنى أو القراءات، أو قل «اختبرني».</p>
+              <p className="faint">وفي الصلاة قل قبل التكبير: «سأصلّي».</p>
+              {history.length > 0 && (
+                <button className="link" onClick={() => setShowHistory(true)}>الجلسات السابقة ({history.length})</button>
+              )}
+            </div>
+          )
+        )}
+      </main>
+
+      {active && (
+        <footer className="bottom">
+          <button className="end" onClick={stop}>إنهاء</button>
+        </footer>
       )}
 
-      {screen === 'session' && liveSessionRef.current && (
-        <SessionScreen
-          session={liveSessionRef.current}
-          activeAyat={activeAyat}
-          currentAyahIndex={currentAyahIndex}
-          transcripts={transcripts}
-          isModelSpeaking={isModelSpeaking}
-          onFinishSession={handleFinishRecitationSession}
-        />
-      )}
-
-      {screen === 'test' && liveSessionRef.current && (
-        <TestSessionScreen
-          session={liveSessionRef.current}
-          questions={testQuestions}
-          transcripts={transcripts}
-          onFinishTest={handleFinishTestSession}
-        />
-      )}
-
-      {screen === 'summary' && (
-        <SummaryScreen
-          mode={testQuestions.length > 0 ? 'test' : 'recite'}
-          scoredQuestions={testQuestions.length > 0 ? testQuestions : undefined}
-          modelMistakesText={modelMistakesText}
-          transcripts={transcripts}
-          onNewSession={() => {
-            setTestQuestions([]);
-            setActiveAyat([]);
-            setScreen('start');
+      {showHistory && <History items={history} onClose={() => setShowHistory(false)} />}
+      {showRiwayat && (
+        <RiwayaSheet
+          current={riwaya}
+          onPick={(k) => {
+            setRiwayaState(k);
+            setShowRiwayat(false);
           }}
+          onClose={() => setShowRiwayat(false)}
         />
       )}
-
-      {/* Modals */}
-      <PasswordModal
-        isOpen={showPasswordModal}
-        onSuccess={() => {
-          setIsAuthenticated(true);
-          setShowPasswordModal(false);
-        }}
-      />
-
-      <SettingsModal
-        isOpen={showSettingsModal}
-        onClose={() => setShowSettingsModal(false)}
-        settings={settings}
-        onUpdateSettings={setSettings}
-      />
-
-      <HistoryModal
-        isOpen={showHistoryModal}
-        onClose={() => setShowHistoryModal(false)}
-      />
     </div>
   );
 };
+
+const MicIcon = () => (
+  <svg className="mic" viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="9" y="2.5" width="6" height="12" rx="3" />
+    <path d="M5 11a7 7 0 0 0 14 0M12 18v3.5" />
+  </svg>
+);
+
+// The eight-pointed khatam of Moroccan zellige: two squares turned 45° against each other.
+const Rosette = () => (
+  <svg className="rosette" viewBox="-50 -50 100 100" aria-hidden="true">
+    <g className="star">
+      <rect x="-33" y="-33" width="66" height="66" rx="2" />
+      <rect x="-33" y="-33" width="66" height="66" rx="2" transform="rotate(45)" />
+    </g>
+    <circle className="ring" r="27" />
+  </svg>
+);
+
+const RiwayaSheet: React.FC<{ current: RiwayaKey; onPick: (k: RiwayaKey) => void; onClose: () => void }> = ({ current, onPick, onClose }) => {
+  useEffect(() => {
+    Object.keys(RIWAYAT).forEach((k) => useMushafFont(k as RiwayaKey));
+    useMushafFont(current);
+  }, [current]);
+  return (
+    <div className="sheet" role="dialog" aria-label="اختر الرواية">
+      <div className="sheet-head">
+        <span>الرواية</span>
+        <button className="link" onClick={onClose}>إغلاق</button>
+      </div>
+      <div className="sheet-body riwayat">
+        {Object.values(RIWAYAT).map((x) => (
+          <button key={x.key} className={`riwaya-row ${x.key === current ? 'current' : ''}`} style={{ '--row-ink': x.color } as React.CSSProperties} onClick={() => onPick(x.key)}>
+            <span className="ink" aria-hidden="true" />
+            <span className="riwaya-row-text">
+              <span className="riwaya-row-name">{x.name}</span>
+              <span className="riwaya-row-count">{x.count}</span>
+            </span>
+            <span className="riwaya-row-sample" style={{ fontFamily: `'Mushaf-${x.key}', serif` }}>{x.sample}</span>
+          </button>
+        ))}
+        <p className="faint">ويمكنك أن تطلبها من شيخك بصوتك في أثناء الجلسة: «سأقرأ برواية قالون».</p>
+      </div>
+    </div>
+  );
+};
+
+const History: React.FC<{ items: Past[]; onClose: () => void }> = ({ items, onClose }) => (
+  <div className="sheet" role="dialog" aria-label="الجلسات السابقة">
+    <div className="sheet-head">
+      <span>الجلسات السابقة</span>
+      <button className="link" onClick={onClose}>إغلاق</button>
+    </div>
+    <div className="sheet-body">
+      {items.map((p) => (
+        <details key={p.at}>
+          <summary>
+            {new Date(p.at).toLocaleString('ar-MA-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' })}
+            {p.riwaya && <span className="past-riwaya" style={{ color: riwayaOf(p.riwaya).color }}> · {riwayaOf(p.riwaya).short}</span>}
+          </summary>
+          {p.lines.map((l, i) => (
+            <p key={i} className={`line ${l.who}`}>{l.text}</p>
+          ))}
+        </details>
+      ))}
+    </div>
+  </div>
+);

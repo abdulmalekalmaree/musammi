@@ -10,9 +10,9 @@
 const fs = require('fs');
 const path = require('path');
 
-const quranPath = path.join(__dirname, '..', 'client', 'public', 'warsh_quran.json');
-const surahsPath = path.join(__dirname, '..', 'client', 'public', 'warsh_surahs.json');
-const mutashabPath = path.join(__dirname, '..', 'client', 'public', 'mutashabihat.json');
+const quranPath = path.join(__dirname, '..', 'client', 'public', 'riwayat', 'warsh', 'quran.json');
+const surahsPath = path.join(__dirname, '..', 'client', 'public', 'riwayat', 'warsh', 'surahs.json');
+const mutashabPath = path.join(__dirname, '..', 'client', 'public', 'riwayat', 'warsh', 'mutashabihat.json');
 
 const quran = JSON.parse(fs.readFileSync(quranPath, 'utf8'));
 const surahs = JSON.parse(fs.readFileSync(surahsPath, 'utf8'));
