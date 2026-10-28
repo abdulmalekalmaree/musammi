@@ -166,12 +166,12 @@ export const App: React.FC = () => {
 
   async function tafsir(hafsId: number, book?: string) {
     const q = new URLSearchParams({ hafs: String(hafsId), book: book ?? 'ibn_juzay' });
-    const res = await fetch('/api/tafsir?' + q, { headers: authed() });
+    const res = await fetch('/api/tafsir?' + q, { headers: authed(), signal: AbortSignal.timeout(15000) });
     return res.json();
   }
 
   async function library(book: string, query: string) {
-    const res = await fetch('/api/library?' + new URLSearchParams({ book, q: query }), { headers: authed() });
+    const res = await fetch('/api/library?' + new URLSearchParams({ book, q: query }), { headers: authed(), signal: AbortSignal.timeout(15000) });
     return res.json();
   }
 
@@ -271,7 +271,7 @@ export const App: React.FC = () => {
           },
           onEvent: (what) => {
             const t = Math.round((Date.now() - startedAt.current) / 1000);
-            events.current = [...events.current, `${t}s ${what}`].slice(-100);
+            events.current = [...events.current, `${t}s ${what}`].slice(-400);
           },
           onReciting: (w) => {
             where.current = [...where.current.filter((x) => x.s !== w.s), w];

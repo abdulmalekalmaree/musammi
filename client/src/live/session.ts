@@ -141,6 +141,9 @@ export class RecitationSession {
   private teacher = '';
   private voiced = false; // this turn has real Arabic words (not a silent <no speech> clip)
   private pending: string[] = []; // audio held until we know the turn is voiced
+  private micMax = 0; // loudest frame in the last 30 s, and frames counted (diagnostics: is the mic alive?)
+  private micFrames = 0;
+  private heard = 0; // transcript characters of the current stretch (diagnostics)
   private muted = false; // in salat: this turn is not a fath (a stray remark), so it is not played
   private current: { s: number; a: number } | null = null;
 
@@ -314,6 +317,11 @@ export class RecitationSession {
     this.seg.talking = !this.reciting;
     const cut = this.seg.feed(pcm);
     this.ev.onLevel(this.seg.level);
+    this.micMax = Math.max(this.micMax, this.seg.level);
+    if (++this.micFrames % 300 === 0) {
+      this.ev.onEvent(`mic max=${this.micMax.toFixed(3)} ${this.ready ? '' : 'not-ready '}${this.closing ? 'held' : 'open'}`);
+      this.micMax = 0;
+    }
 
     // Client-side barge-in for long answers only: a one-word «أعد» must play over the recitation.
     this.voicedRunMs = this.seg.speaking ? this.voicedRunMs + 100 : 0;
@@ -341,6 +349,7 @@ export class RecitationSession {
       return;
     }
     if (cut) {
+      this.ev.onEvent(`cut lvl=${this.seg.level.toFixed(3)}`);
       this.send({ realtimeInput: { activityEnd: {} } });
       this.closing = true;
       this.finishYou();
@@ -351,6 +360,7 @@ export class RecitationSession {
 
   private reopen() {
     if (!this.closing || !this.ready || this.toolPending) return;
+    if (this.held.length > 20) this.ev.onEvent(`reopen after ${this.held.length / 10}s held`);
     clearTimeout(this.idleTimer);
     clearTimeout(this.hardTimer);
     this.closing = false;
@@ -384,6 +394,7 @@ export class RecitationSession {
       this.idleTimer = setTimeout(() => this.reopen(), 1500);
     }
     if (msg.toolCall?.functionCalls) {
+      this.ev.onEvent('tool ' + msg.toolCall.functionCalls.map((c: { name: string }) => c.name).join(','));
       // a lookup can take seconds: no timer may reopen the turn (that would cancel the answer)
       this.afterTool = true;
       this.toolPending = true;
@@ -407,6 +418,7 @@ export class RecitationSession {
         }
         if (this.tracker.skipped) this.reportSkip(this.tracker.skipped);
         this.you += t;
+        this.heard += t.length;
         const said = plain(this.you);
         if (!this.praying && TAKBIR.test(said))
           this.setPraying(true, '(ملاحظة آلية من التطبيق: كبّر تكبيرة الإحرام، فهو الآن في الصلاة. طبّق قواعد الصلاة، ولا تقل شيئاً الآن.)');
@@ -443,6 +455,8 @@ export class RecitationSession {
     }
     if (sc.generationComplete || sc.turnComplete) {
       const said = cleanSpoken(this.teacher);
+      this.ev.onEvent(`gen heard=${this.heard} said=${said.length}${this.afterTool ? ' afterTool' : ''}`);
+      this.heard = 0;
       if (this.muted) this.ev.onEvent('muted: ' + said);
       else if (said) this.ev.onTeacher(said);
       this.muted = false;
