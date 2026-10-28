@@ -214,6 +214,7 @@ export const App: React.FC = () => {
       cue: q.cueText,
       question: `${q.typeName} — سورة ${q.surahNameAr}، الآية ${q.ayahNo}`,
       expected: q.expectedText,
+      ayat: q.type === 'where_is_this' ? [] : q.expectedAyatList.map((x) => ({ s: x.s, a: x.a })), // a name is asked: nothing to recite
     };
   }
 

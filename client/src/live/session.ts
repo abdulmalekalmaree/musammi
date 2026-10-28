@@ -56,7 +56,7 @@ export interface SessionDeps {
   pastSessions: () => string;
   tafsir: (hafsId: number, book?: string) => Promise<Record<string, unknown>>;
   library: (book: string, query: string) => Promise<Record<string, unknown>>;
-  nextExamQuestion: (opts: { surah?: number; juz?: number }) => Promise<{ n: number; title: string; cue: string; question: string; expected: string }>;
+  nextExamQuestion: (opts: { surah?: number; juz?: number }) => Promise<{ n: number; title: string; cue: string; question: string; expected: string; ayat: { s: number; a: number }[] }>;
 }
 
 const WS_BASE = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.';
@@ -129,8 +129,13 @@ export class RecitationSession {
   private praying = false;
   private locator: MushafLocator | null = null;
   private unplaced: string[] = []; // the last recited words (in salat), to find the place in the whole mushaf
+  // An exam question is open: the tracker follows its expected ayat; a recitation from elsewhere is located and told.
+  private exam: { ayat: Ayah[]; near: Set<number>; told: Set<number> } | null = null;
   private reconnecting = false;
   private lapseSent = false; // one nudge per stop
+  // A fath was asked for: the generation that closes the empty activity comes first and says nothing; reopening
+  // then (the reciter is often already repeating) cancels the fath itself, so the turn waits for it.
+  private fathPending = false;
   private stretchMark: { reached: number; matched: number; seen: number; exact: number } | null = null; // the tracker when the stretch closed
   private lastTeacherAt = 0;
   private closing = false;
@@ -382,6 +387,7 @@ export class RecitationSession {
   /** In salat: the reciter stopped or repeated where they stopped (asking for what follows) → the fath. */
   private askFath(what: string) {
     this.lapseSent = true; // one fath per stop
+    this.fathPending = true;
     const next = this.tracker.nextPhrase();
     this.ev.onEvent(`fath? (${what}) ${next}`);
     this.send({ realtimeInput: { activityEnd: {} } });
@@ -397,6 +403,7 @@ export class RecitationSession {
     if (this.held.length > 20) this.ev.onEvent(`reopen after ${this.held.length / 10}s held`);
     clearTimeout(this.idleTimer);
     clearTimeout(this.hardTimer);
+    this.fathPending = false;
     this.closing = false;
     this.send({ realtimeInput: { activityStart: {} } });
     for (const data of this.held) this.send({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data } } });
@@ -423,7 +430,7 @@ export class RecitationSession {
       this.reconnect('goAway');
       return;
     }
-    if (msg.voiceActivity?.type === 'ACTIVITY_END' && this.closing) {
+    if (msg.voiceActivity?.type === 'ACTIVITY_END' && this.closing && !this.fathPending) {
       clearTimeout(this.idleTimer);
       this.idleTimer = setTimeout(() => this.reopen(), 1500);
     }
@@ -452,11 +459,12 @@ export class RecitationSession {
           if (t.trim().split(/\s+/).length >= 2) this.reciting = false;
           if (this.praying) this.findPlace(t);
         }
+        if (this.exam) this.examElsewhere(t); // common words may move the tracker a little: judge the stretch
         if (this.tracker.skipped) this.reportSkip(this.tracker.skipped);
         this.you += t;
         this.heard += t.length;
         // «افتح»: the exact words come from the app, so the teacher never says them from memory
-        if (FATH_ASKED.test(plain(this.you).trim()) && plain(this.you).trim().split(/\s+/).length <= 4 && this.tracker.at() > 0) {
+        if (FATH_ASKED.test(plain(this.you).trim()) && plain(this.you).trim().split(/\s+/).length <= 4 && (this.tracker.at() > 0 || this.exam)) {
           this.lapseSent = false;
           this.askFath('طلب القارئ الفتح');
         }
@@ -507,6 +515,11 @@ export class RecitationSession {
       this.pending = [];
       const spoke = this.genHadAudio;
       this.genHadAudio = false;
+      if (this.fathPending && !spoke && !said) {
+        this.ev.onEvent('fath: waiting');
+        return; // askFath's hard timer reopens if it never comes
+      }
+      this.fathPending = false;
       if (this.afterTool && !spoke) {
         // the tool's answer is still to come
         clearTimeout(this.idleTimer);
@@ -522,7 +535,7 @@ export class RecitationSession {
         const mark = this.stretchMark;
         this.stretchMark = null;
         if (this.praying && mark && !said && Date.now() - this.lastTeacherAt > 10000 && this.tracker.matched - mark.matched >= 2 &&
-            this.tracker.at() <= mark.reached && this.tracker.midAyah() && this.tracker.leftInAyah() >= 2)
+            this.tracker.at() <= mark.reached && this.tracker.midAyah() && this.tracker.leftInAyah() >= 1)
           this.askFath('كرّر المصلي ما وقف عنده');
       }
     }
@@ -542,7 +555,8 @@ export class RecitationSession {
     const at = found?.ayah;
     if (!found || !at) return;
     const range = rangeFrom(m.quran, at.s, at.a, 3);
-    this.tracker.setRange(range);
+    this.exam = null;
+    this.tracker.setRange(range, false, m.diffs);
     this.tracker.feed(this.unplaced.slice(found.from).join(' ') + ' ');
     this.unplaced = [];
     this.lastRecitedAt = Date.now();
@@ -554,6 +568,44 @@ export class RecitationSession {
     this.ev.onEvent(`placed ${at.s}:${at.a}`);
     const ref = formatReference(range, m.surahs, m.diffs, riwayaOf(m.key).short);
     this.send({ realtimeInput: { text: `(ملاحظة آلية من التطبيق: المصلي يقرأ الآن من سورة ${name}، الآية ${at.a}. هذا نصّها المرجعي فاحكم به، ولا تقل شيئاً الآن.)\n${ref}` } });
+  }
+
+  /** The tracker follows the expected answer, so a fath (asked, or after a long stop) comes from it and not from
+   *  the place recited before the exam. No ayat (the question asks for a surah name): nothing to follow. */
+  private openExam(want: { s: number; a: number }[]) {
+    const m = this.deps.mushaf;
+    const ayat = want.map((w) => m.quran.find((x) => x.s === w.s && x.a === w.a)).filter((x): x is Ayah => !!x);
+    this.tracker.setRange(ayat, false, m.diffs);
+    // the ayah just before or after is not «elsewhere» (starting a little early, going on after the answer)
+    const near = new Set(ayat.flatMap((x) => [x.id - 1, x.id, x.id + 1]));
+    this.exam = { ayat, near, told: new Set() };
+    this.unplaced = [];
+    this.reciting = false; // no fath before the answer starts
+    this.lastRecitedAt = 0;
+    this.lapseSent = false;
+    if (ayat[0]) this.current = { s: ayat[0].s, a: ayat[0].a };
+    this.ev.onEvent(`exam ${ayat.map((x) => `${x.s}:${x.a}`).join(',') || 'name'}`);
+  }
+
+  /** The answer does not follow the expected ayat: find where in the mushaf it is from, and tell the teacher. */
+  private examElsewhere(chunk: string) {
+    const m = this.deps.mushaf;
+    const exam = this.exam;
+    if (!exam?.ayat.length) return;
+    this.remember(chunk);
+    this.locator ??= new MushafLocator(m.quran);
+    // the whole mushaf, the expected ayat included: a clear place elsewhere (mutashabihat that fit both stay unknown)
+    const at = this.locator.locate(this.unplaced)?.ayah;
+    if (!at || exam.near.has(at.id) || exam.told.has(at.id)) return;
+    exam.told.add(at.id);
+    this.unplaced = [];
+    this.tracker.setRange(exam.ayat, false, m.diffs); // a fath now is the beginning of the expected answer
+    this.reciting = false; // and only when asked: the teacher says «أعد» first
+    const name = m.surahs.find((x) => x.no === at.s)?.name_ar ?? '';
+    const want = exam.ayat;
+    const wantName = m.surahs.find((x) => x.no === want[0]?.s)?.name_ar ?? '';
+    this.ev.onEvent(`exam elsewhere ${at.s}:${at.a}`);
+    this.send({ realtimeInput: { text: `(ملاحظة آلية من التطبيق: ما يقرؤه الآن ليس الجواب المطلوب: هو من سورة ${name}، الآية ${at.a} بعدّ ${riwayaOf(m.key).short}، والجواب المطلوب من سورة ${wantName}، الآية ${want[0]?.a}. احكم بهذا لا بحفظك: «أعِد»، وإن سألك عمّا قرأه فأخبره بموضعه هذا، ولا تكشف الجواب إلا إذا طلب الفتح.)` } });
   }
 
   /** The model misses skipped ayat (a jump to a similar ayah); the client's alignment tells it plainly. */
@@ -580,7 +632,8 @@ export class RecitationSession {
           if (args.numbering === 'hafs') at = (await this.deps.fromHafs(at.s, at.a)) ?? at;
           const range = rangeFrom(m.quran, at.s, at.a);
           if (range.length) {
-            this.tracker.setRange(range);
+            this.exam = null;
+            this.tracker.setRange(range, false, m.diffs);
             this.reciting = true;
             this.current = { s: range[0].s, a: range[0].a };
             const name = m.surahs.find((x) => x.no === range[0].s)?.name_ar ?? '';
@@ -599,6 +652,7 @@ export class RecitationSession {
         } else if (c.name === 'exam_question') {
           const q = await this.deps.nextExamQuestion({ surah: args.surah, juz: args.juz });
           this.ev.onCard({ title: `السؤال ${q.n} · ${q.title}`, text: q.cue });
+          this.openExam(q.ayat);
           response = { number: q.n, question: q.question, cue_shown_on_screen: q.cue, EXPECTED: q.expected };
         } else if (c.name === 'tafsir') {
           const key = `${Number(args.surah) || this.current?.s || 1}:${Number(args.ayah) || this.current?.a || 1}`;
@@ -610,6 +664,7 @@ export class RecitationSession {
           const next = await this.deps.switchRiwaya(args.riwaya);
           this.deps.mushaf = next;
           this.locator = null;
+          this.exam = null;
           this.tracker.setRange([]);
           this.current = null;
           response = { result: `صارت الرواية المختارة: ${riwayaOf(next.key).name}. احكم بها من الآن، واستدعِ open_mushaf للموضع.\n${riwayaBrief(riwayaOf(next.key))}` };
@@ -618,12 +673,13 @@ export class RecitationSession {
         } else if (c.name === 'play_recitation') {
           const s = Number(args.surah) || this.current?.s || 1;
           const from = Number(args.from_ayah) || 1;
-          const span = await ayahSpan(m.key, s, from, Number(args.to_ayah) || from);
+          const span = await ayahSpan(m.key, s, from, Number(args.to_ayah) || from, args.reciter);
           if ('error' in span) response = { error: span.error };
           else {
             const name = m.surahs.find((x) => x.no === s)?.name_ar ?? '';
             this.playMushaf(span.url, span.start, span.end, `${span.reciter} · سورة ${name} ${from}${Number(args.to_ayah) > from ? '–' + args.to_ayah : ''}`);
-            response = { result: `يُتلى الآن بصوت ${span.reciter} برواية ${riwayaOf(m.key).short}. اسكت حتى ينتهي.` };
+            const missing = span.missing ? `ليس في التطبيق تسجيل لـ«${args.reciter}» برواية ${riwayaOf(m.key).short}، فأخبره بذلك. ` : '';
+            response = { result: `${missing}يُتلى الآن بصوت ${span.reciter} برواية ${riwayaOf(m.key).short}. اسكت حتى ينتهي.` };
           }
         } else if (c.name === 'past_sessions') {
           response = { result: this.deps.pastSessions() || 'لا توجد جلسات سابقة على هذا الجهاز.' };

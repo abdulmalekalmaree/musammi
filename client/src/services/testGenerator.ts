@@ -4,6 +4,7 @@ import {
   loadMutashabihatData,
   getSurahByNo,
 } from './quranData';
+import { normalizeTranscript } from '../utils/arabic';
 
 export type QuestionType =
   | 'continue_ayah' // (a) continue from start of ayah for N ayat
@@ -26,6 +27,13 @@ export interface TestQuestion {
   expectedAyatList: CompactAyah[];
   userScoreStatus?: 'first_time' | 'after_aid' | 'after_fath' | 'failed';
   mistakeCount?: number;
+}
+
+/** Does the cue open the ayah? (Some mutashabih phrases sit in the middle of an ayah.) */
+function startsAyah(ayah: string, cue: string): boolean {
+  const words = (t: string) => normalizeTranscript(t).split(' ').filter(Boolean);
+  const [a, c] = [words(ayah), words(cue)];
+  return c.length > 0 && c.every((w, i) => a[i] === w);
 }
 
 /**
@@ -166,6 +174,8 @@ export async function generateTestExam(options: {
         if (mutashabihat.length > 0) {
           const mGroup = mutashabihat[getRandomInt(0, mutashabihat.length - 1)];
           const occ = mGroup.occurrences[getRandomInt(0, mGroup.occurrences.length - 1)];
+          // the question is asked from the beginning of an ayah, never from its middle
+          if (!startsAyah(occ.full_text, mGroup.cue)) continue;
           const sMeta = getSurahByNo(occ.sura);
           candidateQuestion = {
             id: `q-${round}-${occ.sura}-${occ.aya}`,

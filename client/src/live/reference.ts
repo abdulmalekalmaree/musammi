@@ -121,9 +121,13 @@ export class MushafLocator {
   }
 }
 
+/** The input transcription leans to Hafs: at a farsh word its Hafs form also counts as reaching that word. */
+const simWord = (w: string, x: { w: string; h?: string }) => (x.h ? Math.max(sim(w, x.w), sim(w, x.h)) : sim(w, x.w));
+
 /** Follows the reciter through the reference range using the live input transcription. */
 export class PositionTracker {
-  private words: { w: string; idx: number; t?: string }[] = []; // idx → index in ayat; t: the word as printed
+  // idx → index in ayat; t: the word as printed; h: the word as Hafs reads it, where this riwaya differs (farsh)
+  private words: { w: string; idx: number; t?: string; h?: string }[] = [];
   private ptr = 0;
   private pending = '';
   ayat: Ayah[] = [];
@@ -144,7 +148,7 @@ export class PositionTracker {
       let hit = 0, j = k;
       for (const w of ws) {
         for (let t = j; t < Math.min(j + (hit ? 3 : 6), this.words.length); t++) {
-          if (sim(w, this.words[t].w) >= 0.8) { hit++; j = t + 1; break; }
+          if (simWord(w, this.words[t]) >= 0.8) { hit++; j = t + 1; break; }
         }
       }
       return { hit, end: j };
@@ -169,14 +173,21 @@ export class PositionTracker {
     }
   }
 
-  setRange(ayat: Ayah[], keepPosition = false) {
+  setRange(ayat: Ayah[], keepPosition = false, diffs: HafsDiffs = {}) {
     const curId = keepPosition ? this.current()?.id : undefined;
     this.ayat = ayat;
     this.words = [];
     ayat.forEach((x, idx) => {
       const ws = normalizeTranscript(x.c || x.t).split(' ').filter(Boolean);
       const printed = x.t.split(/\s+/).filter((t) => /[\u0621-\u064A\u0671-\u06D3]/.test(t));
-      ws.forEach((w, k) => this.words.push({ w, idx, t: printed.length === ws.length ? printed[k] : undefined }));
+      const hafs = new Map<number, string>();
+      for (const [r, h] of diffs[`${x.s}:${x.a}`] ?? []) {
+        const [nr, nh] = [normalizeTranscript(r), normalizeTranscript(h)];
+        if (nr === nh || nr.includes(' ') || nh.includes(' ')) continue; // same once unvowelled, or several words
+        const k = ws.findIndex((w, i) => w === nr && !hafs.has(i));
+        if (k >= 0) hafs.set(k, nh);
+      }
+      ws.forEach((w, k) => this.words.push({ w, idx, t: printed.length === ws.length ? printed[k] : undefined, h: hafs.get(k) }));
     });
     this.ptr = 0;
     if (curId !== undefined) {
@@ -211,13 +222,14 @@ export class PositionTracker {
       // search a little backwards (repetition after «أعد») and forwards (skips, mis-hearings)
       const from = Math.max(0, this.ptr - 8), to = Math.min(this.words.length, this.ptr + 14);
       for (let k = from; k < to; k++) {
-        const sc = sim(w, this.words[k].w) - Math.abs(k - this.ptr) * 0.004;
+        const sc = simWord(w, this.words[k]) - Math.abs(k - this.ptr) * 0.004;
         if (sc > bestScore) { bestScore = sc; best = k; }
       }
       if (best >= 0) {
+        // exact only in this riwaya's own form: a Hafs form reaches the word but may be a real slip
+        if (sim(w, this.words[best].w) - Math.abs(best - this.ptr) * 0.004 >= 0.88) this.exact++;
         this.ptr = best + 1;
         this.matched++;
-        if (bestScore >= 0.88) this.exact++;
       }
     }
     this.reached = Math.max(this.reached, this.ptr);
@@ -242,7 +254,7 @@ export class PositionTracker {
     if (word.length < 2) return false;
     return this.words
       .slice(Math.max(0, this.ptr - 40), this.ptr + 25) // behind: the fath for a skipped ayah
-      .some(({ w }) => w.startsWith(word) || word.startsWith(w) || sim(w, word) >= 0.75);
+      .some((x) => x.w.startsWith(word) || word.startsWith(x.w) || simWord(word, x) >= 0.75);
   }
 
   /** The words of the fath as printed in the mushaf: from the reciter's place to the next waqf mark or the end of

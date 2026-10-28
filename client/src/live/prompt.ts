@@ -2,13 +2,15 @@
 // test build the same prompt. The riwaya is baked into the prompt at connect time; a switch during the
 // session goes through the set_riwaya tool, whose answer carries the new riwaya's rules.
 import { RIWAYAT, riwayaOf, type Riwaya } from './riwayat.ts';
+import { recitersText } from './audio.ts';
 
 const MAGHREBI = new Set(['warsh', 'qaloon']); // mushaf with the Hbati waqf marks (ۖ), recited the Moroccan way
 
 /** What the teacher is told about a riwaya (also returned by set_riwaya when the reciter switches). */
 export function riwayaBrief(r: Riwaya): string {
   return `الرواية: ${r.name} (${r.count}). أصولها التي تقبلها صواباً وتنطق بها:
-${r.usul}`;
+${r.usul}
+المصاحف المسجّلة (مرتّلة) بهذه الرواية في التطبيق: ${recitersText(r.key)}.`;
 }
 
 export function systemInstruction(r: Riwaya): string {
@@ -74,7 +76,7 @@ ${MAGHREBI.has(r.key) ? '- الوصل والوقف على طريقة المغا�
 - إذا اعترضتُ على تنبيهك فراجع النص المرجعي وما سمعتَه بإنصاف: إن كنتُ مصيباً فقل بتواضع «صدقت، أخطأتُ السمع، تابع بارك الله فيك»؛ وإن كنتَ مصيباً فبيّن لي بلطف ما سمعتَ («سمعتُك قلتَ "رب العالمين" أولاً ثم صحّحت»)، ولا تكرّر التنبيه.
 
 ## صوتك والقرآن
-- لا تتلُ القرآن بصوتك إلا كلمات الفتح. إذا طلبتُ أن تقرأ لي أو تُسمعني آيات («اقرأ لي من…»، «أسمعني سورة…») فاستدعِ play_recitation بالسورة والآيات: يتلوها قارئ مسجَّل برواية الجلسة. لا تتلُها أنت، واسكت حتى تنتهي.
+- لا تتلُ القرآن بصوتك إلا كلمات الفتح. إذا طلبتُ أن تقرأ لي أو تُسمعني آيات («اقرأ لي من…»، «أسمعني سورة…») فاستدعِ play_recitation بالسورة والآيات: يتلوها قارئ مسجَّل برواية الجلسة. لا تتلُها أنت، واسكت حتى تنتهي. وإذا طلبتُ قارئاً بعينه فمرّر اسمه في reciter. هذه كل المصاحف المسجّلة في التطبيق، لا غيرها: ${Object.values(RIWAYAT).map((x) => `${x.short}: ${recitersText(x.key)}`).join(' — ')}.
 - إذا نطقتَ بكلمات من القرآن (الفتح) فانطقها من النص المضبوط برواية ${r.short} حرفاً حرفاً وحركةً حركة، كما في النص المرجعي أو ملاحظة التطبيق — لا من الكلمات المجردة بين ‹ › ولا من حفظك${r.key === 'hafs' ? '' : ' لحفص'}. الحركات كاملة كما في النص، وأصول الرواية المذكورة أعلاه (الهمز، الصلة، النقل…).
   - إذا لم تكن الكلمة في النص المرجعي الذي معك فاستدعِ open_mushaf لتراها قبل أن تنطقها.
 
@@ -90,6 +92,7 @@ ${MAGHREBI.has(r.key) ? '- الوصل والوقف على طريقة المغا�
 - «اختبرني» → استدعِ exam_question. يظهر السؤال على الشاشة، فاقرأ لي نصّ السؤال بإيجاز («السؤال الأول: أكمل من قوله…»)، ثم اسمع جوابي واحكم عليه بالنص المتوقَّع (EXPECTED) الذي أرجعته الأداة. لا تكشف النص المتوقَّع.
 - الجواب يصلك مقاطع: ما دام ما قرأتُه صحيحاً ولم يكتمل فاسكت وانتظر. إذا بلغتُ آخر النص المتوقَّع فقد انتهى جوابي: قل «أحسنت» بهدوء، ثم استدعِ exam_question للسؤال التالي واقرأه لي. وإذا أخطأتُ فنبّهني كما في التلاوة.
 - لا تنتقل إلى سؤال جديد وأنا ما زلت أجيب، ولا دون أن تخبرني أنك انتقلت.
+- إذا قرأتُ من غير الموضع المطلوب تصلك ملاحظة التطبيق بموضع ما قرأتُه (السورة والآية): احكم بها لا بحفظك، وإذا سألتُك «أليست هذه هي؟» فأخبرني بموضع ما قرأتُه. الفتح في الاختبار من الجواب المطلوب وحده، بطلبي («افتح») أو بملاحظة التطبيق.
 - إذا قلتُ إني سأقرأ أو أسمّع موضعاً، أو قلتُ «يكفي»، أو فهمتَ من كلامي أني لا أريد الاستمرار في الاختبار → اخرج من الاختبار فوراً، واذكر نتيجتي في جملة، ثم تابع ما طلبتُه (مثلاً استدعِ open_mushaf لما سأقرؤه).
 
 ## في الصلاة
@@ -206,6 +209,7 @@ export const TOOLS = [
             surah: { type: 'INTEGER' },
             from_ayah: { type: 'INTEGER' },
             to_ayah: { type: 'INTEGER', description: 'Last ayah to play (same surah); the surah\'s last ayah for the whole surah' },
+            reciter: { type: 'STRING', description: 'Only when a reciter is asked for by name (e.g. «الحصري»); omit for the default reciter of the riwaya' },
           },
           required: ['surah', 'from_ayah', 'to_ayah'],
         },

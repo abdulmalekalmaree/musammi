@@ -54,7 +54,7 @@
    - **العنوان الثابت:** `https://hifz.benjelloun.dev` عبر نفق Cloudflare المسمّى `hifz-warsh` (`~/.cloudflared/hifz-warsh.yml`، خدمة `hifz-warsh-tunnel`).
    - **التفسير:** أداة `tafsir` تقرأ من الشاملة المحلية (`/api/tafsir`): فهرس الآيات في `service/tafseer.db` (بأرقام حفص؛ التحويل من ورش في `data/warsh_to_hafs.json`).
    - **لا بحث ويب:** جلسة Live مع أداة googleSearch تُرفض في الطبقة المجانية (حصة صفر).
-   - **فروق ورش عن حفص:** `scripts/build_warsh_hafs_diff.py` يبني `client/public/warsh_hafs_diff.json` (٤٦٩ كلمة)، وتُرسل مع نص المقطع.
+   - **فروق كل رواية عن حفص (الفرش):** `scripts/build_riwayat.py` يبني `client/public/riwayat/<key>/diff.json` (ورش ٤٦٤ كلمة، قالون ٧٢٧، شعبة ٣١٧، الدوري ٧٢٠، السوسي ٧٩٣، البزي ٤٩٥، قنبل ٤٨٨)، وتُرسل مع نص المقطع. والمتتبّع (`PositionTracker`) يقبل صيغة حفص عند هذه الكلمات لأن التفريغ يميل إلى حفص، لكنه لا يعدّها مطابقة تامة (فقد تكون خطأً حقيقياً).
    - **الجلسات:** تُحفظ على الحاسوب في `sessions/` عند «إنهاء» (وما كان محفوظاً في الهاتف يُرفع مرة واحدة).
 
 4. **تشغيل الخادم:**
