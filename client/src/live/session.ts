@@ -70,6 +70,7 @@ const TAKBIR = /الله ?اكبر/;
 const TASLIM = /السلام عليكم/;
 const plain = (t: string) =>
   t.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
+const QUICK_TOOLS = new Set(['open_mushaf', 'show_ayah', 'set_riwaya', 'prayer_mode']);
 const VOICE_GAIN = 0.8;
 const SOFT_GAIN = 0.45; // «أعِد»، «أحسنت»: a quiet word over the recitation
 
@@ -132,6 +133,9 @@ export class RecitationSession {
   private hardTimer: ReturnType<typeof setTimeout> | undefined;
   private voicedRunMs = 0;
   private afterTool = false; // a tool call's answer («تفضّل») comes in a later generation
+  // How long the recitation is held for that answer. Opening the mushaf is often silent (the reciter already
+  // started), and holding the recitation makes every remark late; a lookup answer needs time to think.
+  private toolWaitMs = 8000;
   private toolPending = false; // a tool is running: the turn must stay closed
   private genHadAudio = false;
   private turnGain: GainNode | null = null;
@@ -394,7 +398,9 @@ export class RecitationSession {
       this.idleTimer = setTimeout(() => this.reopen(), 1500);
     }
     if (msg.toolCall?.functionCalls) {
-      this.ev.onEvent('tool ' + msg.toolCall.functionCalls.map((c: { name: string }) => c.name).join(','));
+      const names: string[] = msg.toolCall.functionCalls.map((c: { name: string }) => c.name);
+      this.ev.onEvent('tool ' + names.join(','));
+      this.toolWaitMs = names.every((n) => QUICK_TOOLS.has(n)) ? 2500 : 8000;
       // a lookup can take seconds: no timer may reopen the turn (that would cancel the answer)
       this.afterTool = true;
       this.toolPending = true;
@@ -471,7 +477,7 @@ export class RecitationSession {
         this.idleTimer = setTimeout(() => {
           this.afterTool = false;
           this.reopen();
-        }, 8000);
+        }, this.toolWaitMs);
       } else {
         this.afterTool = false;
         this.reopen();
@@ -585,7 +591,7 @@ export class RecitationSession {
     this.idleTimer = setTimeout(() => {
       this.afterTool = false;
       this.reopen();
-    }, 8000);
+    }, this.toolWaitMs);
   }
 
   // ── playback ───────────────────────────────────────────────────────────
