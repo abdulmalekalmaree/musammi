@@ -127,6 +127,8 @@ export class RecitationSession {
   private unplaced: string[] = []; // the last recited words (in salat), to find the place in the whole mushaf
   private reconnecting = false;
   private lapseSent = false; // one nudge per stop
+  private stretchMark: { reached: number; matched: number; seen: number; exact: number } | null = null; // the tracker when the stretch closed
+  private lastTeacherAt = 0;
   private closing = false;
   private held: string[] = [];
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -340,19 +342,11 @@ export class RecitationSession {
     if (this.seg.speaking) this.lapseSent = false;
     // In salat the reciter cannot ask for help: a long stop inside an ayah is reported as a turn of its own.
     if (this.praying && !this.lapseSent && this.seg.silentMs >= LAPSE_MS && this.tracker.midAyah() && this.tracker.leftInAyah() >= 2 && now - this.lastRecitedAt < 15000) {
-      this.lapseSent = true;
-      this.ev.onEvent('lapse ' + this.tracker.nextWords());
-      this.send({ realtimeInput: { activityEnd: {} } });
-      const at = this.tracker.current();
-      const name = this.deps.mushaf.surahs.find((x) => x.no === at?.s)?.name_ar ?? '';
-      this.send({ realtimeInput: { text: `(توقّف المصلي وسط الآية ${at?.a ?? ''} من سورة ${name}؛ ما بعد آخر ما قرأه في النص المرجعي يبدأ بـ«${this.tracker.nextWords()}». تأكّد بالنص وافتح عليه بها مضبوطة.)` } });
-      this.closing = true;
-      this.finishYou();
-      clearTimeout(this.hardTimer);
-      this.hardTimer = setTimeout(() => this.reopen(), 5000);
+      this.askFath('توقّف المصلي');
       return;
     }
     if (cut) {
+      this.stretchMark = { reached: this.tracker.reached, matched: this.tracker.matched, seen: this.tracker.seen, exact: this.tracker.exact };
       this.ev.onEvent(`cut lvl=${this.seg.level.toFixed(3)}`);
       this.send({ realtimeInput: { activityEnd: {} } });
       this.closing = true;
@@ -360,6 +354,28 @@ export class RecitationSession {
       clearTimeout(this.hardTimer);
       this.hardTimer = setTimeout(() => this.reopen(), 5000);
     }
+  }
+
+  /** Every word of the last stretch matched the mushaf and it stopped inside an ayah: a «أعد» there is a false
+   *  alarm (the model takes a stretch cut at a pause for an unfinished, wrong one). */
+  private stretchWasRight(): boolean {
+    const m = this.stretchMark;
+    if (!m) return false;
+    const seen = this.tracker.seen - m.seen;
+    return seen >= 2 && this.tracker.exact - m.exact === seen && this.tracker.midAyah();
+  }
+
+  /** In salat: the reciter stopped or repeated where they stopped (asking for what follows) → the fath. */
+  private askFath(what: string) {
+    this.lapseSent = true; // one fath per stop
+    const next = this.tracker.nextPhrase();
+    this.ev.onEvent(`fath? (${what}) ${next}`);
+    this.send({ realtimeInput: { activityEnd: {} } });
+    this.send({ realtimeInput: { text: `(ملاحظة آلية من التطبيق: ${what}. قل همساً هذه الكلمات وحدها كما هي مضبوطة، ثم اسكت: «${next}»)` } });
+    this.closing = true;
+    this.finishYou();
+    clearTimeout(this.hardTimer);
+    this.hardTimer = setTimeout(() => this.reopen(), 5000);
   }
 
   private reopen() {
@@ -447,12 +463,13 @@ export class RecitationSession {
       if (this.voiced && this.turnGain && this.outCtx && cleanSpoken(this.teacher).split(/\s+/).length > 3)
         this.turnGain.gain.setTargetAtTime(VOICE_GAIN, this.outCtx.currentTime, 0.3);
       const first = normalizeTranscript(cleanSpoken(this.teacher)).split(' ')[0];
-      if (!this.voiced && !this.muted && first && this.praying && !this.tracker.isNear(first)) {
+      if (!this.voiced && !this.muted && first && this.praying && (first.startsWith('اعد') ? this.stretchWasRight() : !this.tracker.isNear(first))) {
         this.muted = true;
         this.pending = [];
       }
       if (!this.voiced && !this.muted && cleanSpoken(this.teacher)) {
         this.voiced = true;
+        this.lastTeacherAt = Date.now();
         this.lastActiveAt = Date.now();
         this.startTurnAudio(cleanSpoken(this.teacher));
         this.pending.forEach((d) => this.play(d));
@@ -481,6 +498,13 @@ export class RecitationSession {
       } else {
         this.afterTool = false;
         this.reopen();
+        // the stretch went back over what was already recited, up to where it stopped, and the teacher
+        // stayed silent: that is asking for what follows (istiṭʿām), not a correction after «أعد»
+        const mark = this.stretchMark;
+        this.stretchMark = null;
+        if (this.praying && mark && !said && Date.now() - this.lastTeacherAt > 10000 && this.tracker.matched - mark.matched >= 2 &&
+            this.tracker.at() <= mark.reached && this.tracker.midAyah() && this.tracker.leftInAyah() >= 2)
+          this.askFath('كرّر المصلي ما وقف عنده');
       }
     }
   }
@@ -514,11 +538,13 @@ export class RecitationSession {
   }
 
   /** The model misses skipped ayat (a jump to a similar ayah); the client's alignment tells it plainly. */
-  private reportSkip({ from, to }: { from: Ayah; to: Ayah }) {
+  private reportSkip({ from, to, moved }: { from: Ayah; to: Ayah; moved: boolean }) {
     this.tracker.skipped = null;
+    this.ev.onEvent(`${moved ? 'moved' : 'skip'} ${from.s}:${from.a}→${to.s}:${to.a}`);
+    if (moved) return; // he went there on purpose: follow him
     const name = this.deps.mushaf.surahs.find((x) => x.no === to.s)?.name_ar ?? '';
     const ask = this.praying
-      ? 'افتح عليه الآن بأول كلمات الآية المتروكة، بصوت خافت.'
+      ? 'قل له «أعِد» همساً الآن، ولا تقرأ له شيئاً.'
       : 'قل له «أعِد» الآن كما تنبّهه على أي خطأ (دون أن تقرأ له شيئاً)، إلا إذا كان قد أخبرك أنه يقصد الانتقال.';
     this.send({ realtimeInput: { text: `(ملاحظة آلية من التطبيق: يبدو أن القارئ انتقل في سورة ${name} من نحو الآية ${from.a} إلى نحو الآية ${to.a} وترك ما بينهما؛ تحقّق بالنص المرجعي. ${ask})` } });
   }

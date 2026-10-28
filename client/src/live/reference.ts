@@ -123,13 +123,16 @@ export class MushafLocator {
 
 /** Follows the reciter through the reference range using the live input transcription. */
 export class PositionTracker {
-  private words: { w: string; idx: number }[] = []; // idx → index in ayat
+  private words: { w: string; idx: number; t?: string }[] = []; // idx → index in ayat; t: the word as printed
   private ptr = 0;
   private pending = '';
   ayat: Ayah[] = [];
   /** Set when a stretch was found further on than where the reciter was: the ayat in between were left out. */
-  skipped: { from: Ayah; to: Ayah } | null = null;
-  private matched = 0; // words matched since the range was opened
+  skipped: { from: Ayah; to: Ayah; moved: boolean } | null = null;
+  matched = 0; // words matched since the range was opened
+  reached = 0; // furthest word reached since the range was opened
+  seen = 0; // words heard, and those that matched the text (nearly) exactly
+  exact = 0;
 
   /**
    * A whole stretch (the transcript arrives per stretch): where in the range does it fit best? If clearly
@@ -157,7 +160,11 @@ export class PositionTracker {
     const from = this.ayat[this.words[Math.max(0, Math.min(this.ptr, this.words.length) - 1)].idx]; // last ayah reached
     const to = this.ayat[this.words[best].idx];
     if (to.id - from.id >= 2) {
-      this.skipped = { from, to };
+      // a finished ayah, then a fresh start at the beginning of another: a deliberate move (to review the
+      // mutashabihat, say), not a slip into a similar ayah halfway through
+      const finished = this.ptr >= this.words.length || this.words[this.ptr].idx !== this.words[this.ptr - 1]?.idx;
+      const fresh = best === 0 || this.words[best - 1].idx !== this.words[best].idx;
+      this.skipped = { from, to, moved: finished && fresh };
       this.ptr = bestEnd;
     }
   }
@@ -167,7 +174,9 @@ export class PositionTracker {
     this.ayat = ayat;
     this.words = [];
     ayat.forEach((x, idx) => {
-      for (const w of normalizeTranscript(x.c || x.t).split(' ')) if (w) this.words.push({ w, idx });
+      const ws = normalizeTranscript(x.c || x.t).split(' ').filter(Boolean);
+      const printed = x.t.split(/\s+/).filter((t) => /[\u0621-\u064A\u0671-\u06D3]/.test(t));
+      ws.forEach((w, k) => this.words.push({ w, idx, t: printed.length === ws.length ? printed[k] : undefined }));
     });
     this.ptr = 0;
     if (curId !== undefined) {
@@ -176,6 +185,12 @@ export class PositionTracker {
     }
     this.pending = '';
     this.matched = 0;
+    this.reached = this.ptr;
+  }
+
+  /** Index of the next word to recite. */
+  at(): number {
+    return this.ptr;
   }
 
   /** Feed incremental transcription chunks. Returns true when the position moved. */
@@ -191,6 +206,7 @@ export class PositionTracker {
     if (this.ptr !== before) return true;
     for (const w of normalizeTranscript(done).split(' ')) {
       if (!w || w.length < 2) continue;
+      this.seen++;
       let best = -1, bestScore = 0.72;
       // search a little backwards (repetition after «أعد») and forwards (skips, mis-hearings)
       const from = Math.max(0, this.ptr - 8), to = Math.min(this.words.length, this.ptr + 14);
@@ -201,8 +217,10 @@ export class PositionTracker {
       if (best >= 0) {
         this.ptr = best + 1;
         this.matched++;
+        if (bestScore >= 0.88) this.exact++;
       }
     }
+    this.reached = Math.max(this.reached, this.ptr);
     return this.ptr !== before;
   }
 
@@ -225,6 +243,18 @@ export class PositionTracker {
     return this.words
       .slice(Math.max(0, this.ptr - 40), this.ptr + 25) // behind: the fath for a skipped ayah
       .some(({ w }) => w.startsWith(word) || word.startsWith(w) || sim(w, word) >= 0.75);
+  }
+
+  /** The words of the fath as printed in the mushaf: from the reciter's place to the next waqf mark or the end of
+   *  the ayah (at most `max` words), so the teacher says exactly what is needed. */
+  nextPhrase(max = 6): string {
+    const out: string[] = [];
+    for (let k = this.ptr; k < this.words.length && out.length < max; k++) {
+      const { t, w, idx } = this.words[k];
+      out.push((t ?? w).replace(/[\u06D6-\u06DB]/g, ''));
+      if (/[\u06D6-\u06DB]/.test(t ?? '') || this.words[k + 1]?.idx !== idx) break;
+    }
+    return out.join(' ');
   }
 
   /** Words left in the current ayah (the transcript often drops the last word of a stretch). */
