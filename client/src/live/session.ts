@@ -10,6 +10,8 @@
 // - A stretch ends at a short pause while reciting and at a longer one while talking, so talking is not
 //   cut mid-sentence. The transcript only arrives when a stretch closes, so the mode comes from the last
 //   stretch (did it follow the mushaf?), and open_mushaf switches to reciting right away.
+// - A dropped connection resumes with the last handle (or a new context if the server refuses it). Nothing says
+//   whether the model's context survived, so the new turn carries a note of where we are (salat, exam, place).
 
 import { PauseSegmenter } from './pauses';
 import { formatReference, MushafLocator, PositionTracker, rangeFrom, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
@@ -75,6 +77,15 @@ const TASLIM = /السلام عليكم/;
 const plain = (t: string) =>
   t.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
 const QUICK_TOOLS = new Set(['open_mushaf', 'show_ayah', 'set_riwaya', 'prayer_mode', 'play_recitation']);
+// Reconnecting: nothing may hang the session or loop for ever.
+const CONNECT_MS = 15000; // one attempt (token, socket, setup) gets this long
+const RECONNECT_MS = 60000; // after a drop, keep trying this long (a phone switching networks)
+const DROPS_WINDOW_MS = 2 * 60 * 1000;
+const MAX_DROPS = 4; // more drops than this within the window: the service is failing, end instead of looping
+const RESUME_GONE = /handle|resum|expired|not.?found|invalid/i; // a setup refused for its resumption handle
+// Mic frames (100 ms) held while the turn is closed: the whole reconnect (budget + one attempt), so that no
+// recitation is lost — a gap would look like skipped ayat to the tracker (a false «أعد»).
+const HELD_FRAMES = (RECONNECT_MS + CONNECT_MS) / 100;
 const VOICE_GAIN = 0.8;
 const SOFT_GAIN = 0.45; // «أعِد»، «أحسنت»: a quiet word over the recitation
 
@@ -104,6 +115,12 @@ class Tap extends AudioWorkletProcessor {
   }
 }
 registerProcessor('tap', Tap);`;
+
+/** A socket the session no longer listens to (an abandoned attempt, a replaced connection). */
+function detach(ws: WebSocket) {
+  ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+  ws.close();
+}
 
 function toBase64(bytes: Uint8Array): string {
   let s = '';
@@ -139,8 +156,15 @@ export class RecitationSession {
   private locator: MushafLocator | null = null;
   private unplaced: string[] = []; // the last recited words (in salat), to find the place in the whole mushaf
   // An exam question is open: the tracker follows its expected ayat; a recitation from elsewhere is located and told.
-  private exam: { ayat: Ayah[]; near: Set<number>; told: Set<number> } | null = null;
+  private exam: { ayat: Ayah[]; near: Set<number>; told: Set<number>; asked?: string } | null = null;
   private reconnecting = false;
+  private connectSeq = 0; // each connection attempt: one cancelled meanwhile must not touch the session
+  private connEpoch = 0; // each lost connection: a tool still running then belongs to the old one
+  private drops: number[] = []; // when the connection dropped lately
+  private refath = false; // a fath was asked and not yet heard when the connection dropped
+  private silentAtDrop = 0;
+  private droppedAt = 0;
+  private afterDrop: string[] = []; // notes for the next connection (a tool that answered while reconnecting)
   private lapseSent = false; // one nudge per stop
   // A fath was asked for: the generation that closes the empty activity comes first and says nothing; reopening
   // then (the reciter is often already repeating) cancels the fath itself, so the turn waits for it.
@@ -250,45 +274,76 @@ export class RecitationSession {
   }
 
   // ── connection ─────────────────────────────────────────────────────────
+  /** One connection attempt: resolves once the setup is complete (or the session was stopped meanwhile). A failure
+   *  has `refused` set when the token came (so the network works) but the Live service gave no setup — e.g. it
+   *  no longer knows the resumption handle baked into the token. */
   private async connect(): Promise<void> {
-    const { token, model } = await this.deps.getToken(this.resumeHandle, this.deps.mushaf.key);
-    await new Promise<void>((resolve, reject) => {
-      const ws = new WebSocket(WS_BASE + 'BidiGenerateContentConstrained?access_token=' + encodeURIComponent(token));
-      ws.binaryType = 'arraybuffer';
-      this.ws = ws;
-      let settled = false;
-      // The whole setup (prompt, tools, manual turns, transcription, resumption) is locked into the token.
-      ws.onopen = () => this.send({ setup: { model } });
-      ws.onmessage = (e) => {
-        const msg = JSON.parse(typeof e.data === 'string' ? e.data : new TextDecoder().decode(e.data));
-        if (msg.setupComplete !== undefined && !settled) {
-          settled = true;
-          this.ready = true;
-          this.ev.onState('listening');
-          // Open the first stretch (or resume after a reconnect, flushing what was held).
-          this.closing = true;
-          this.reopen();
-          resolve();
-          return;
-        }
-        this.handle(msg);
-      };
-      ws.onerror = () => {
-        if (!settled) {
-          settled = true;
-          reject(new Error('تعذّر الاتصال بخدمة Gemini Live'));
-        }
-      };
-      ws.onclose = (e) => {
-        this.ready = false;
-        if (!settled) {
-          settled = true;
-          reject(new Error(e.reason || `انقطع الاتصال (${e.code})`));
-          return;
-        }
-        if (!this.stopped) this.reconnect(e.reason || `code ${e.code}`);
-      };
+    const seq = ++this.connectSeq;
+    let ws: WebSocket | null = null;
+    let up = false;
+    let gotToken = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // A half-dead network must not hang the session: no setup within CONNECT_MS (token, socket or setup) → failed.
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('تعذّر الاتصال بخدمة Gemini Live (لا جواب)')), CONNECT_MS);
     });
+    try {
+      const { token, model } = await Promise.race([this.deps.getToken(this.resumeHandle, this.deps.mushaf.key), timeout]);
+      if (this.stopped || seq !== this.connectSeq) return; // ended meanwhile: no new socket
+      gotToken = true;
+      await Promise.race([
+        new Promise<void>((resolve, reject) => {
+          const sock = new WebSocket(WS_BASE + 'BidiGenerateContentConstrained?access_token=' + encodeURIComponent(token));
+          ws = sock;
+          if (this.ws && this.ws !== sock) detach(this.ws); // an older attempt's socket
+          sock.binaryType = 'arraybuffer';
+          this.ws = sock;
+          let opened = false;
+          let errored = false;
+          // The whole setup (prompt, tools, manual turns, transcription, resumption) is locked into the token.
+          sock.onopen = () => {
+            opened = true;
+            this.send({ setup: { model } });
+          };
+          sock.onmessage = (e) => {
+            if (this.ws !== sock) return;
+            const msg = JSON.parse(typeof e.data === 'string' ? e.data : new TextDecoder().decode(e.data));
+            if (msg.setupComplete !== undefined && !up) {
+              up = true;
+              this.ready = true;
+              this.ev.onState('listening');
+              // Open the first stretch (or resume after a reconnect, flushing what was held).
+              this.closing = true;
+              this.reopen();
+              if (this.connEpoch) this.afterReconnect();
+              resolve();
+              return;
+            }
+            this.handle(msg);
+          };
+          sock.onerror = () => {
+            errored = true; // the close that follows says why
+          };
+          sock.onclose = (e) => {
+            if (this.ws !== sock) return;
+            this.ready = false;
+            if (!up) {
+              const why = e.reason || (errored && !opened ? 'تعذّر الاتصال بخدمة Gemini Live' : `انقطع الاتصال (${e.code})`);
+              reject(new Error(why));
+              return;
+            }
+            if (!this.stopped) this.reconnect(e.reason || `code ${e.code}`);
+          };
+        }),
+        timeout,
+      ]);
+    } catch (err) {
+      if (ws && !up) detach(ws);
+      if (this.stopped || seq !== this.connectSeq) return; // «إنهاء» meanwhile, or a newer attempt took over
+      throw Object.assign(err instanceof Error ? err : new Error(String(err)), { refused: gotToken });
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async reconnect(why: string) {
@@ -302,26 +357,102 @@ export class RecitationSession {
   }
 
   private async reconnectLoop(why: string) {
-    this.ev.onEvent('reconnect: ' + why);
-    if (QUOTA.test(why)) {
+    const end = (detail: string) => {
       this.stop();
-      this.ev.onState('closed', QUOTA_MSG);
-      return;
+      this.ev.onState('closed', detail);
+    };
+    this.ev.onEvent('reconnect: ' + why);
+    if (QUOTA.test(why)) return end(QUOTA_MSG);
+    const t0 = Date.now();
+    // A service that accepts the connection and drops it again at once must not be retried for ever.
+    this.drops = [...this.drops.filter((t) => t0 - t < DROPS_WINDOW_MS), t0];
+    if (this.drops.length > MAX_DROPS) {
+      this.ev.onEvent(`reconnect: ${this.drops.length} drops in ${DROPS_WINDOW_MS / 60000} min, giving up`);
+      return end('تعذّر استئناف الجلسة');
     }
     this.ev.onState('reconnecting', why);
-    this.closing = true; // hold the mic audio until the new connection is up
-    for (let i = 0; i < 5 && !this.stopped; i++) {
+    this.connectionLost();
+    let wait = this.drops.length > 1 ? 1000 * 2 ** (this.drops.length - 2) : 0; // dropped again soon: wait first
+    let refused = 0;
+    for (let i = 1; !this.stopped; i++) {
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      if (this.stopped) return;
+      const handle = this.resumeHandle;
       try {
         await this.connect();
+        if (!this.stopped) this.ev.onEvent(`reconnected (${handle ? 'with resume handle' : 'new context'}) in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
         return;
-      } catch {
-        await new Promise((r) => setTimeout(r, 1000 * (i + 1)));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.ev.onEvent(`reconnect try ${i} failed: ${msg}`);
+        if (QUOTA.test(msg) || msg === QUOTA_MSG) return end(QUOTA_MSG);
+        // The token came but the resumed setup did not: the handle may be gone (expired, or lost with the server's
+        // session). Twice (or said so): go on in a new context; afterReconnect() tells the model where we are.
+        if (handle && (err as { refused?: boolean }).refused && (++refused >= 2 || RESUME_GONE.test(msg))) {
+          this.resumeHandle = null;
+          this.ev.onEvent('resumption refused: new context');
+        }
       }
+      if (Date.now() - t0 >= RECONNECT_MS) break;
+      wait = Math.min(8000, 1000 * 2 ** (i - 1));
     }
-    if (!this.stopped) {
-      this.stop();
-      this.ev.onState('closed', QUOTA.test(why) ? QUOTA_MSG : 'تعذّر استئناف الجلسة');
+    if (!this.stopped) end('تعذّر استئناف الجلسة');
+  }
+
+  /** The connection is gone, and with it whatever the model was in the middle of: nothing of that turn may leak
+   *  into the next connection (a muted remark would mute its first answer, a tool's wait would keep it closed). */
+  private connectionLost() {
+    this.connEpoch++; // a tool still running answers the old connection (see onTools)
+    clearTimeout(this.idleTimer);
+    clearTimeout(this.hardTimer);
+    const said = cleanSpoken(this.teacher);
+    if (said && this.voiced) this.ev.onTeacher(said); // what was heard of the cut answer
+    this.refath = this.fathPending && !this.voiced; // asked, not heard: asked again if the reciter still waits
+    this.silentAtDrop = this.seg.silentMs;
+    this.droppedAt = Date.now();
+    this.teacher = '';
+    this.voiced = this.muted = this.genHadAudio = false;
+    this.pending = [];
+    this.fathPending = this.afterTool = this.toolPending = false;
+    this.stretchMark = null;
+    this.finishYou();
+    this.closing = true; // hold the mic audio until the new connection is up
+  }
+
+  /** The new connection's turn is open (activityStart, then the held audio). Its context may be new (no handle,
+   *  or one refused) or may lack the last moments, and nothing says which: tell the model where we are. */
+  private afterReconnect() {
+    if (this.closing) {
+      this.ev.onEvent('reconnect: turn not open, no context note'); // a text outside a turn would be answered
+      return;
     }
+    const note = this.contextNote();
+    if (note) this.send({ realtimeInput: { text: note } });
+    for (const n of this.afterDrop) this.send({ realtimeInput: { text: n } });
+    this.afterDrop = [];
+    // the fath asked for before the drop was never heard, and the reciter has been silent since: ask again
+    const stillWaiting = this.seg.silentMs >= this.silentAtDrop + (Date.now() - this.droppedAt) - 500;
+    if (this.refath && stillWaiting && this.tracker.nextPhrase()) this.askFath('انقطع الاتصال قبل أن تفتح عليه');
+    this.refath = false;
+  }
+
+  /** What a new context needs to go on from here: salat, the open exam question, or the place and its text. */
+  private contextNote(): string {
+    const m = this.deps.mushaf;
+    const short = riwayaOf(m.key).short;
+    const parts: string[] = [];
+    if (this.praying) parts.push('هو في الصلاة الآن: طبّق قواعد الصلاة.');
+    const at = this.tracker.current();
+    if (this.exam?.asked) parts.push(`سؤال الاختبار المفتوح، ينتظر جوابه: ${this.exam.asked}`);
+    else if (at) {
+      const name = m.surahs.find((x) => x.no === at.s)?.name_ar ?? '';
+      const i = this.tracker.ayat.indexOf(at);
+      const ref = formatReference(this.tracker.ayat.slice(Math.max(0, i - 1), i + 20), m.surahs, m.diffs, short);
+      const next = this.tracker.at() > 0 ? `، والكلمات التالية: «${this.tracker.nextPhrase()}»` : '';
+      parts.push(`${this.reciting ? 'يقرأ الآن في' : 'آخر موضع فُتح'}: سورة ${name}، الآية ${at.a} بعدّ ${short}${next}. هذا نصّه المرجعي فاحكم به:\n${ref}`);
+    }
+    if (!parts.length) return '';
+    return `(ملاحظة آلية من التطبيق: انقطع الاتصال ثم عاد. تابع من حيث كنّا، ولا تقل شيئاً بسبب هذه الملاحظة. ${parts.join(' ')})`;
   }
 
   private send(obj: unknown) {
@@ -365,7 +496,7 @@ export class RecitationSession {
 
     if (!this.ready || this.closing) {
       this.held.push(data);
-      if (this.held.length > 150) this.held.shift(); // keep at most ~15 s
+      if (this.held.length > HELD_FRAMES) this.held.shift();
       return;
     }
     this.send({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data } } });
@@ -641,6 +772,7 @@ export class RecitationSession {
   }
 
   private async onTools(calls: { id: string; name: string; args?: any }[]) {
+    const epoch = this.connEpoch;
     const responses = [];
     for (const c of calls) {
       const args = c.args ?? {};
@@ -673,6 +805,7 @@ export class RecitationSession {
           const q = await this.deps.nextExamQuestion({ surah: args.surah, juz: args.juz });
           this.ev.onCard({ title: `السؤال ${q.n} · ${q.title}`, text: q.cue });
           this.openExam(q.ayat);
+          if (this.exam) this.exam.asked = `السؤال ${q.n}: ${q.question} (على الشاشة: «${q.cue}»)، والجواب المتوقَّع (EXPECTED، لا تكشفه): «${q.expected}»`;
           response = { number: q.n, question: q.question, cue_shown_on_screen: q.cue, EXPECTED: q.expected };
         } else if (c.name === 'tafsir') {
           const key = `${Number(args.surah) || this.current?.s || 1}:${Number(args.ayah) || this.current?.a || 1}`;
@@ -716,6 +849,16 @@ export class RecitationSession {
         response = { error: String(err) };
       }
       responses.push({ id: c.id, name: c.name, response });
+    }
+    if (epoch !== this.connEpoch) {
+      // Asked on a connection that dropped meanwhile: the new one never made this call (its ids mean nothing there)
+      // and its turn is not waiting for it. The result goes over as a note.
+      const names = calls.map((c) => c.name).join('، ');
+      this.ev.onEvent('tool answered after the drop: ' + names);
+      const note = `(ملاحظة آلية من التطبيق: انقطع الاتصال قبل أن تصلك نتيجة ${names}، وهذه هي: ${JSON.stringify(responses.map((r) => r.response))})`;
+      if (this.ready) this.send({ realtimeInput: { text: note } });
+      else this.afterDrop.push(note);
+      return;
     }
     this.send({ toolResponse: { functionResponses: responses } });
     this.toolPending = false;
