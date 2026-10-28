@@ -79,6 +79,9 @@ const VOICE_GAIN = 0.8;
 const SOFT_GAIN = 0.45; // «أعِد»، «أحسنت»: a quiet word over the recitation
 
 // The model sometimes "says" placeholders instead of staying silent: <no speech>, {pause}, <!-- … -->, ___
+// Said over the teacher's answer without asking it to stop.
+const BACKCHANNEL = new Set(['طيب', 'نعم', 'اي', 'ايوه', 'اه', 'ها', 'جميل', 'صحيح']);
+
 export function cleanSpoken(text: string): string {
   const t = text
     .replace(/<!--[\s\S]*?-->|<[^>]*>|\{[^}]*\}/g, ' ')
@@ -119,6 +122,12 @@ export class RecitationSession {
   private stream: MediaStream | null = null;
   private playing: AudioBufferSourceNode[] = [];
   private playEnd = 0;
+  // The teacher's voice comes back through the phone's echo canceller (up to 0.07 RMS with nobody speaking, against
+  // a 0.012 voice threshold): counted as the reciter, it stopped long answers and made the model answer its own echo.
+  // The transcription never turned that echo into words, so while a long answer plays only transcribed words of the
+  // reciter stop it (sessions 2026-10-28 11:19, 11:23).
+  private spoken: { text: string; t0: number } | null = null; // the answer playing: how much of it was heard
+  private noteOnReopen = '';
   private wakeLock: { release: () => Promise<void> } | null = null;
 
   private seg = new PauseSegmenter();
@@ -331,7 +340,10 @@ export class RecitationSession {
       return;
     }
     this.seg.talking = !this.reciting;
-    const cut = this.seg.feed(pcm);
+    // A long answer is playing: its echo must not open or close a stretch. A short remark («أعد») is not concerned,
+    // so recitation over it is judged at once.
+    const deaf = this.longAnswer();
+    const cut = this.seg.feed(pcm, 16000, deaf);
     this.ev.onLevel(this.seg.level);
     this.micMax = Math.max(this.micMax, this.seg.level);
     if (++this.micFrames % 300 === 0) {
@@ -341,7 +353,7 @@ export class RecitationSession {
 
     // Client-side barge-in for long answers only: a one-word «أعد» must play over the recitation.
     this.voicedRunMs = this.seg.speaking ? this.voicedRunMs + 100 : 0;
-    if (this.voicedRunMs >= 500 && this.outCtx && this.playEnd - this.outCtx.currentTime > 1) this.stopPlayback();
+    if (!deaf && this.voicedRunMs >= 500 && this.outCtx && this.playEnd - this.outCtx.currentTime > 1) this.bargeIn();
     // Nothing but listening may keep the mic waiting: the reciter speaks while a lookup's answer is awaited → listen.
     if (this.closing && this.afterTool && !this.toolPending && !this.playing.length && this.voicedRunMs >= 600) {
       this.ev.onEvent('barge-in');
@@ -359,7 +371,7 @@ export class RecitationSession {
     this.send({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data } } });
     if (this.seg.speaking) this.lapseSent = false;
     // In salat the reciter cannot ask for help: a long stop inside an ayah is reported as a turn of its own.
-    if ((this.praying || this.reciting) && !this.lapseSent && this.seg.silentMs >= (this.praying ? LAPSE_MS : LAPSE_OUT_MS) &&
+    if (!deaf && (this.praying || this.reciting) && !this.lapseSent && this.seg.silentMs >= (this.praying ? LAPSE_MS : LAPSE_OUT_MS) &&
         this.tracker.midAyah() && this.tracker.leftInAyah() >= 2 && now - this.lastRecitedAt < 15000) {
       this.askFath(this.praying ? 'توقّف المصلي' : 'توقّف القارئ وسط الآية');
       return;
@@ -408,6 +420,8 @@ export class RecitationSession {
     this.send({ realtimeInput: { activityStart: {} } });
     for (const data of this.held) this.send({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data } } });
     this.held = [];
+    if (this.noteOnReopen) this.send({ realtimeInput: { text: this.noteOnReopen } });
+    this.noteOnReopen = '';
   }
 
   private finishYou() {
@@ -461,6 +475,10 @@ export class RecitationSession {
         }
         if (this.exam) this.examElsewhere(t); // common words may move the tracker a little: judge the stretch
         if (this.tracker.skipped) this.reportSkip(this.tracker.skipped);
+        if (this.longAnswer() && this.spokeOver(t)) {
+          this.bargeIn();
+          this.seg.credit(500); // his words before the stop belong to this stretch
+        }
         this.you += t;
         this.heard += t.length;
         // «افتح»: the exact words come from the app, so the teacher never says them from memory
@@ -494,11 +512,13 @@ export class RecitationSession {
         this.muted = true;
         this.pending = [];
       }
+      if (this.voiced && this.spoken) this.spoken.text = this.teacher;
       if (!this.voiced && !this.muted && cleanSpoken(this.teacher)) {
         this.voiced = true;
         this.lastTeacherAt = Date.now();
         this.lastActiveAt = Date.now();
         this.startTurnAudio(cleanSpoken(this.teacher));
+        if (this.outCtx) this.spoken = { text: this.teacher, t0: Math.max(this.outCtx.currentTime, this.playEnd) };
         this.pending.forEach((d) => this.play(d));
         this.pending = [];
       }
@@ -772,6 +792,39 @@ export class RecitationSession {
     };
   }
 
+  /** A long answer is audible (or just ended: its echo lingers a little). */
+  private longAnswer(): boolean {
+    const now = this.outCtx?.currentTime ?? 0;
+    return !!this.spoken && this.playEnd - this.spoken.t0 > 1.5 && now < this.playEnd + 0.3;
+  }
+
+  /** Transcribed words of the reciter over the answer: not the teacher's own words coming back, not «طيب»/«نعم». */
+  private spokeOver(chunk: string): boolean {
+    const own = new Set(normalizeTranscript(cleanSpoken(this.spoken?.text ?? '')).split(' '));
+    return normalizeTranscript(chunk)
+      .split(' ')
+      .some((w) => w.length >= 2 && !own.has(w) && !BACKCHANNEL.has(w));
+  }
+
+  /** The reciter spoke over a long answer: stop it, and tell the teacher how much of it was heard, so that «أكمل»
+   *  goes on from there instead of starting the answer again. */
+  private bargeIn() {
+    const ctx = this.outCtx;
+    const s = this.spoken;
+    let heard = '';
+    if (ctx && s) {
+      const words = cleanSpoken(s.text).split(/\s+/).filter(Boolean);
+      const part = Math.max(0, Math.min(1, (ctx.currentTime - s.t0) / Math.max(0.1, this.playEnd - s.t0)));
+      heard = words.slice(0, Math.round(words.length * part)).join(' ');
+    }
+    this.stopPlayback();
+    this.ev.onEvent(`stopped by voice${heard ? ' after «…' + heard.slice(-30) + '»' : ''}`);
+    if (!heard) return;
+    const note = `(ملاحظة آلية من التطبيق: قاطعك القارئ، فلم يسمع من جوابك إلا: «${heard}». أجبه عمّا يقوله الآن، وإن طلب أن تكمل فأكمل من بعد ذلك ولا تُعِد ما سمعه.)`;
+    if (this.ready && !this.closing) this.send({ realtimeInput: { text: note } });
+    else this.noteOnReopen = note;
+  }
+
   private stopPlayback() {
     for (const s of this.playing) {
       try {
@@ -782,6 +835,7 @@ export class RecitationSession {
     }
     this.playing = [];
     this.playEnd = 0;
+    this.spoken = null;
     this.ev.onSpeaking(false);
   }
 }

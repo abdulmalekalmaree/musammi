@@ -24,8 +24,9 @@ export class PauseSegmenter {
 
   constructor(private opts: PauseOptions = DEFAULT_PAUSES, private talkOpts: PauseOptions = TALK_PAUSES) {}
 
-  /** Feed one chunk; returns true when the current stretch should be closed (activityEnd → activityStart). */
-  feed(pcm: Int16Array, sampleRate = 16000): boolean {
+  /** Feed one chunk; returns true when the current stretch should be closed (activityEnd → activityStart).
+   *  `deaf`: the teacher's long answer is playing, so what the mic hears is its echo (not voice, not the floor). */
+  feed(pcm: Int16Array, sampleRate = 16000, deaf = false): boolean {
     let sum = 0;
     for (let i = 0; i < pcm.length; i++) sum += (pcm[i] / 32768) ** 2;
     const rms = Math.sqrt(sum / Math.max(1, pcm.length));
@@ -33,8 +34,8 @@ export class PauseSegmenter {
     this.level = rms;
 
     // Noise floor: follows quiet frames quickly, loud frames very slowly.
-    this.floor = rms < this.floor ? this.floor * 0.9 + rms * 0.1 : this.floor * 0.998 + rms * 0.002;
-    const voiced = rms > Math.max(0.012, this.floor * 2.5);
+    if (!deaf) this.floor = rms < this.floor ? this.floor * 0.9 + rms * 0.1 : this.floor * 0.998 + rms * 0.002;
+    const voiced = !deaf && rms > Math.max(0.012, this.floor * 2.5);
     this.speaking = voiced;
 
     this.stretchMs += ms;
@@ -53,5 +54,11 @@ export class PauseSegmenter {
       return true;
     }
     return false;
+  }
+
+  /** The reciter barged in over the teacher: the voice heard while deaf counts for the stretch. */
+  credit(ms: number) {
+    this.voicedMs += ms;
+    this.silentMs = 0;
   }
 }
