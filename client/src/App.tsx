@@ -99,6 +99,7 @@ export const App: React.FC = () => {
   const [showHistory, setShowHistory] = useState(false);
   const [riwaya, setRiwayaState] = useState<RiwayaKey>(() => riwayaOf(store.get(RIWAYA_KEY)).key);
   const [showRiwayat, setShowRiwayat] = useState(false);
+  const [mushaf, setMushaf] = useState<string | null>(null); // the recorded mushaf is playing
   const [veil, setVeil] = useState(true); // in salat the screen goes dark (it must stay on); a tap lifts it
 
   const session = useRef<RecitationSession | null>(null);
@@ -269,6 +270,7 @@ export const App: React.FC = () => {
             setPraying(on);
             setVeil(true);
           },
+          onMushafAudio: setMushaf,
           onEvent: (what) => {
             const t = Math.round((Date.now() - startedAt.current) / 1000);
             events.current = [...events.current, `${t}s ${what}`].slice(-400);
@@ -297,6 +299,7 @@ export const App: React.FC = () => {
     setState('idle');
     setSpeaking(false);
     setPraying(false);
+    setMushaf(null);
     setLines((prev) => {
       const kept = prev.filter((l) => l.text.trim()).map(({ who, text }) => ({ who, text }));
       if (kept.length) {
@@ -319,7 +322,7 @@ export const App: React.FC = () => {
   const status =
     state === 'connecting' ? 'جارٍ الاتصال…'
     : state === 'reconnecting' ? 'لحظة، أستأنف الجلسة…'
-    : state === 'listening' ? (speaking ? 'الشيخ يتكلّم' : praying ? 'معك في صلاتك' : 'أستمع إليك')
+    : state === 'listening' ? (mushaf ? `يُتلى: ${mushaf} — المس للإيقاف` : speaking ? 'الشيخ يتكلّم' : praying ? 'معك في صلاتك' : 'أستمع إليك')
     : 'اضغط وتكلّم';
 
   return (
@@ -340,9 +343,9 @@ export const App: React.FC = () => {
       <main className={`stage ${lines.length || card ? 'has-content' : ''}`}>
         <button
           ref={orb}
-          className={`orb ${active ? 'on' : ''} ${speaking ? 'speaking' : ''} ${state === 'connecting' || state === 'reconnecting' ? 'busy' : ''}`}
-          onClick={active ? stop : () => start()}
-          aria-label={active ? 'إنهاء الجلسة' : 'ابدأ'}
+          className={`orb ${active ? 'on' : ''} ${speaking || mushaf ? 'speaking' : ''} ${state === 'connecting' || state === 'reconnecting' ? 'busy' : ''}`}
+          onClick={mushaf ? () => session.current?.stopMushaf() : active ? stop : () => start()}
+          aria-label={mushaf ? 'إيقاف التلاوة' : active ? 'إنهاء الجلسة' : 'ابدأ'}
         >
           <span className="halo" aria-hidden="true" />
           <span className="dot" aria-hidden="true" />

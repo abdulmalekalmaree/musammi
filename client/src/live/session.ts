@@ -15,6 +15,7 @@ import { PauseSegmenter } from './pauses';
 import { formatReference, MushafLocator, PositionTracker, rangeFrom, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
 import { normalizeTranscript } from '../utils/arabic';
 import { riwayaBrief } from './prompt';
+import { ayahSpan } from './audio';
 import { riwayaOf, type RiwayaKey } from './riwayat';
 
 /** The mushaf of one riwaya, as the session needs it. */
@@ -43,6 +44,7 @@ export interface SessionEvents {
   onCard: (card: ShownCard) => void;
   onReciting: (where: { s: number; a: number }) => void;
   onPrayer: (on: boolean) => void;
+  onMushafAudio: (label: string | null) => void; // the recorded mushaf is playing (tap stops it)
   onEvent: (what: string) => void; // kept with the saved session, to see later why a session stopped
 }
 
@@ -63,14 +65,16 @@ const QUOTA = /quota|RESOURCE_EXHAUSTED|rate.?limit|exceeded/i;
 const QUOTA_MSG = 'انتهت الحصة المجانية من Gemini لهذا اليوم. تتجدّد غداً إن شاء الله.';
 const IDLE_MS = 3 * 60 * 1000; // no recitation and no reply from the teacher for this long → end (saves the quota)
 const PRAYER_IDLE_MS = 20 * 60 * 1000; // sujud, tashahhud and du'a are long silences
-const LAPSE_MS = 3500; // in salat: silence inside an ayah this long → the teacher is told, and may give the fath
+const LAPSE_MS = 3500; // in salat: silence inside an ayah this long → the fath
+const LAPSE_OUT_MS = 5000; // outside salat the reciter may be thinking: a little longer
+const FATH_ASKED = /(^| )(ا?فتح|تفتح|ما بعدها|ما بعده)( |$)/; // «افتح» / «افتح عليّ» / «ما بعدها؟»
 const IDLE_MSG = 'انتهت الجلسة تلقائياً بعد 3 دقائق دون تلاوة أو حوار، توفيراً للحصة.';
 // Takbir starts the salat and taslim ends it: the reciter does not have to announce the prayer.
 const TAKBIR = /الله ?اكبر/;
 const TASLIM = /السلام عليكم/;
 const plain = (t: string) =>
   t.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
-const QUICK_TOOLS = new Set(['open_mushaf', 'show_ayah', 'set_riwaya', 'prayer_mode']);
+const QUICK_TOOLS = new Set(['open_mushaf', 'show_ayah', 'set_riwaya', 'prayer_mode', 'play_recitation']);
 const VOICE_GAIN = 0.8;
 const SOFT_GAIN = 0.45; // «أعِد»، «أحسنت»: a quiet word over the recitation
 
@@ -196,6 +200,7 @@ export class RecitationSession {
     this.outCtx?.close();
     this.micCtx = this.outCtx = null;
     document.removeEventListener('visibilitychange', this.onVisible);
+    this.stopMushaf();
     this.wakeLock?.release().catch(() => {});
     this.wakeLock = null;
     this.ev.onState('closed');
@@ -332,6 +337,14 @@ export class RecitationSession {
     // Client-side barge-in for long answers only: a one-word «أعد» must play over the recitation.
     this.voicedRunMs = this.seg.speaking ? this.voicedRunMs + 100 : 0;
     if (this.voicedRunMs >= 500 && this.outCtx && this.playEnd - this.outCtx.currentTime > 1) this.stopPlayback();
+    // Nothing but listening may keep the mic waiting: the reciter speaks while a lookup's answer is awaited → listen.
+    if (this.closing && this.afterTool && !this.toolPending && !this.playing.length && this.voicedRunMs >= 600) {
+      this.ev.onEvent('barge-in');
+      this.afterTool = false;
+      this.reopen();
+    }
+    // The recorded mushaf is playing: its sound must not reach the teacher as recitation.
+    if (this.mushafAudio) return;
 
     if (!this.ready || this.closing) {
       this.held.push(data);
@@ -341,8 +354,9 @@ export class RecitationSession {
     this.send({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data } } });
     if (this.seg.speaking) this.lapseSent = false;
     // In salat the reciter cannot ask for help: a long stop inside an ayah is reported as a turn of its own.
-    if (this.praying && !this.lapseSent && this.seg.silentMs >= LAPSE_MS && this.tracker.midAyah() && this.tracker.leftInAyah() >= 2 && now - this.lastRecitedAt < 15000) {
-      this.askFath('توقّف المصلي');
+    if ((this.praying || this.reciting) && !this.lapseSent && this.seg.silentMs >= (this.praying ? LAPSE_MS : LAPSE_OUT_MS) &&
+        this.tracker.midAyah() && this.tracker.leftInAyah() >= 2 && now - this.lastRecitedAt < 15000) {
+      this.askFath(this.praying ? 'توقّف المصلي' : 'توقّف القارئ وسط الآية');
       return;
     }
     if (cut) {
@@ -441,6 +455,11 @@ export class RecitationSession {
         if (this.tracker.skipped) this.reportSkip(this.tracker.skipped);
         this.you += t;
         this.heard += t.length;
+        // «افتح»: the exact words come from the app, so the teacher never says them from memory
+        if (FATH_ASKED.test(plain(this.you).trim()) && plain(this.you).trim().split(/\s+/).length <= 4 && this.tracker.at() > 0) {
+          this.lapseSent = false;
+          this.askFath('طلب القارئ الفتح');
+        }
         const said = plain(this.you);
         if (!this.praying && TAKBIR.test(said))
           this.setPraying(true, '(ملاحظة آلية من التطبيق: كبّر تكبيرة الإحرام، فهو الآن في الصلاة. طبّق قواعد الصلاة، ولا تقل شيئاً الآن.)');
@@ -596,6 +615,16 @@ export class RecitationSession {
           response = { result: `صارت الرواية المختارة: ${riwayaOf(next.key).name}. احكم بها من الآن، واستدعِ open_mushaf للموضع.\n${riwayaBrief(riwayaOf(next.key))}` };
         } else if (c.name === 'prayer_mode') {
           this.setPraying(Boolean(args.on));
+        } else if (c.name === 'play_recitation') {
+          const s = Number(args.surah) || this.current?.s || 1;
+          const from = Number(args.from_ayah) || 1;
+          const span = await ayahSpan(m.key, s, from, Number(args.to_ayah) || from);
+          if ('error' in span) response = { error: span.error };
+          else {
+            const name = m.surahs.find((x) => x.no === s)?.name_ar ?? '';
+            this.playMushaf(span.url, span.start, span.end, `${span.reciter} · سورة ${name} ${from}${Number(args.to_ayah) > from ? '–' + args.to_ayah : ''}`);
+            response = { result: `يُتلى الآن بصوت ${span.reciter} برواية ${riwayaOf(m.key).short}. اسكت حتى ينتهي.` };
+          }
         } else if (c.name === 'past_sessions') {
           response = { result: this.deps.pastSessions() || 'لا توجد جلسات سابقة على هذا الجهاز.' };
         }
@@ -630,9 +659,41 @@ export class RecitationSession {
     this.turnGain.connect(ctx.destination);
   }
 
-  private play(b64: string) {
+  private mushafAudio: HTMLAudioElement | null = null;
+
+  /** The recorded mushaf, through the same output as the teacher's voice (so one volume controls both). */
+  private playMushaf(url: string, start: number, end: number, label: string) {
+    this.stopMushaf();
     const ctx = this.outCtx;
     if (!ctx) return;
+    const el = new Audio();
+    el.crossOrigin = 'anonymous';
+    el.src = url + (end < Infinity ? `#t=${start},${end}` : start ? `#t=${start}` : '');
+    ctx.createMediaElementSource(el).connect(ctx.destination);
+    this.mushafAudio = el;
+    this.ev.onMushafAudio(label);
+    this.ev.onEvent('mushaf ' + label);
+    const done = () => this.mushafAudio === el && this.stopMushaf();
+    el.addEventListener('timeupdate', () => el.currentTime >= end && done());
+    el.addEventListener('pause', done);
+    el.addEventListener('ended', done);
+    el.addEventListener('error', done);
+    el.play().catch(done);
+  }
+
+  stopMushaf() {
+    const el = this.mushafAudio;
+    if (!el) return;
+    this.mushafAudio = null;
+    el.pause();
+    el.removeAttribute('src');
+    this.ev.onMushafAudio(null);
+    this.lastActiveAt = Date.now();
+  }
+
+  private play(b64: string) {
+    const ctx = this.outCtx;
+    if (!ctx || this.mushafAudio) return; // the teacher keeps quiet while the mushaf plays
     const bin = atob(b64);
     const n = bin.length >> 1;
     const buf = ctx.createBuffer(1, n, 24000);
