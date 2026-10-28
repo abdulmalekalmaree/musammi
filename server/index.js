@@ -2,22 +2,14 @@ const express = require('express');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { GoogleGenAI } = require('@google/genai');
 require('dotenv').config({ override: true });
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
-// No login: the app is opened once through its private link (…/?k=ACCESS_KEY); the browser keeps
-// the key and sends it with every token request, so strangers who find the address cannot spend
-// the Gemini quota.
+// The Shamela library behind the Cloudflare app: only callers with the private key may read it.
 const ACCESS_KEY = process.env.ACCESS_KEY;
-
-if (!GEMINI_API_KEY) {
-  console.warn('⚠️ WARNING: GEMINI_API_KEY is not set in environment or .env');
-}
 if (!ACCESS_KEY) {
-  console.warn('⚠️ WARNING: ACCESS_KEY is not set: anyone with the address can use the app');
+  console.warn('⚠️ WARNING: ACCESS_KEY is not set: anyone with the address can read the library');
 }
 
 app.use(express.json());
@@ -30,55 +22,6 @@ function requireKey(req, res, next) {
   if (!ok) return res.status(401).json({ ok: false, error: 'افتح التطبيق من رابطك الخاص مرة واحدة' });
   next();
 }
-
-// Endpoint 2: Issue an ephemeral token for one Gemini Live connection (the API key never leaves the server)
-const LIVE_MODEL = 'models/' + (process.env.LIVE_MODEL || 'gemini-3.8-live');
-// Same module the browser bundles (Node ≥ 23 runs .ts by stripping types).
-const liveConfig = import('../client/src/live/prompt.ts').then((m) => m.liveConfig);
-
-const QUOTA_MSG = 'انتهت الحصة المجانية من Gemini لهذا اليوم. تتجدّد غداً إن شاء الله.';
-
-app.post('/api/live/token', requireKey, async (req, res) => {
-  if (!GEMINI_API_KEY) {
-    return res.status(500).json({ ok: false, error: 'GEMINI_API_KEY غير مضبوط على الخادم' });
-  }
-  const handle = typeof req.body?.handle === 'string' ? req.body.handle : undefined;
-  const riwaya = typeof req.body?.riwaya === 'string' ? req.body.riwaya : null;
-  try {
-    const client = new GoogleGenAI({ apiKey: GEMINI_API_KEY, apiVersion: 'v1alpha' });
-    const now = Date.now();
-    const authToken = await client.authTokens.create({
-      config: {
-        uses: 1,
-        expireTime: new Date(now + 30 * 60 * 1000).toISOString(),
-        newSessionExpireTime: new Date(now + 2 * 60 * 1000).toISOString(),
-        // The token locks the whole setup, so a reconnect gets its resumption handle baked in here too.
-        liveConnectConstraints: {
-          model: LIVE_MODEL,
-          config: { ...(await liveConfig)(riwaya), sessionResumption: handle ? { handle } : {} },
-        },
-      },
-    });
-    res.json({ ok: true, token: authToken.name, model: LIVE_MODEL });
-  } catch (error) {
-    console.error('Failed to create ephemeral token:', error.message);
-    const depleted = /credits are depleted|prepayment/i.test(error.message || '') || error.status === 402;
-    const quota = !depleted && (error.status === 429 || /quota|RESOURCE_EXHAUSTED|rate limit/i.test(error.message || ''));
-    res.status(depleted ? 402 : quota ? 429 : 500).json({
-      ok: false,
-      error: depleted ? 'رصيد مفتاح Gemini نفد. اشحنه من Google AI Studio.' : quota ? QUOTA_MSG : 'تعذّر إصدار تصريح الاتصال المباشر',
-    });
-  }
-});
-
-// Every finished session is also kept on the laptop (sessions/), so it can be reviewed without a screen recording.
-const SESSIONS_DIR = path.join(__dirname, '..', 'sessions');
-app.post('/api/sessions', requireKey, express.json({ limit: '2mb' }), (req, res) => {
-  const at = Number(req.body?.at) || Date.now();
-  fs.mkdirSync(SESSIONS_DIR, { recursive: true });
-  const name = new Date(at).toISOString().replace(/[:.]/g, '-') + '.json';
-  fs.writeFile(path.join(SESSIONS_DIR, name), JSON.stringify(req.body, null, 1), (err) => res.json({ ok: !err }));
-});
 
 // Tafsir from the local Shamela library: Shamela's own ayah index (service/tafseer.db, Hafs ids) points
 // to the page of each tafsir that explains the ayah; the page text comes from its CLI.
@@ -167,15 +110,6 @@ app.get('/api/tafsir', requireKey, (req, res) => {
   }, () => res.status(500).json({ ok: false, error: 'تعذّرت قراءة الشاملة' }));
 });
 
-// The installed app must carry the key: the page points its manifest here with the key it holds, so the
-// home-screen app starts at /?k=KEY even when Chrome keeps its storage apart from the browser tab.
-app.get('/manifest.json', (req, res) => {
-  const m = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'client', 'dist', 'manifest.json'), 'utf8'));
-  const k = String(req.query.k || '');
-  if (ACCESS_KEY && k === ACCESS_KEY) m.start_url = '/?k=' + encodeURIComponent(k);
-  res.type('application/manifest+json').send(JSON.stringify(m));
-});
-
 // Word / topic search in a few reference books of the local Shamela library (one CLI call, ~1.5 s).
 const LIBRARY_BOOKS = {
   badour: 57, // البدور الزاهرة في القراءات العشر المتواترة - عبد الفتاح القاضي
@@ -204,16 +138,15 @@ app.get('/api/library', requireKey, (req, res) => {
   }, () => res.status(500).json({ ok: false, error: 'تعذّر البحث في الشاملة' }));
 });
 
-// Serve frontend static files
-const clientDistPath = path.join(__dirname, '..', 'client', 'dist');
-app.use(express.static(clientDistPath));
-
-// Fallback for SPA routing
+// The app itself lives on Cloudflare (musammi.benjelloun.dev); this laptop only serves the Shamela library
+// to it. The old address sends everyone there (with ?k=…), and an old installed app drops its worker.
+const APP_ORIGIN = 'https://musammi.benjelloun.dev';
+app.get('/sw.js', (req, res) => res.type('application/javascript').send('self.registration.unregister();'));
 app.use((req, res) => {
   if (req.path.startsWith('/api/')) {
     return res.status(404).json({ ok: false, error: 'Endpoint not found' });
   }
-  res.sendFile(path.join(clientDistPath, 'index.html'));
+  res.redirect(301, APP_ORIGIN + req.originalUrl);
 });
 
 const http = require('http');
