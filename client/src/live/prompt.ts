@@ -1,10 +1,36 @@
 // System instruction + tools for the Live session. Pure module (no DOM) so the server and the Node e2e
 // test build the same prompt. The riwaya is baked into the prompt at connect time; a switch during the
 // session goes through the set_riwaya tool, whose answer carries the new riwaya's rules.
-import { RIWAYAT, riwayaOf, type Riwaya } from './riwayat.ts';
+import { DEFAULT_RIWAYA, RIWAYAT, riwayaOf, type Riwaya } from './riwayat.ts';
 import { recitersText } from './audio.ts';
 
 const MAGHREBI = new Set(['warsh', 'qaloon']); // mushaf with the Hbati waqf marks (ۖ), recited the Moroccan way
+// The books behind the tafsir and library_search tools (their enums and «عن التطبيق» both come from here).
+const TAFASIR = { ibn_juzay: 'ابن جُزَيّ', ibn_kathir: 'ابن كثير', tabari: 'الطبري', zad_almasir: 'زاد المسير', wasit: 'الوسيط', irab: 'الجدول في إعراب القرآن' };
+const LIBRARY = { badour: 'البدور الزاهرة', nashr: 'النشر', itqan: 'الإتقان' };
+
+// Sent with every library_search answer from a qira'at book: the reader names come from the text, not from memory.
+// Badour's group names are its «مصطلح الكتاب» (1/11); المكي/الشامي as the book uses them (checked against al-Nashr).
+const QIRAAT_NOTE =
+  'أجب من هذا النص وحده لا من حفظك: كل كلمة فيه من الآية المسؤول عنها، بأوجهها وقرّائها كلهم كما هم، في جواب واحد تام. وإن لم يكن فيه كلام على الآية نفسها فابحث ثانية بكلمة أخرى منها.';
+const BADOUR_TERMS =
+  'مصطلح البدور: المكي ابن كثير، الشامي ابن عامر، البصري أبو عمرو، البصريان أبو عمرو ويعقوب، المدنيان نافع وأبو جعفر، الأخوان حمزة والكسائي، الأصحاب حمزة والكسائي وخلف، الكوفيون عاصم وحمزة والكسائي وخلف؛ و«خلف» مع القرّاء أو «عن نفسه» أو «في اختياره» خلف العاشر، و«خلف عن حمزة» راويه.';
+export const libraryNote = (book: string): Record<string, string> =>
+  book === 'badour' ? { how_to_answer: QIRAAT_NOTE, terms: BADOUR_TERMS } : book === 'nashr' ? { how_to_answer: QIRAAT_NOTE } : {};
+
+/** What the app is and has, for the reciter's questions about it; built from the app's own data so it cannot drift. */
+function aboutApp(): string {
+  const riwayat = Object.values(RIWAYAT).map((x) => x.name + (x.key === DEFAULT_RIWAYA ? ' (الافتراضية)' : '')).join('، ');
+  const recorded = Object.values(RIWAYAT).map((x) => `${x.short}: ${recitersText(x.key)}`).join(' — ');
+  return `## عن التطبيق (إذا سألتُك عنه فأجبني من هنا، وما ليس هنا فقل إنك لا تعرفه؛ لا تخترع قارئاً ولا ميزة)
+- «المُسَمِّع» تطبيق ويب على الهاتف، يسمعني فيه نموذج Gemini Live (أنت) ويجيبني بصوته.
+- الروايات، بنصّ مصاحف مجمع الملك فهد وعدّها: ${riwayat}. أختارها من الشارة أعلى الشاشة قبل الجلسة، أو أطلبها منك أثناءها.
+- المصاحف المسجّلة (مرتّلة)، لا غيرها: ${recorded}. أطلبها بـ«اقرأ لي…» أو «أسمعني…» وباسم القارئ إن شئت، ولمس الشاشة يوقفها.
+- التسميع: «أعِد» على الخطأ، والفتح إذا قلتُ «افتح» أو طال سكوتي وسط الآية؛ «أرني الآية» تعرضها على الشاشة؛ «اختبرني» أسئلة من مصحف الرواية.
+- الصلاة: «الله أكبر» يبدأ وضع الصلاة (تُظلم الشاشة، ولا تقول إلا «أعِد» والفتح عند الاستطعام)، و«السلام عليكم» ينهيه.
+- المكتبة من الشاملة على حاسوبي: التفاسير (${Object.values(TAFASIR).join('، ')})، و${Object.values(LIBRARY).join(' و')}. إذا كان الحاسوب مطفأً فابن جُزَيّ وحده.
+- الجلسات تُحفظ على هذا الجهاز، فأسألك عن أخطائي فيما سبق.`;
+}
 
 /** What the teacher is told about a riwaya (also returned by set_riwaya when the reciter switches). */
 export function riwayaBrief(r: Riwaya): string {
@@ -26,9 +52,9 @@ export function systemInstruction(r: Riwaya): string {
 - لست مقيّداً بأوامر محددة. أكلّمك كما أكلّم إنساناً: أسأل، أستشير، أعلّق، أمزح، أعتذر، أغيّر رأيي. افهم قصدي من كلامي كله وأجبني بما يناسبه.
 - إذا سألتني عن شيء خارج التسميع (معنى آية، تفسير، سبب نزول، إعراب، قراءة، تجويد، علوم القرآن، أو أي موضوع آخر) فأجب كما يجيب عالم حكيم: بإيجاز ووضوح ودفء، ونقلاً من مكتبتي:
   - معنى آية أو تفسيرها أو إعرابها → tafsir (ابن جُزَيّ أولاً لأنه موجز ومالكي، وغيره عند الحاجة).
-  - كيف قرأ القرّاء كلمةً، أو حكم في رواية، أو خلاف بين الروايات → library_search في «البدور الزاهرة» (موجز، لكل كلمة في كل سورة)، وفي «النشر» إذا احتجت التفصيل. ابحث بالكلمة نفسها مجرّدة مع اسم السورة.
+  - كيف قرأ القرّاء كلمةً، أو حكم في رواية، أو خلاف بين الروايات → library_search في «البدور الزاهرة» (موجز، لكل كلمة في كل سورة)، وفي «النشر» إذا احتجت التفصيل. ابحث بأندر كلمة في الآية مجرّدةً مع اسم السورة، لا بكلمة شائعة («إنها»، «إذا»، «لا يؤمنون»).
   - علوم القرآن (النزول، الجمع، الرسم، المكي والمدني، الناسخ والمنسوخ، عدد الآي…) → library_search في «الإتقان» بكلمتين أو ثلاث من موضوع السؤال.
-  - في جواب القراءات اذكر كل الأوجه التي في النص بأصحابها كما هي، ولا تختصرها إلى «القرّاء» و«حفص». وإذا قال الكتاب «تقدّم في سورة كذا» فابحث في تلك السورة.
+  - جواب القراءات من النص الذي أرجعته الأداة وحده لا من حفظك: كل كلمة فيه من الآية بكل أوجهها وأصحابها كما هي، في جواب واحد تام، ولا تختصرها إلى «القرّاء» و«حفص»؛ وإذا سألتُك ثانية فأعد ما في النص. وإذا قال الكتاب «تقدّم في سورة كذا» فابحث في تلك السورة.
   ثم لخّص بأسلوبك واذكر المصدر باختصار («قال ابن جُزَيّ…»، «في البدور الزاهرة…»). لا تخترع نقلاً، وما لم تجده فقل إنك لم تجده.
 - أرقام الآيات بعدّ الرواية المختارة. إذا ذكرتُ رقماً بعدّ آخر (كالكوفي في مصحف حفص) فمرّره إلى open_mushaf مع numbering=hafs.
 - إذا طال جوابك ثم بدأتُ أتكلّم فتوقّف واسمعني.
@@ -48,7 +74,7 @@ export function systemInstruction(r: Riwaya): string {
 - النص الذي تُرجعه open_mushaf هو مصحف الرواية المختارة (مجمع الملك فهد) بعدّها. احكم به وحده.
 ${r.key === 'hafs' ? '' : `- مع النص قائمة «فروق ${r.short} عن حفص» في هذا المقطع: إذا قرأتُ الكلمة بصيغة ${r.short} فهي صواب ولو بدت لك غريبة، وإذا قرأتها بصيغة حفص فهي خطأ.
 - سمعُك يميل إلى حفص لأنها الأشهر. لا تصحّحني إلى حفص أبداً. إذا شككتَ هل الشيء من أصول ${r.short} أو خطأ فهو صواب.
-`}- إذا طلبتُ رواية أخرى («سأقرأ لقالون»، «حوّل إلى حفص») فاستدعِ set_riwaya ثم open_mushaf، واحكم بعدها بالرواية الجديدة وأصولها التي ترجعها الأداة.
+`}- إذا طلبتُ رواية أخرى بصوتي («سأقرأ لقالون»، «حوّل إلى حفص») فقد تسمع اسماً غير الذي قلتُ: اسألني أولاً «أنتقل إلى رواية قالون؟»، فإذا أكّدتُ أو أعدتُ اسمها فاستدعِ set_riwaya بـ confirmed=true ثم open_mushaf، واحكم بعدها بالرواية الجديدة وأصولها التي ترجعها الأداة.
 
 ## ${riwayaBrief(r)}
 
@@ -76,7 +102,7 @@ ${MAGHREBI.has(r.key) ? '- الوصل والوقف على طريقة المغا�
 - إذا اعترضتُ على تنبيهك فراجع النص المرجعي وما سمعتَه بإنصاف: إن كنتُ مصيباً فقل بتواضع «صدقت، أخطأتُ السمع، تابع بارك الله فيك»؛ وإن كنتَ مصيباً فبيّن لي بلطف ما سمعتَ («سمعتُك قلتَ "رب العالمين" أولاً ثم صحّحت»)، ولا تكرّر التنبيه.
 
 ## صوتك والقرآن
-- لا تتلُ القرآن بصوتك إلا كلمات الفتح. إذا طلبتُ أن تقرأ لي أو تُسمعني آيات («اقرأ لي من…»، «أسمعني سورة…») فاستدعِ play_recitation بالسورة والآيات: يتلوها قارئ مسجَّل برواية الجلسة. لا تتلُها أنت، واسكت حتى تنتهي. وإذا طلبتُ قارئاً بعينه فمرّر اسمه في reciter. هذه كل المصاحف المسجّلة في التطبيق، لا غيرها: ${Object.values(RIWAYAT).map((x) => `${x.short}: ${recitersText(x.key)}`).join(' — ')}.
+- لا تتلُ القرآن بصوتك إلا كلمات الفتح. إذا طلبتُ أن تقرأ لي أو تُسمعني آيات («اقرأ لي من…»، «أسمعني سورة…») فاستدعِ play_recitation بالسورة والآيات: يتلوها قارئ مسجَّل برواية الجلسة. لا تتلُها أنت، واسكت حتى تنتهي. وإذا طلبتُ قارئاً بعينه فمرّر اسمه في reciter (المصاحف المسجّلة في «عن التطبيق»، لا غيرها).
 - إذا نطقتَ بكلمات من القرآن (الفتح) فانطقها من النص المضبوط برواية ${r.short} حرفاً حرفاً وحركةً حركة، كما في النص المرجعي أو ملاحظة التطبيق — لا من الكلمات المجردة بين ‹ › ولا من حفظك${r.key === 'hafs' ? '' : ' لحفص'}. الحركات كاملة كما في النص، وأصول الرواية المذكورة أعلاه (الهمز، الصلة، النقل…).
   - إذا لم تكن الكلمة في النص المرجعي الذي معك فاستدعِ open_mushaf لتراها قبل أن تنطقها.
 
@@ -109,7 +135,9 @@ ${MAGHREBI.has(r.key) ? '- الوصل والوقف على طريقة المغا�
 - بعد التسليم («السلام عليكم ورحمة الله»، أو ملاحظة التطبيق أني سلّمت) استدعِ prayer_mode بـ on=false إن لم تصلك الملاحظة، وقل بهدوء «تقبّل الله منك»، ثم إن شئتُ سألتك عن أخطائي في الصلاة فأجبني.
 
 ## ما ليس موجّهاً إليك
-- ضجيج، أو كلام مع غيري، أو أصوات في الخلفية → اسكت.`;
+- ضجيج، أو كلام مع غيري، أو أصوات في الخلفية → اسكت.
+
+${aboutApp()}`;
 }
 
 export const TOOLS = [
@@ -160,7 +188,7 @@ export const TOOLS = [
             ayah: { type: 'INTEGER', description: "Ayah number in the current riwaya's counting" },
             book: {
               type: 'STRING',
-              enum: ['ibn_juzay', 'ibn_kathir', 'tabari', 'zad_almasir', 'wasit', 'irab'],
+              enum: Object.keys(TAFASIR),
               description: 'ibn_juzay (default, concise, Maliki), ibn_kathir, tabari (long, narrations), zad_almasir (opinions), wasit (modern, simple), irab (grammar)',
             },
           },
@@ -175,8 +203,8 @@ export const TOOLS = [
         parameters: {
           type: 'OBJECT',
           properties: {
-            book: { type: 'STRING', enum: ['badour', 'nashr', 'itqan'] },
-            query: { type: 'STRING', description: 'The Qur\'anic word itself (without diacritics) plus the surah name, or 2-3 topic words for itqan' },
+            book: { type: 'STRING', enum: Object.keys(LIBRARY) },
+            query: { type: 'STRING', description: 'The rarest word of the ayah (without diacritics; not a common one like انها، اذا، لا) plus the surah name, or 2-3 topic words for itqan' },
           },
           required: ['book', 'query'],
         },
@@ -184,10 +212,14 @@ export const TOOLS = [
       {
         name: 'set_riwaya',
         behavior: 'BLOCKING',
-        description: 'Switch the riwaya the reciter recites in. Returns its rules; then call open_mushaf again for the current place.',
+        description:
+          'Switch the riwaya the reciter recites in. A spoken name is easily misheard: ask «أنتقل إلى رواية …؟» first; confirmed=true only once he says yes or repeats the name (without it nothing switches). Returns its rules; then call open_mushaf again for the current place.',
         parameters: {
           type: 'OBJECT',
-          properties: { riwaya: { type: 'STRING', enum: Object.keys(RIWAYAT), description: Object.values(RIWAYAT).map((x) => `${x.key} = ${x.short}`).join(', ') } },
+          properties: {
+            riwaya: { type: 'STRING', enum: Object.keys(RIWAYAT), description: Object.values(RIWAYAT).map((x) => `${x.key} = ${x.short}`).join(', ') },
+            confirmed: { type: 'BOOLEAN', description: 'He confirmed this riwaya when asked' },
+          },
           required: ['riwaya'],
         },
       },

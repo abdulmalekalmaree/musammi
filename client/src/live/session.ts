@@ -14,7 +14,7 @@
 import { PauseSegmenter } from './pauses';
 import { formatReference, MushafLocator, PositionTracker, rangeFrom, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
 import { normalizeTranscript } from '../utils/arabic';
-import { riwayaBrief } from './prompt';
+import { libraryNote, riwayaBrief } from './prompt';
 import { ayahSpan } from './audio';
 import { riwayaOf, type RiwayaKey } from './riwayat';
 
@@ -680,6 +680,14 @@ export class RecitationSession {
           response = hafsId ? await this.deps.tafsir(hafsId, args.book) : { error: 'لا توجد هذه الآية' };
         } else if (c.name === 'library_search') {
           response = await this.deps.library(String(args.book), String(args.query ?? ''));
+          const pages = ((response.results ?? []) as { page?: number }[]).map((r) => r.page).join(',');
+          if (pages) response = { ...response, ...libraryNote(String(args.book)) };
+          this.ev.onEvent(`library ${args.book} «${args.query}» → ${pages || 'none'}`);
+        } else if (c.name === 'set_riwaya' && riwayaOf(args.riwaya).key === m.key) {
+          response = { result: `رواية ${riwayaOf(m.key).short} هي المختارة الآن.` };
+        } else if (c.name === 'set_riwaya' && String(args.confirmed) !== 'true') {
+          // a spoken name is easily misheard («قنبل» → «شعبة»): the reciter confirms it first
+          response = { result: `لم تتغيّر الرواية. اسأله أولاً بكلمات قليلة: «أنتقل إلى رواية ${riwayaOf(args.riwaya).short}؟»، فإذا أكّد أو أعاد اسمها فاستدعِ set_riwaya بـ confirmed=true.` };
         } else if (c.name === 'set_riwaya') {
           const next = await this.deps.switchRiwaya(args.riwaya);
           this.deps.mushaf = next;

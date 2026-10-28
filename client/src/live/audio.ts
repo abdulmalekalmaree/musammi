@@ -52,7 +52,8 @@ export interface Span {
 
 /** The recordings of a riwaya, for the teacher: the default first, and which play whole surahs only. */
 export function recitersText(key: RiwayaKey): string {
-  return RECITERS[key].map((r, i) => r.name + (i === 0 ? ' (الافتراضي)' : '') + (r.read ? '' : ' (السور كاملة فقط)')).join('، ');
+  const list = RECITERS[key];
+  return list.map((r, i) => r.name + (i === 0 && list.length > 1 ? ' (الافتراضي)' : '') + (r.read ? '' : ' (السور كاملة فقط)')).join('، ');
 }
 
 const timings = new Map<string, Promise<{ ayah: number; start_time: number; end_time: number }[]>>();
