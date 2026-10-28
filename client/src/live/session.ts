@@ -12,7 +12,8 @@
 //   stretch (did it follow the mushaf?), and open_mushaf switches to reciting right away.
 
 import { PauseSegmenter } from './pauses';
-import { formatReference, PositionTracker, rangeFrom, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
+import { formatReference, MushafLocator, PositionTracker, rangeFrom, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
+import { normalizeTranscript } from '../utils/arabic';
 import { riwayaBrief } from './prompt';
 import { riwayaOf, type RiwayaKey } from './riwayat';
 
@@ -42,6 +43,7 @@ export interface SessionEvents {
   onCard: (card: ShownCard) => void;
   onReciting: (where: { s: number; a: number }) => void;
   onPrayer: (on: boolean) => void;
+  onEvent: (what: string) => void; // kept with the saved session, to see later why a session stopped
 }
 
 export interface SessionDeps {
@@ -63,6 +65,11 @@ const IDLE_MS = 3 * 60 * 1000; // no recitation and no reply from the teacher fo
 const PRAYER_IDLE_MS = 20 * 60 * 1000; // sujud, tashahhud and du'a are long silences
 const LAPSE_MS = 3500; // in salat: silence inside an ayah this long → the teacher is told, and may give the fath
 const IDLE_MSG = 'انتهت الجلسة تلقائياً بعد 3 دقائق دون تلاوة أو حوار، توفيراً للحصة.';
+// Takbir starts the salat and taslim ends it: the reciter does not have to announce the prayer.
+const TAKBIR = /الله ?اكبر/;
+const TASLIM = /السلام عليكم/;
+const plain = (t: string) =>
+  t.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
 const VOICE_GAIN = 0.8;
 const SOFT_GAIN = 0.45; // «أعِد»، «أحسنت»: a quiet word over the recitation
 
@@ -115,6 +122,9 @@ export class RecitationSession {
   private reciting = false; // the last stretch followed the mushaf (or a place was just opened)
   private lastActiveAt = 0; // recitation or a spoken reply; silence and background voices do not count
   private praying = false;
+  private locator: MushafLocator | null = null;
+  private unplaced: string[] = []; // the last recited words (in salat), to find the place in the whole mushaf
+  private reconnecting = false;
   private lapseSent = false; // one nudge per stop
   private closing = false;
   private held: string[] = [];
@@ -125,11 +135,13 @@ export class RecitationSession {
   private toolPending = false; // a tool is running: the turn must stay closed
   private genHadAudio = false;
   private turnGain: GainNode | null = null;
+  private onVisible = () => this.visibilityChanged();
 
   private you = '';
   private teacher = '';
   private voiced = false; // this turn has real Arabic words (not a silent <no speech> clip)
   private pending: string[] = []; // audio held until we know the turn is voiced
+  private muted = false; // in salat: this turn is not a fath (a stray remark), so it is not played
   private current: { s: number; a: number } | null = null;
 
   constructor(private deps: SessionDeps, private ev: SessionEvents) {}
@@ -153,11 +165,9 @@ export class RecitationSession {
     const tap = new AudioWorkletNode(this.micCtx, 'tap');
     tap.port.onmessage = (e: MessageEvent<Float32Array>) => this.onMic(e.data);
     this.micCtx.createMediaStreamSource(this.stream).connect(tap);
-    try {
-      this.wakeLock = await (navigator as any).wakeLock?.request('screen');
-    } catch {
-      /* not critical */
-    }
+    this.stream.getAudioTracks()[0]?.addEventListener('ended', () => this.ev.onEvent('mic-ended'));
+    document.addEventListener('visibilitychange', this.onVisible);
+    await this.keepScreenOn();
     await this.connect();
   }
 
@@ -176,9 +186,39 @@ export class RecitationSession {
     this.micCtx?.close();
     this.outCtx?.close();
     this.micCtx = this.outCtx = null;
+    document.removeEventListener('visibilitychange', this.onVisible);
     this.wakeLock?.release().catch(() => {});
     this.wakeLock = null;
     this.ev.onState('closed');
+  }
+
+  // The screen must stay on: with it off, Android stops the mic and the socket. The browser drops the
+  // lock whenever the page is hidden, so it is taken again when the page comes back.
+  private async keepScreenOn() {
+    try {
+      this.wakeLock = await (navigator as any).wakeLock?.request('screen');
+      if (!this.wakeLock) this.ev.onEvent('no-wakelock');
+    } catch (e) {
+      this.ev.onEvent('wakelock-refused: ' + String(e));
+    }
+  }
+
+  private visibilityChanged() {
+    if (this.stopped) return;
+    this.ev.onEvent(document.visibilityState);
+    if (document.visibilityState !== 'visible') return;
+    this.keepScreenOn();
+    this.outCtx?.resume().catch(() => {});
+    this.micCtx?.resume().catch(() => {});
+    if (this.ws?.readyState !== WebSocket.OPEN && !this.ready) this.reconnect('page shown again');
+  }
+
+  private setPraying(on: boolean, note?: string) {
+    if (this.praying === on) return;
+    this.praying = on;
+    this.ev.onPrayer(on);
+    this.ev.onEvent(on ? 'prayer-on' : 'prayer-off');
+    if (note) this.send({ realtimeInput: { text: note } });
   }
 
   // ── connection ─────────────────────────────────────────────────────────
@@ -224,7 +264,17 @@ export class RecitationSession {
   }
 
   private async reconnect(why: string) {
-    if (this.stopped) return;
+    if (this.stopped || this.reconnecting) return;
+    this.reconnecting = true;
+    try {
+      await this.reconnectLoop(why);
+    } finally {
+      this.reconnecting = false;
+    }
+  }
+
+  private async reconnectLoop(why: string) {
+    this.ev.onEvent('reconnect: ' + why);
     if (QUOTA.test(why)) {
       this.stop();
       this.ev.onState('closed', QUOTA_MSG);
@@ -277,10 +327,13 @@ export class RecitationSession {
     this.send({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data } } });
     if (this.seg.speaking) this.lapseSent = false;
     // In salat the reciter cannot ask for help: a long stop inside an ayah is reported as a turn of its own.
-    if (this.praying && !this.lapseSent && this.seg.silentMs >= LAPSE_MS && this.tracker.midAyah() && now - this.lastRecitedAt < 15000) {
+    if (this.praying && !this.lapseSent && this.seg.silentMs >= LAPSE_MS && this.tracker.midAyah() && this.tracker.leftInAyah() >= 2 && now - this.lastRecitedAt < 15000) {
       this.lapseSent = true;
+      this.ev.onEvent('lapse ' + this.tracker.nextWords());
       this.send({ realtimeInput: { activityEnd: {} } });
-      this.send({ realtimeInput: { text: '(توقّف المصلي وسط الآية)' } });
+      const at = this.tracker.current();
+      const name = this.deps.mushaf.surahs.find((x) => x.no === at?.s)?.name_ar ?? '';
+      this.send({ realtimeInput: { text: `(توقّف المصلي وسط الآية ${at?.a ?? ''} من سورة ${name}؛ ما بعد آخر ما قرأه في النص المرجعي يبدأ بـ«${this.tracker.nextWords()}». تأكّد بالنص وافتح عليه بها مضبوطة.)` } });
       this.closing = true;
       this.finishYou();
       clearTimeout(this.hardTimer);
@@ -347,9 +400,18 @@ export class RecitationSession {
         if (this.tracker.feed(t + ' ')) {
           this.lastRecitedAt = Date.now();
           this.reciting = true;
-        } else if (t.trim().split(/\s+/).length >= 2) this.reciting = false;
+          if (this.praying) this.remember(t);
+        } else {
+          if (t.trim().split(/\s+/).length >= 2) this.reciting = false;
+          if (this.praying) this.findPlace(t);
+        }
         if (this.tracker.skipped) this.reportSkip(this.tracker.skipped);
         this.you += t;
+        const said = plain(this.you);
+        if (!this.praying && TAKBIR.test(said))
+          this.setPraying(true, '(ملاحظة آلية من التطبيق: كبّر تكبيرة الإحرام، فهو الآن في الصلاة. طبّق قواعد الصلاة، ولا تقل شيئاً الآن.)');
+        else if (this.praying && TASLIM.test(said))
+          this.setPraying(false, '(ملاحظة آلية من التطبيق: سلّم المصلي وانتهت صلاته.)');
         this.ev.onYou(this.you.trim(), false);
       }
     }
@@ -358,7 +420,7 @@ export class RecitationSession {
         clearTimeout(this.idleTimer);
         this.genHadAudio = true;
         if (this.voiced) this.play(part.inlineData.data);
-        else this.pending.push(part.inlineData.data);
+        else if (!this.muted) this.pending.push(part.inlineData.data);
       }
     }
     if (sc.outputTranscription?.text) {
@@ -366,7 +428,12 @@ export class RecitationSession {
       // a reply that turns out longer than a remark goes back to the normal level
       if (this.voiced && this.turnGain && this.outCtx && cleanSpoken(this.teacher).split(/\s+/).length > 3)
         this.turnGain.gain.setTargetAtTime(VOICE_GAIN, this.outCtx.currentTime, 0.3);
-      if (!this.voiced && cleanSpoken(this.teacher)) {
+      const first = normalizeTranscript(cleanSpoken(this.teacher)).split(' ')[0];
+      if (!this.voiced && !this.muted && first && this.praying && !this.tracker.isNear(first)) {
+        this.muted = true;
+        this.pending = [];
+      }
+      if (!this.voiced && !this.muted && cleanSpoken(this.teacher)) {
         this.voiced = true;
         this.lastActiveAt = Date.now();
         this.startTurnAudio(cleanSpoken(this.teacher));
@@ -376,7 +443,9 @@ export class RecitationSession {
     }
     if (sc.generationComplete || sc.turnComplete) {
       const said = cleanSpoken(this.teacher);
-      if (said) this.ev.onTeacher(said);
+      if (this.muted) this.ev.onEvent('muted: ' + said);
+      else if (said) this.ev.onTeacher(said);
+      this.muted = false;
       this.teacher = '';
       this.voiced = false;
       this.pending = [];
@@ -394,6 +463,34 @@ export class RecitationSession {
         this.reopen();
       }
     }
+  }
+
+  /** In salat: the words did not follow the open range, so look for them in the whole mushaf and open it there. */
+  private remember(chunk: string) {
+    this.unplaced = [...this.unplaced, ...normalizeTranscript(chunk).split(' ').filter((w) => w.length >= 2)].slice(-14);
+  }
+
+  private findPlace(chunk: string) {
+    const m = this.deps.mushaf;
+    this.remember(chunk);
+    this.locator ??= new MushafLocator(m.quran);
+    const open = new Set(this.tracker.ayat.map((x) => x.id));
+    const found = this.locator.locate(this.unplaced, (x) => open.has(x.id));
+    const at = found?.ayah;
+    if (!found || !at) return;
+    const range = rangeFrom(m.quran, at.s, at.a, 3);
+    this.tracker.setRange(range);
+    this.tracker.feed(this.unplaced.slice(found.from).join(' ') + ' ');
+    this.unplaced = [];
+    this.lastRecitedAt = Date.now();
+    this.reciting = true;
+    this.current = { s: at.s, a: at.a };
+    const name = m.surahs.find((x) => x.no === at.s)?.name_ar ?? '';
+    this.ev.onPosition(`سورة ${name} · من الآية ${at.a}`);
+    this.ev.onReciting(this.current);
+    this.ev.onEvent(`placed ${at.s}:${at.a}`);
+    const ref = formatReference(range, m.surahs, m.diffs, riwayaOf(m.key).short);
+    this.send({ realtimeInput: { text: `(ملاحظة آلية من التطبيق: المصلي يقرأ الآن من سورة ${name}، الآية ${at.a}. هذا نصّها المرجعي فاحكم به، ولا تقل شيئاً الآن.)\n${ref}` } });
   }
 
   /** The model misses skipped ayat (a jump to a similar ayah); the client's alignment tells it plainly. */
@@ -447,12 +544,12 @@ export class RecitationSession {
         } else if (c.name === 'set_riwaya') {
           const next = await this.deps.switchRiwaya(args.riwaya);
           this.deps.mushaf = next;
+          this.locator = null;
           this.tracker.setRange([]);
           this.current = null;
           response = { result: `صارت الرواية المختارة: ${riwayaOf(next.key).name}. احكم بها من الآن، واستدعِ open_mushaf للموضع.\n${riwayaBrief(riwayaOf(next.key))}` };
         } else if (c.name === 'prayer_mode') {
-          this.praying = Boolean(args.on);
-          this.ev.onPrayer(this.praying);
+          this.setPraying(Boolean(args.on));
         } else if (c.name === 'past_sessions') {
           response = { result: this.deps.pastSessions() || 'لا توجد جلسات سابقة على هذا الجهاز.' };
         }
@@ -463,6 +560,12 @@ export class RecitationSession {
     }
     this.send({ toolResponse: { functionResponses: responses } });
     this.toolPending = false;
+    if (this.praying) {
+      // in salat the teacher does not answer a lookup: give the turn back now, or the recitation is held
+      this.afterTool = false;
+      this.reopen();
+      return;
+    }
     // now wait for the spoken answer (generation with audio), or give the turn back after 8 s
     clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => {

@@ -5,14 +5,18 @@
       <stop offset="0.6" stop-color="#172046"/>
       <stop offset="1" stop-color="#101634"/>
     </radialGradient>
+    <radialGradient id="ink" cx="36%" cy="32%" r="70%">
+      <stop offset="0" stop-color="#f0dcaa"/>
+      <stop offset="0.42" stop-color="#d9b45f"/>
+      <stop offset="1" stop-color="#9c8145"/>
+    </radialGradient>
+    <radialGradient id="glow">
+      <stop offset="0.4" stop-color="#d9b45f" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#d9b45f" stop-opacity="0"/>
+    </radialGradient>
   </defs>
   <rect width="512" height="512" fill="url(#dawn)"/>
-  <g transform="translate(256 256)" fill="none" stroke="#d9b45f" stroke-width="10" stroke-linejoin="round">
-    <rect x="-118" y="-118" width="236" height="236" rx="6"/>
-    <rect x="-118" y="-118" width="236" height="236" rx="6" transform="rotate(45)"/>
-    <circle r="92" stroke-width="5" stroke-opacity="0.55"/>
-    <rect x="-62" y="-62" width="124" height="124" rx="3" stroke-width="5" stroke-opacity="0.8"/>
-    <rect x="-62" y="-62" width="124" height="124" rx="3" stroke-width="5" stroke-opacity="0.8" transform="rotate(45)"/>
-  </g>
-  <circle cx="256" cy="256" r="20" fill="#e2563f"/>
+  <circle cx="256" cy="256" r="190" fill="url(#glow)"/>
+  <circle cx="256" cy="256" r="172" fill="none" stroke="#d9b45f" stroke-opacity="0.3" stroke-width="4"/>
+  <circle cx="256" cy="256" r="96" fill="#d9b45f"/>
 </svg>

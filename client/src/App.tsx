@@ -5,7 +5,7 @@ import { loadRiwaya, setRiwaya, type SurahMeta } from './services/quranData';
 import { generateTestExam, type TestQuestion } from './services/testGenerator';
 
 type Line = { id: number; who: 'you' | 'teacher'; text: string; live?: boolean };
-type Past = { at: number; riwaya?: RiwayaKey; where?: { s: number; a: number }[]; lines: { who: 'you' | 'teacher'; text: string }[] };
+type Past = { at: number; riwaya?: RiwayaKey; where?: { s: number; a: number }[]; lines: { who: 'you' | 'teacher'; text: string }[]; events?: string[] };
 
 const ACCESS_KEY = 'hifz_warsh_access_key';
 const HISTORY_KEY = 'hifz_warsh_history';
@@ -99,6 +99,7 @@ export const App: React.FC = () => {
   const [showHistory, setShowHistory] = useState(false);
   const [riwaya, setRiwayaState] = useState<RiwayaKey>(() => riwayaOf(store.get(RIWAYA_KEY)).key);
   const [showRiwayat, setShowRiwayat] = useState(false);
+  const [veil, setVeil] = useState(true); // in salat the screen goes dark (it must stay on); a tap lifts it
 
   const session = useRef<RecitationSession | null>(null);
   const orb = useRef<HTMLButtonElement>(null);
@@ -107,6 +108,7 @@ export const App: React.FC = () => {
   const exam = useRef<{ key: string; queue: TestQuestion[]; n: number }>({ key: '', queue: [], n: 0 });
   const where = useRef<{ s: number; a: number }[]>([]);
   const startedAt = useRef(0);
+  const events = useRef<string[]>([]);
   const riwayaRef = useRef(riwaya);
   riwayaRef.current = riwaya;
 
@@ -242,6 +244,7 @@ export const App: React.FC = () => {
     try {
       const mushaf = await switchRiwaya(riwaya);
       where.current = [];
+      events.current = [];
       exam.current = { key: '', queue: [], n: 0 };
       startedAt.current = Date.now();
       const s = new RecitationSession(
@@ -262,7 +265,14 @@ export const App: React.FC = () => {
           onLevel: (lvl) => orb.current?.style.setProperty('--level', String(Math.min(1, lvl * 12))),
           onPosition: setPosition,
           onCard: setCard,
-          onPrayer: setPraying,
+          onPrayer: (on) => {
+            setPraying(on);
+            setVeil(true);
+          },
+          onEvent: (what) => {
+            const t = Math.round((Date.now() - startedAt.current) / 1000);
+            events.current = [...events.current, `${t}s ${what}`].slice(-100);
+          },
           onReciting: (w) => {
             where.current = [...where.current.filter((x) => x.s !== w.s), w];
           },
@@ -290,7 +300,7 @@ export const App: React.FC = () => {
     setLines((prev) => {
       const kept = prev.filter((l) => l.text.trim()).map(({ who, text }) => ({ who, text }));
       if (kept.length) {
-        const session: Past = { at: Date.now(), riwaya: riwayaRef.current, where: where.current, lines: kept };
+        const session: Past = { at: Date.now(), riwaya: riwayaRef.current, where: where.current, lines: kept, events: events.current };
         const next = [session, ...loadHistory()].slice(0, 30);
         fetch('/api/sessions', {
           method: 'POST',
@@ -334,8 +344,8 @@ export const App: React.FC = () => {
           onClick={active ? stop : () => start()}
           aria-label={active ? 'إنهاء الجلسة' : 'ابدأ'}
         >
-          <Rosette />
-          <MicIcon />
+          <span className="halo" aria-hidden="true" />
+          <span className="dot" aria-hidden="true" />
         </button>
         <p className="status">{status}</p>
         {(position || (praying && active)) && (
@@ -364,7 +374,7 @@ export const App: React.FC = () => {
             <div className="hints">
               {!accessKey && <p>افتح رابطك الخاص مرة واحدة على هذا الهاتف، ثم يتذكّرك.</p>}
               <p>قل ما ستقرأ ثم اقرأ، واسأل شيخك عن الخطأ أو المعنى أو القراءات، أو قل «اختبرني».</p>
-              <p className="faint">وفي الصلاة قل قبل التكبير: «سأصلّي».</p>
+              <p className="faint">وللصلاة: اضغط ثم كبّر واقرأ؛ يعرف شيخك أنك تصلّي ويفتح عليك إذا نسيت. اترك الشاشة مفتوحة، فهي تُظلم وحدها.</p>
               {history.length > 0 && (
                 <button className="link" onClick={() => setShowHistory(true)}>الجلسات السابقة ({history.length})</button>
               )}
@@ -377,6 +387,12 @@ export const App: React.FC = () => {
         <footer className="bottom">
           <button className="end" onClick={stop}>إنهاء</button>
         </footer>
+      )}
+
+      {praying && active && veil && (
+        <button className="veil" onClick={() => setVeil(false)} aria-label="إظهار الشاشة">
+          <span>في الصلاة</span>
+        </button>
       )}
 
       {showHistory && <History items={history} onClose={() => setShowHistory(false)} />}
@@ -393,24 +409,6 @@ export const App: React.FC = () => {
     </div>
   );
 };
-
-const MicIcon = () => (
-  <svg className="mic" viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <rect x="9" y="2.5" width="6" height="12" rx="3" />
-    <path d="M5 11a7 7 0 0 0 14 0M12 18v3.5" />
-  </svg>
-);
-
-// The eight-pointed khatam of Moroccan zellige: two squares turned 45° against each other.
-const Rosette = () => (
-  <svg className="rosette" viewBox="-50 -50 100 100" aria-hidden="true">
-    <g className="star">
-      <rect x="-33" y="-33" width="66" height="66" rx="2" />
-      <rect x="-33" y="-33" width="66" height="66" rx="2" transform="rotate(45)" />
-    </g>
-    <circle className="ring" r="27" />
-  </svg>
-);
 
 const RiwayaSheet: React.FC<{ current: RiwayaKey; onPick: (k: RiwayaKey) => void; onClose: () => void }> = ({ current, onPick, onClose }) => {
   useEffect(() => {

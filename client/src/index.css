@@ -1,7 +1,7 @@
 /* المُسَمِّع — a Maghrebi mushaf at the hour before Fajr.
    Night indigo ground, parchment text, and the coloured ink dots of Maghrebi vocalisation: each riwaya
-   has its own ink (--ink, set from riwayat.ts), which colours the rosette, its badge and the teacher's
-   voice. The rosette (khatam of zellige) is the one bold element; everything else stays quiet. */
+   has its own ink (--ink, set from riwayat.ts), which colours the dot, its badge and the teacher's
+   voice. One big ink dot is the control and the one bold element; everything else stays quiet. */
 
 :root {
   --night: #101634; /* sky before dawn */
@@ -34,10 +34,9 @@ body,
 }
 
 body {
-  /* dawn rising from below, and a faint zellige lattice */
+  /* dawn rising from below */
   background:
     radial-gradient(130% 55% at 50% 118%, #3a2f5c 0%, transparent 62%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 56 56'%3E%3Cg fill='none' stroke='%23ffffff' stroke-opacity='0.035' stroke-width='1'%3E%3Crect x='14' y='14' width='28' height='28'/%3E%3Crect x='14' y='14' width='28' height='28' transform='rotate(45 28 28)'/%3E%3C/g%3E%3C/svg%3E"),
     var(--night);
   background-attachment: fixed;
   color: var(--parchment);
@@ -155,7 +154,7 @@ button {
   max-width: 34ch;
 }
 
-/* ── the rosette ───────────────────────────────────── */
+/* ── the ink dot ───────────────────────────────────── */
 .orb {
   --level: 0;
   --size: 172px;
@@ -165,7 +164,6 @@ button {
   place-items: center;
   position: relative;
   flex-shrink: 0;
-  color: var(--parchment);
   transition: width 0.4s ease, height 0.4s ease, transform 0.2s ease;
 }
 
@@ -177,76 +175,62 @@ button {
   --size: 104px;
 }
 
-.has-content .orb .mic {
-  width: 26px;
-  height: 26px;
-}
-
 .orb:active {
   transform: scale(0.97);
 }
 
-.rosette {
+/* a drop of the riwaya's ink, as the coloured dots of a Maghrebi mushaf */
+.dot {
+  width: 46%;
+  height: 46%;
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: 0 0 34px var(--ink-soft);
+  opacity: 0.9;
+  transition: transform 0.6s ease, opacity 0.4s ease, box-shadow 0.4s ease;
+}
+
+.halo {
   width: 100%;
   height: 100%;
-  overflow: visible;
+  border-radius: 50%;
+  border: 1px solid var(--ink-soft);
+  transition: transform 0.6s ease, border-color 0.4s ease;
 }
 
-.rosette .star rect {
-  fill: var(--night-2);
-  stroke: color-mix(in srgb, var(--ink) 70%, transparent);
-  stroke-width: 1.4;
-  vector-effect: non-scaling-stroke;
+/* listening: the drop swells with the voice, its light spreading on the paper */
+.orb.on .dot {
+  opacity: 1;
+  transform: scale(calc(1 + var(--level) * 0.3));
+  box-shadow: 0 0 calc(24px + var(--level) * 60px) var(--ink-glow);
+  transition: transform 0.08s linear, box-shadow 0.08s linear;
 }
 
-.rosette .star {
-  transform-origin: center;
-  transition: transform 0.6s ease;
+.orb.on .halo {
+  transform: scale(calc(0.86 + var(--level) * 0.2));
+  transition: transform 0.12s linear;
 }
 
-.rosette .ring {
-  fill: none;
-  stroke: var(--ink-soft);
-  stroke-width: 1;
-  vector-effect: non-scaling-stroke;
+/* the teacher speaks: the light breathes */
+.orb.speaking .dot {
+  animation: breathe 1.8s ease-in-out infinite;
 }
 
-.mic {
-  position: relative;
-  color: var(--ink);
-  transition: color 0.3s ease;
+.orb.speaking .halo {
+  border-color: var(--ink-glow);
 }
 
-/* listening: the star swells with the voice */
-.orb.on .rosette .star {
-  transform: scale(calc(1 + var(--level) * 0.14));
-  transition: transform 0.08s linear;
-}
-
-.orb.on .rosette .star rect {
-  fill: var(--night-3);
-  filter: drop-shadow(0 0 calc(4px + var(--level) * 18px) var(--ink-glow));
-}
-
-/* the teacher speaks: the star is filled with ink and turns slowly */
-.orb.speaking .rosette .star rect {
-  fill: var(--ink);
-  stroke: var(--ink);
-}
-
-.orb.speaking .rosette .star {
-  animation: turn 9s linear infinite;
-}
-
-.orb.speaking .mic {
-  color: var(--night);
-}
-
-.orb.busy .rosette .ring {
-  stroke: var(--ink);
-  stroke-dasharray: 18 152;
-  transform-origin: center;
+.orb.busy .halo {
+  border-color: transparent;
+  border-top-color: var(--ink);
   animation: turn 1.1s linear infinite;
+}
+
+@keyframes breathe {
+  50% {
+    transform: scale(1.12);
+    box-shadow: 0 0 70px var(--ink-glow);
+  }
 }
 
 @keyframes turn {
@@ -479,9 +463,8 @@ button {
 
 @media (prefers-reduced-motion: reduce) {
   .orb,
-  .rosette .star,
-  .orb.speaking .rosette .star,
-  .orb.busy .rosette .ring,
+  .dot,
+  .halo,
   .line.you.live::after {
     animation: none !important;
     transition: none !important;
@@ -491,4 +474,17 @@ button {
 .sheet-head .link {
   font-family: var(--ui);
   margin-top: 0;
+}
+
+/* ── in salat: the screen must stay on, so it goes dark instead ── */
+.veil {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: #000;
+  display: grid;
+  place-items: end center;
+  padding-bottom: max(32px, env(safe-area-inset-bottom));
+  color: #2a2a2a;
+  font-size: 0.9rem;
 }

@@ -71,6 +71,56 @@ const sim = (a: string, b: string) => {
   return 1 - prev[n] / Math.max(m, n);
 };
 
+/**
+ * Finds where in the whole mushaf the last recited words are. In salat the reciter cannot say where they
+ * are, and the model does not look it up by itself. Each word votes for the places it occurs at; a similar
+ * passage elsewhere (mutashabihat) splits the vote, so no place is chosen until the words tell them apart.
+ */
+export class MushafLocator {
+  private words: number[] = []; // word → index in quran
+  private at = new Map<string, number[]>();
+
+  constructor(private quran: Ayah[]) {
+    quran.forEach((x, idx) => {
+      for (const w of normalizeTranscript(x.c || x.t).split(' ')) {
+        if (!w) continue;
+        const list = this.at.get(w) ?? [];
+        if (!list.length) this.at.set(w, list);
+        list.push(this.words.length);
+        this.words.push(idx);
+      }
+    });
+  }
+
+  /** The ayah, and the index in `recited` of the first word that belongs there. */
+  locate(recited: string[], skip: (a: Ayah) => boolean = () => false): { ayah: Ayah; from: number } | null {
+    const votes = new Map<number, number>();
+    const first = new Map<number, number>(); // the first recited word that fits there
+    recited.forEach((w, i) => {
+      const hits = this.at.get(w);
+      if (!hits || hits.length > 300) return; // «الله», «من»… tell nothing
+      for (const k of hits) {
+        if (skip(this.quran[this.words[k]])) continue; // the place already open
+        votes.set(k - i, (votes.get(k - i) ?? 0) + 1);
+        if (!first.has(k - i)) first.set(k - i, i);
+      }
+    });
+    // a dropped or merged word shifts the start by one or two
+    const score = (st: number) => [-2, -1, 0, 1, 2].reduce((n, d) => n + (votes.get(st + d) ?? 0), 0);
+    let best = -1, bestScore = 0;
+    for (const st of votes.keys()) {
+      const sc = score(st);
+      if (sc > bestScore) [best, bestScore] = [st, sc];
+    }
+    let second = 0;
+    for (const st of votes.keys()) if (Math.abs(st - best) > 8) second = Math.max(second, score(st));
+    if (bestScore < 3 || bestScore < second * 1.5 + 1) return null;
+    // the window may still hold words from before the jump: the place starts at the first word that fits
+    const from = first.get(best) ?? 0;
+    return { ayah: this.quran[this.words[Math.max(0, Math.min(best + from, this.words.length - 1))]], from };
+  }
+}
+
 /** Follows the reciter through the reference range using the live input transcription. */
 export class PositionTracker {
   private words: { w: string; idx: number }[] = []; // idx → index in ayat
@@ -167,6 +217,26 @@ export class PositionTracker {
   midAyah(): boolean {
     if (!this.ptr || this.ptr >= this.words.length) return false;
     return this.words[this.ptr].idx === this.words[this.ptr - 1].idx;
+  }
+
+  /** Is this word in the text around the reciter's place? In salat the teacher may only say those (a fath). */
+  isNear(word: string): boolean {
+    if (word.length < 2) return false;
+    return this.words
+      .slice(Math.max(0, this.ptr - 40), this.ptr + 25) // behind: the fath for a skipped ayah
+      .some(({ w }) => w.startsWith(word) || word.startsWith(w) || sim(w, word) >= 0.75);
+  }
+
+  /** Words left in the current ayah (the transcript often drops the last word of a stretch). */
+  leftInAyah(): number {
+    let n = 0;
+    while (this.ptr + n < this.words.length && this.words[this.ptr + n].idx === this.words[this.ptr].idx) n++;
+    return n;
+  }
+
+  /** The next words to recite (without tashkeel), from the reciter's place: the hint for a fath. */
+  nextWords(n = 3): string {
+    return this.words.slice(this.ptr, this.ptr + n).map((x) => x.w).join(' ');
   }
 
   /** Last ayah fully passed. */
