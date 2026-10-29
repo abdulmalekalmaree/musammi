@@ -3,6 +3,8 @@ import { RecitationSession, type MushafData, type SessionState, type ShownCard }
 import { RIWAYAT, riwayaOf, type RiwayaKey } from './live/riwayat';
 import { loadRiwaya, setRiwaya, type SurahMeta } from './services/quranData';
 import { generateTestExam, type TestQuestion } from './services/testGenerator';
+import { loadGeminiKey, saveGeminiKey, tokenWithOwnKey } from './services/geminiKey';
+import { KeySheet } from './KeySheet';
 
 type Line = { id: number; who: 'you' | 'teacher'; text: string; live?: boolean };
 type Past = { at: number; riwaya?: RiwayaKey; where?: { s: number; a: number }[]; lines: { who: 'you' | 'teacher'; text: string }[]; events?: string[] };
@@ -88,6 +90,8 @@ function loadHistory(): Past[] {
 
 export const App: React.FC = () => {
   const [accessKey] = useState<string | null>(takeAccessKey);
+  const [geminiKey, setGeminiKey] = useState<string | null>(loadGeminiKey); // the reciter's own key (not the owner)
+  const [showKey, setShowKey] = useState(false);
   const [state, setState] = useState<SessionState | 'idle'>('idle');
   const [note, setNote] = useState('');
   const [lines, setLines] = useState<Line[]>([]);
@@ -129,7 +133,7 @@ export const App: React.FC = () => {
   // Chrome allows audio without a gesture for home-screen apps; elsewhere start() asks for the tap.
   useEffect(() => {
     const standalone = matchMedia('(display-mode: standalone)').matches;
-    if (accessKey && (standalone || new URLSearchParams(location.search).has('start'))) start(true);
+    if ((accessKey || geminiKey) && (standalone || new URLSearchParams(location.search).has('start'))) start(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -155,6 +159,7 @@ export const App: React.FC = () => {
   const authed = () => ({ 'X-Access-Key': accessKey ?? '' });
 
   async function getToken(handle: string | null, key: RiwayaKey) {
+    if (geminiKey) return tokenWithOwnKey(geminiKey, handle, key); // minted here: the key goes only to Google
     const res = await fetch('/api/live/token', {
       method: 'POST',
       headers: { ...authed(), 'Content-Type': 'application/json' },
@@ -239,6 +244,10 @@ export const App: React.FC = () => {
   }
 
   async function start(auto = false) {
+    if (!accessKey && !geminiKey) {
+      if (!auto) setShowKey(true);
+      return;
+    }
     setNote('');
     setLines([]);
     setCard(null);
@@ -306,9 +315,10 @@ export const App: React.FC = () => {
       if (kept.length) {
         const session: Past = { at: Date.now(), riwaya: riwayaRef.current, where: where.current, lines: kept, events: events.current };
         const next = [session, ...loadHistory()].slice(0, 30);
-        fetch('/api/sessions', {
+        // only the owner's sessions go to the server; a reciter with their own key keeps them on this device
+        if (accessKey) fetch('/api/sessions', {
           method: 'POST',
-          headers: { 'X-Access-Key': accessKey ?? '', 'Content-Type': 'application/json' },
+          headers: { 'X-Access-Key': accessKey, 'Content-Type': 'application/json' },
           body: JSON.stringify({ ...session, ua: navigator.userAgent }),
           keepalive: true,
         }).catch(() => {});
@@ -376,12 +386,18 @@ export const App: React.FC = () => {
         ) : (
           !active && (
             <div className="hints">
-              {!accessKey && <p>افتح رابطك الخاص مرة واحدة على هذا الهاتف، ثم يتذكّرك.</p>}
+              {!accessKey && !geminiKey && (
+                <>
+                  <p>ليسمعك شيخك يحتاج المُسَمِّع مفتاح Gemini، وهو مجاني من Google.</p>
+                  <button className="key-start" onClick={() => setShowKey(true)}>أدخل مفتاحك</button>
+                </>
+              )}
               <p>قل ما ستقرأ ثم اقرأ، واسأل شيخك عن الخطأ أو المعنى أو القراءات، أو قل «اختبرني».</p>
               <p className="faint">وللصلاة: اضغط ثم كبّر واقرأ؛ يعرف شيخك أنك تصلّي ويفتح عليك إذا نسيت. اترك الشاشة مفتوحة، فهي تُظلم وحدها.</p>
               {history.length > 0 && (
                 <button className="link" onClick={() => setShowHistory(true)}>الجلسات السابقة ({history.length})</button>
               )}
+              {geminiKey && <button className="link" onClick={() => setShowKey(true)}>مفتاح Gemini</button>}
             </div>
           )
         )}
@@ -400,6 +416,17 @@ export const App: React.FC = () => {
       )}
 
       {showHistory && <History items={history} onClose={() => setShowHistory(false)} />}
+      {showKey && (
+        <KeySheet
+          current={geminiKey}
+          onSave={(k) => {
+            saveGeminiKey(k);
+            setGeminiKey(k);
+            setShowKey(false);
+          }}
+          onClose={() => setShowKey(false)}
+        />
+      )}
       {showRiwayat && (
         <RiwayaSheet
           current={riwaya}
