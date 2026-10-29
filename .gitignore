@@ -3,10 +3,12 @@ client/node_modules
 client/dist
 .env
 .git
-archive/
+/archive
 certs/
 server.log
-sessions/
+/sessions
 .claude/settings.local.json
-briefs/
+/briefs
+# wrangler dev: local secrets and state
+.dev.vars
 .wrangler/

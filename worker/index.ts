@@ -1,12 +1,12 @@
 // The app on Cloudflare, so it works with the laptop off (deployed with `npx wrangler deploy`).
 //
 // - Static app (client/dist, incl. riwayat data and Ibn Juzay's tafsir under /tafsir/) via the ASSETS binding.
-// - /api/live/token: the ephemeral Gemini Live token, with the session prompt for the chosen riwaya.
+// - /api/live/token: the ephemeral Gemini Live token, with the session prompt for the chosen riwaya (the owner's
+//   key; everyone else brings their own key and mints the same token in the browser, see client/src/live/token.ts).
 // - /api/sessions: finished sessions kept in KV; the laptop copies them into sessions/ (scripts/pull_sessions.mjs).
-// - /api/tafsir, /api/library: Ibn Juzay from the static files; everything else from the laptop's local
-//   Shamela (LIBRARY_ORIGIN, through the tunnel) when the laptop is on.
-import { GoogleGenAI } from '@google/genai';
-import { liveConfig } from '../client/src/live/prompt';
+// - /api/tafsir, /api/library: Ibn Juzay from the static files, open to everyone; everything else from the laptop's
+//   local Shamela (LIBRARY_ORIGIN, through the tunnel) when the laptop is on, for the owner only.
+import { mintToken } from '../client/src/live/token';
 
 interface Env {
   ASSETS: { fetch: (req: Request | string) => Promise<Response> };
@@ -22,6 +22,8 @@ const json = (body: unknown, status = 200) =>
 
 const QUOTA_MSG = 'انتهت الحصة المجانية من Gemini لهذا اليوم. تتجدّد غداً إن شاء الله.';
 const OFFLINE_MSG = 'هذا الكتاب في مكتبة الحاسوب، والحاسوب مطفأ الآن. ابن جُزَيّ متاح دائماً.';
+// Without the private link (a reciter with their own Gemini key): the laptop's library is not theirs to reach.
+const PRIVATE_MSG = 'هذا الكتاب ليس في هذه النسخة من التطبيق: مكتبة الشاملة على حاسوب صاحبه.';
 
 function keyOk(req: Request, env: Env): boolean {
   const given = req.headers.get('X-Access-Key') || '';
@@ -33,22 +35,9 @@ function keyOk(req: Request, env: Env): boolean {
 
 async function token(req: Request, env: Env): Promise<Response> {
   const body = (await req.json().catch(() => ({}))) as { handle?: string; riwaya?: string };
-  const model = 'models/' + (env.LIVE_MODEL || 'gemini-3.8-live');
   try {
-    const client = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY, apiVersion: 'v1alpha' });
-    const now = Date.now();
-    const t = await client.authTokens.create({
-      config: {
-        uses: 1,
-        expireTime: new Date(now + 30 * 60 * 1000).toISOString(),
-        newSessionExpireTime: new Date(now + 2 * 60 * 1000).toISOString(),
-        liveConnectConstraints: {
-          model,
-          config: { ...(liveConfig(body.riwaya) as object), sessionResumption: body.handle ? { handle: body.handle } : {} },
-        },
-      },
-    });
-    return json({ ok: true, token: t.name, model });
+    const t = await mintToken(env.GEMINI_API_KEY, { riwaya: body.riwaya, handle: body.handle, model: env.LIVE_MODEL });
+    return json({ ok: true, token: t.token, model: t.model });
   } catch (e) {
     const msg = String((e as Error)?.message || e);
     const quota = /quota|RESOURCE_EXHAUSTED|rate limit|429/i.test(msg);
@@ -70,15 +59,18 @@ async function viaLaptop(req: Request, env: Env, url: URL): Promise<Response> {
   }
 }
 
-async function tafsir(req: Request, env: Env, url: URL): Promise<Response> {
+async function tafsir(req: Request, env: Env, url: URL, authed: boolean): Promise<Response> {
   const book = url.searchParams.get('book') || 'ibn_juzay';
   const hafs = Number(url.searchParams.get('hafs'));
-  if (book !== 'ibn_juzay') return viaLaptop(req, env, url);
+  if (book !== 'ibn_juzay') return authed ? viaLaptop(req, env, url) : json({ ok: false, error: PRIVATE_MSG }, 403);
   if (!hafs) return json({ ok: false, error: 'لا توجد هذه الآية' }, 404);
   const index = await (await env.ASSETS.fetch(new URL('/tafsir/hafs_surah.json', url))).json<number[]>();
   const surah = index[hafs];
   const r = await env.ASSETS.fetch(new URL(`/tafsir/ibn_juzay/${surah}.json`, url));
-  if (!r.ok || !r.headers.get('content-type')?.includes('json')) return viaLaptop(req, env, url); // not exported yet
+  if (!r.ok || !r.headers.get('content-type')?.includes('json')) {
+    // not exported (yet): the owner's laptop has it; a copy built from the public repo may not
+    return authed ? viaLaptop(req, env, url) : json({ ok: false, error: 'تفسير ابن جُزَيّ غير مثبَّت في هذه النسخة من التطبيق.' }, 404);
+  }
   const d = await r.json<{ book: string; author: string; ayat: Record<string, { text: string; part: string; page: number }> }>();
   const a = d.ayat[hafs];
   if (!a) return json({ ok: false, error: 'لا يوجد كلام لابن جُزَيّ على هذه الآية' }, 404);
@@ -120,9 +112,11 @@ export default {
     const url = new URL(req.url);
     if (url.pathname === '/manifest.json' && url.searchParams.has('k')) return manifest(env, url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
-    if (!keyOk(req, env)) return json({ ok: false, error: 'افتح التطبيق من رابطك الخاص مرة واحدة' }, 401);
+    const authed = keyOk(req, env);
+    if (url.pathname === '/api/tafsir') return tafsir(req, env, url, authed); // Ibn Juzay is static: open to all
+    if (url.pathname === '/api/library' && !authed) return json({ ok: false, error: PRIVATE_MSG }, 403);
+    if (!authed) return json({ ok: false, error: 'افتح التطبيق من رابطك الخاص مرة واحدة' }, 401);
     if (url.pathname === '/api/live/token' && req.method === 'POST') return token(req, env);
-    if (url.pathname === '/api/tafsir') return tafsir(req, env, url);
     if (url.pathname === '/api/library') return viaLaptop(req, env, url);
     if (url.pathname === '/api/sessions') return sessions(req, env, url);
     return json({ ok: false, error: 'Endpoint not found' }, 404);

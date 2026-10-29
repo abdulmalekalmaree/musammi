@@ -39,9 +39,11 @@ const TAFSIR_BOOKS = {
 // A warm Shamela engine (scripts/shamela_daemon.py, a child of this server): the CLI starts a JVM per call
 // (1.5-4 s), the daemon answers in milliseconds. Falls back to the CLI while it starts or if it died.
 const DAEMON_PORT = 3901;
+// the Python that can load the Shamela CLI (its virtualenv)
+const SHAMELA_PYTHON = process.env.SHAMELA_PYTHON || path.join(process.env.HOME || '', '.venv/bin/python');
 let daemon = null;
 function startDaemon() {
-  daemon = require('child_process').spawn(path.join(__dirname, '..', 'scripts', 'shamela_daemon.py'), [String(DAEMON_PORT)], { stdio: 'ignore' });
+  daemon = require('child_process').spawn(SHAMELA_PYTHON, [path.join(__dirname, '..', 'scripts', 'shamela_daemon.py'), String(DAEMON_PORT)], { stdio: 'ignore' });
   daemon.on('exit', () => setTimeout(startDaemon, 5000));
 }
 startDaemon();

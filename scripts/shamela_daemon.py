@@ -1,4 +1,4 @@
-#!/home/k/.venv/bin/python
+#!/usr/bin/env python3
 """Keeps the Shamela search engine (Lucene in a JVM) warm for the app's server: the CLI starts a JVM per
 call (1.5-4 s); this answers in milliseconds. Started and restarted by server/index.js; local only.
 
@@ -6,12 +6,14 @@ GET /search?q=…&book=<id>&limit=3   → the CLI's `search --json` result
 GET /page?book=<id>&page=<page_id>  → the CLI's `page --json` result
 """
 import json
+import os
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from importlib.machinery import SourceFileLoader
 from urllib.parse import parse_qs, urlparse
 
-cli = SourceFileLoader('shamela_cli', '/home/k/.local/bin/shamela_search').load_module()
+# the Shamela CLI (a Python script) is loaded as a module; SHAMELA_CLI overrides where it is
+cli = SourceFileLoader('shamela_cli', os.environ.get('SHAMELA_CLI', os.path.expanduser('~/.local/bin/shamela_search'))).load_module()
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 3901
 
 
