@@ -246,20 +246,22 @@ export const App: React.FC = () => {
     setLines([]);
     setCard(null);
     setPosition('');
+    let s: RecitationSession | null = null;
     try {
       const mushaf = await switchRiwaya(riwaya);
       where.current = [];
       events.current = [];
       exam.current = { key: '', queue: [], n: 0 };
       startedAt.current = Date.now();
-      const s = new RecitationSession(
+      s = new RecitationSession(
         { getToken, mushaf, switchRiwaya, fromHafs, pastSessions: () => pastSessionsText(loadHistory()), tafsir, library, nextExamQuestion },
         {
           onState: (st, detail) => {
+            if (session.current !== s) return; // replaced by a newer start(), or already stopped
             if (st === 'closed' && detail) {
               // the session ended itself (idle, quota, connection): save it like «إنهاء»
               setNote(detail);
-              if (session.current === s) stop();
+              stop();
               return;
             }
             setState(st);
@@ -285,10 +287,14 @@ export const App: React.FC = () => {
           },
         },
       );
+      session.current?.stop(); // two quick taps: only the newest session lives
       session.current = s;
       await s.start();
     } catch (err) {
-      session.current?.stop();
+      // only this call's session: a newer start() may own session.current, or «إنهاء» already ended this one
+      const mine = session.current === s;
+      s?.stop();
+      if (!mine) return;
       session.current = null;
       setState('idle');
       const msg = err instanceof Error ? err.message : String(err);
