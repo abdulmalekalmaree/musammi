@@ -87,10 +87,17 @@ async function tafsir(req: Request, env: Env, url: URL): Promise<Response> {
 
 async function sessions(req: Request, env: Env, url: URL): Promise<Response> {
   if (req.method === 'POST') {
-    const body = (await req.json().catch(() => null)) as { at?: number } | null;
+    const body = (await req.json().catch(() => null)) as { at?: number; lines?: unknown[]; events?: unknown[] } | null;
     if (!body) return json({ ok: false }, 400);
     const at = Number(body.at) || Date.now();
-    await env.SESSIONS.put(`s:${new Date(at).toISOString()}`, JSON.stringify(body));
+    // the whole session is sent; a KV value is at most 25 MB, so a (very) long one loses its oldest events, then lines
+    let value = JSON.stringify(body);
+    while (new TextEncoder().encode(value).length > 20_000_000 && (body.events?.length || body.lines?.length)) {
+      if (body.events?.length) body.events.splice(0, Math.ceil(body.events.length / 4));
+      else body.lines!.splice(0, Math.ceil(body.lines!.length / 4));
+      value = JSON.stringify(body);
+    }
+    await env.SESSIONS.put(`s:${new Date(at).toISOString()}`, value);
     return json({ ok: true });
   }
   // GET: the laptop pulls what it does not have yet (?after=<last key>)

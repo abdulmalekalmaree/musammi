@@ -11,6 +11,9 @@ const ACCESS_KEY = 'hifz_warsh_access_key';
 const HISTORY_KEY = 'hifz_warsh_history';
 const SYNCED_KEY = 'hifz_warsh_history_synced';
 const RIWAYA_KEY = 'hifz_warsh_riwaya';
+const SHOWN_LINES = 60; // on screen; the whole session is kept and saved
+const KEPT_LINES = 120; // per session in this phone's history (localStorage is ~5 MB)
+const KEEPALIVE_MAX = 60_000; // a keepalive request body must stay under 64 KB
 
 const store = {
   get(key: string) {
@@ -226,7 +229,7 @@ export const App: React.FC = () => {
       }
       // the stretch's final text arrives after the teacher's reply already closed its line
       if (done && prev.slice(-3).some((l) => l.who === 'you' && l.text === text)) return prev;
-      return [...prev, { id: ++lineId.current, who: 'you' as const, text, live: !done }].slice(-60);
+      return [...prev, { id: ++lineId.current, who: 'you' as const, text, live: !done }];
     });
   }
 
@@ -234,7 +237,7 @@ export const App: React.FC = () => {
     setLines((prev) => {
       // close any live line of mine before the teacher speaks
       const closed = prev.map((l) => (l.live ? { ...l, live: false } : l));
-      return [...closed, { id: ++lineId.current, who: 'teacher' as const, text }].slice(-60);
+      return [...closed, { id: ++lineId.current, who: 'teacher' as const, text }];
     });
   }
 
@@ -274,7 +277,8 @@ export const App: React.FC = () => {
           onMushafAudio: setMushaf,
           onEvent: (what) => {
             const t = Math.round((Date.now() - startedAt.current) / 1000);
-            events.current = [...events.current, `${t}s ${what}`].slice(-400);
+            events.current.push(`${t}s ${what}`);
+            if (events.current.length > 20000) events.current.splice(0, 1000);
           },
           onReciting: (w) => {
             where.current = [...where.current.filter((x) => x.s !== w.s), w];
@@ -305,12 +309,14 @@ export const App: React.FC = () => {
       const kept = prev.filter((l) => l.text.trim()).map(({ who, text }) => ({ who, text }));
       if (kept.length) {
         const session: Past = { at: Date.now(), riwaya: riwayaRef.current, where: where.current, lines: kept, events: events.current };
-        const next = [session, ...loadHistory()].slice(0, 30);
+        // the whole session to the server; the phone keeps a short copy (no events) for past_sessions and the list
+        const next = [{ ...session, lines: kept.slice(-KEPT_LINES), events: undefined }, ...loadHistory()].slice(0, 30);
+        const body = JSON.stringify({ ...session, ua: navigator.userAgent });
         fetch('/api/sessions', {
           method: 'POST',
           headers: { 'X-Access-Key': accessKey ?? '', 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...session, ua: navigator.userAgent }),
-          keepalive: true,
+          body,
+          keepalive: new Blob([body]).size < KEEPALIVE_MAX,
         }).catch(() => {});
         store.set(HISTORY_KEY, JSON.stringify(next));
         setHistory(next);
@@ -369,7 +375,7 @@ export const App: React.FC = () => {
 
         {lines.length > 0 ? (
           <div className="captions" ref={captions} aria-live="polite">
-            {lines.map((l) => (
+            {lines.slice(-SHOWN_LINES).map((l) => (
               <p key={l.id} className={`line ${l.who} ${l.live ? 'live' : ''}`}>{l.text}</p>
             ))}
           </div>
