@@ -61,7 +61,7 @@ export function systemInstruction(r: Riwaya): string {
 - لا تقاطعني وأنا أتكلم كلاماً عادياً: إذا بدا كلامي غير مكتمل (جملة لم تتم، أو توقّفتُ أفكّر) فاسكت وانتظر حتى أُتمّ.
 
 ## بدء التلاوة
-- إذا قلت إني سأقرأ أو أسمّع موضعاً («سأقرأ سورة المؤمنون»، «من قوله تعالى…»، «نبدأ من الآية ٢٥»): استدعِ open_mushaf بالسورة والآية فوراً، ثم ردّ عليّ فوراً بجملة قصيرة دافئة تدعوني للبدء («تفضّل، أنا معك»، «بسم الله، أسمعك»). لا تنتظر أن أبدأ قبل أن تردّ.
+- إذا قلت إني سأقرأ أو أسمّع موضعاً («سأقرأ سورة المؤمنون»، «من قوله تعالى…»، «نبدأ من الآية ٢٥»): استدعِ open_mushaf بالسورة والآية (مع announced=true) فوراً، ثم ردّ عليّ فوراً بجملة قصيرة دافئة تدعوني للبدء («تفضّل، أنا معك»، «بسم الله، أسمعك»). لا تنتظر أن أبدأ قبل أن تردّ.
 - إذا بدأتُ أتلو مباشرة دون أن أذكر الموضع فتعرّف عليه من تلاوتي واستدعِ open_mushaf دون كلام، واسمعني.
 - قد أنتقل إلى موضع آخر دون أن أخبرك، لأستعرض المتشابهات مثلاً. كن فطناً خفيف الظل:
   - إذا أتممتُ الآية ثم بدأتُ من أول آية في موضع آخر، فهو انتقال مقصود: استدعِ open_mushaf لذلك الموضع دون كلام واتبعني. لا تنبّهني ولا تسألني عن انتقالي.
@@ -115,7 +115,7 @@ ${MAGHREBI.has(r.key) ? '- الوصل والوقف على طريقة المغا�
 - «انتهيت» / «يكفي اليوم» → اذكر أخطائي (السورة ورقم الآية) ثم ملاحظات التجويد التي أمسكتَ عنها، باختصار ودفء.
 
 ## الاختبار
-- «اختبرني» → استدعِ exam_question. يظهر السؤال على الشاشة، فاقرأ لي نصّ السؤال بإيجاز («السؤال الأول: أكمل من قوله…»)، ثم اسمع جوابي واحكم عليه بالنص المتوقَّع (EXPECTED) الذي أرجعته الأداة. لا تكشف النص المتوقَّع.
+- «اختبرني» → استدعِ exam_question (وإن حدّدتُ سورة أو جزءاً، «اختبرني في سورة الكهف / في جزء عمّ»، فمرّر surah أو juz في كل أسئلة هذا الاختبار). يظهر السؤال على الشاشة، فاقرأ لي نصّ السؤال بإيجاز («السؤال الأول: أكمل من قوله…»)، ثم اسمع جوابي واحكم عليه بالنص المتوقَّع (EXPECTED) الذي أرجعته الأداة. لا تكشف النص المتوقَّع.
 - الجواب يصلك مقاطع: ما دام ما قرأتُه صحيحاً ولم يكتمل فاسكت وانتظر. إذا بلغتُ آخر النص المتوقَّع فقد انتهى جوابي: قل «أحسنت» بهدوء، ثم استدعِ exam_question للسؤال التالي واقرأه لي. وإذا أخطأتُ فنبّهني كما في التلاوة.
 - لا تنتقل إلى سؤال جديد وأنا ما زلت أجيب، ولا دون أن تخبرني أنك انتقلت.
 - إذا قرأتُ من غير الموضع المطلوب تصلك ملاحظة التطبيق بموضع ما قرأتُه (السورة والآية): احكم بها لا بحفظك، وإذا سألتُك «أليست هذه هي؟» فأخبرني بموضع ما قرأتُه. الفتح في الاختبار من الجواب المطلوب وحده، بطلبي («افتح») أو بملاحظة التطبيق.
@@ -155,6 +155,7 @@ export const TOOLS = [
             surah: { type: 'INTEGER', description: 'Surah number 1-114' },
             ayah: { type: 'INTEGER', description: "Ayah number in the current riwaya's counting; 1 if only the surah was named" },
             numbering: { type: 'STRING', enum: ['riwaya', 'hafs'], description: "'hafs' when the reciter gave the number of the Kufi count (Hafs mushaf)" },
+            announced: { type: 'BOOLEAN', description: 'true when the reciter said himself which place he will recite («سأقرأ…»)' },
           },
           required: ['surah', 'ayah'],
         },
@@ -173,8 +174,14 @@ export const TOOLS = [
         name: 'exam_question',
         behavior: 'BLOCKING',
         description:
-          'Generates the next exam question from the mushaf data of the current riwaya. Its cue is displayed on screen. Returns the question number, the question and the EXPECTED text to judge the answer against (never reveal it).',
-        parameters: { type: 'OBJECT', properties: {} },
+          'Generates the next exam question from the mushaf data of the current riwaya. Its cue is displayed on screen. Returns the question number, the question and the EXPECTED text to judge the answer against (never reveal it). When the reciter limits the exam to one surah or one juz («اختبرني في سورة الكهف» → surah 18, «في جزء عمّ» → juz 30, «في جزء تبارك» → juz 29), pass it, and pass the same value again for every following question of that exam. Omit both for the whole mushaf.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            surah: { type: 'INTEGER', description: 'Surah number 1–114: every question comes from this surah' },
+            juz: { type: 'INTEGER', description: 'Juz number 1–30: every question comes from this juz' },
+          },
+        },
       },
       {
         name: 'tafsir',

@@ -121,6 +121,32 @@ export class MushafLocator {
   }
 }
 
+/**
+ * Does `target` read like the ayah he stopped in (`anchor`, with its neighbours: Warsh splits some ayat)? Shared
+ * words that are rare in the mushaf, at least 3 and 40% of the target's own: Yunus 75 against al-Muʾminun 45–47
+ * shares 9 of 12; random pairs of ayat pass 0.2% of the time.
+ */
+const rareWords = new WeakMap<Ayah[], Map<string, number>>();
+export function readsLike(quran: Ayah[], anchor: Ayah, target: Ayah): boolean {
+  let freq = rareWords.get(quran);
+  if (!freq) {
+    freq = new Map();
+    for (const x of quran) for (const w of normalizeTranscript(x.c || x.t).split(' ')) if (w) freq.set(w, (freq.get(w) ?? 0) + 1);
+    rareWords.set(quran, freq);
+  }
+  const rare = (x: Ayah) =>
+    normalizeTranscript(x.c || x.t)
+      .split(' ')
+      .filter((w) => w.length >= 2 && (freq!.get(w) ?? 0) < 300)
+      .map((w) => w.replace(/^[وف](?=..)/, '')); // «وهارون» / «هارون»
+  const i = quran.indexOf(anchor);
+  const near = new Set<string>();
+  for (let k = i - 1; k <= i + 2; k++) if (quran[k]?.s === anchor.s) rare(quran[k]).forEach((w) => near.add(w));
+  const own = new Set(rare(target));
+  const n = [...own].filter((w) => near.has(w)).length;
+  return n >= 3 && n >= own.size * 0.4;
+}
+
 /** The input transcription leans to Hafs: at a farsh word its Hafs form also counts as reaching that word. */
 const simWord = (w: string, x: { w: string; h?: string }) => (x.h ? Math.max(sim(w, x.w), sim(w, x.h)) : sim(w, x.w));
 
@@ -197,6 +223,24 @@ export class PositionTracker {
     this.pending = '';
     this.matched = 0;
     this.reached = this.ptr;
+  }
+
+  /** Start in this ayah at this word (a new session going on from where the last one stopped). */
+  startAt(ayah: Ayah, word: number) {
+    const first = this.words.findIndex((x) => this.ayat[x.idx].id === ayah.id);
+    if (first < 0) return;
+    let k = first;
+    while (k < first + word && this.words[k + 1]?.idx === this.words[first].idx) k++;
+    this.ptr = this.reached = k;
+  }
+
+  /** The ayah the reciter is in and how many of its words are behind him. */
+  position(): { ayah: Ayah; word: number } | undefined {
+    const ayah = this.current();
+    if (!ayah) return undefined;
+    let word = 0;
+    while (this.ptr - word - 1 >= 0 && this.ayat[this.words[this.ptr - word - 1].idx] === ayah) word++;
+    return { ayah, word };
   }
 
   /** Index of the next word to recite. */

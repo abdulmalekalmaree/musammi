@@ -60,22 +60,30 @@ export async function generateTestExam(options: {
   const quran = await loadQuranData();
   const mutashabihat = await loadMutashabihatData();
 
-  // Filter pool by scope
-  let pool = quran;
-  if (options.scopeType === 'juz' && options.selectedJuz?.length) {
-    pool = quran.filter((a) => options.selectedJuz!.includes(a.j));
-  } else if (options.scopeType === 'surahs' && options.selectedSurahs?.length) {
-    pool = quran.filter((a) => options.selectedSurahs!.includes(a.s));
-  }
+  // Every question stays inside the scope («اختبرني في سورة الكهف / في جزء عمّ»), however small it is
+  const juzScope = options.scopeType === 'juz' && options.selectedJuz?.length ? options.selectedJuz : null;
+  const surahScope = options.scopeType === 'surahs' && options.selectedSurahs?.length ? options.selectedSurahs : null;
+  const within = (s: number, j: number) => (!juzScope || juzScope.includes(j)) && (!surahScope || surahScope.includes(s));
+  const inScope = quran.some((a) => within(a.s, a.j)) ? within : () => true; // no such surah/juz: the whole mushaf
+  const pool = quran.filter((a) => inScope(a.s, a.j));
 
-  if (pool.length < count * 2) {
-    pool = quran; // fallback to whole mushaf if pool is too tight
-  }
+  // mutashabihat asked from the beginning of an ayah, never from its middle
+  const mutaOccs = mutashabihat.flatMap((g) =>
+    g.occurrences.filter((o) => inScope(o.sura, o.juz) && startsAyah(o.full_text, g.cue)).map((occ) => ({ g, occ })),
+  );
+  const juzFirsts = quran.filter((a, i) => (i === 0 || quran[i - 1].j !== a.j) && inScope(a.s, a.j));
 
-  const enabledTypes: QuestionType[] =
+  const enabledTypes: QuestionType[] = (
     options.allowedTypes && options.allowedTypes.length > 0
       ? options.allowedTypes
-      : ['continue_ayah', 'before_ayah', 'juz_start', 'mutashabihat', 'where_is_this'];
+      : (['continue_ayah', 'before_ayah', 'juz_start', 'mutashabihat', 'where_is_this'] as QuestionType[])
+  ).filter(
+    (t) =>
+      !(t === 'juz_start' && !juzFirsts.length) &&
+      !(t === 'mutashabihat' && !mutaOccs.length) &&
+      !(t === 'where_is_this' && surahScope?.length === 1), // the answer would be the scope itself
+  );
+  const asked = new Set<string>();
 
   const usedPages = new Set<number>();
   const questions: TestQuestion[] = [];
@@ -130,7 +138,7 @@ export async function generateTestExam(options: {
         // Recite the ayah that comes before
         if (targetAyah.a > 1) {
           const prevAyah = quran.find((a) => a.s === targetAyah.s && a.a === targetAyah.a - 1);
-          if (prevAyah) {
+          if (prevAyah && inScope(prevAyah.s, prevAyah.j)) {
             const cue = `اقرأ الآية التي تسبق: ${getCue(targetAyah.t, 5)}...`;
             candidateQuestion = {
               id: `q-${round}-${targetAyah.id}`,
@@ -149,7 +157,8 @@ export async function generateTestExam(options: {
         }
       } else if (type === 'juz_start') {
         // Recite beginning of a juz
-        const juzFirstAyah = quran.find((a) => a.j === targetAyah.j);
+        // the target's juz, or (a surah scope that holds no start of the target's juz) a juz opening inside the scope
+        const juzFirstAyah = juzFirsts.find((a) => a.j === targetAyah.j) ?? juzFirsts[getRandomInt(0, juzFirsts.length - 1)];
         if (juzFirstAyah) {
           const nextAyat = quran.filter(
             (a) => a.s === juzFirstAyah.s && a.a >= juzFirstAyah.a && a.a < juzFirstAyah.a + 2
@@ -171,11 +180,8 @@ export async function generateTestExam(options: {
         }
       } else if (type === 'mutashabihat') {
         // Mutashābihāt: pick a group
-        if (mutashabihat.length > 0) {
-          const mGroup = mutashabihat[getRandomInt(0, mutashabihat.length - 1)];
-          const occ = mGroup.occurrences[getRandomInt(0, mGroup.occurrences.length - 1)];
-          // the question is asked from the beginning of an ayah, never from its middle
-          if (!startsAyah(occ.full_text, mGroup.cue)) continue;
+        if (mutaOccs.length > 0) {
+          const { g: mGroup, occ } = mutaOccs[getRandomInt(0, mutaOccs.length - 1)];
           const sMeta = getSurahByNo(occ.sura);
           candidateQuestion = {
             id: `q-${round}-${occ.sura}-${occ.aya}`,
@@ -219,6 +225,11 @@ export async function generateTestExam(options: {
           expectedAyatList: [targetAyah],
         };
       }
+
+      // a small scope: the same question twice only when nothing else is found
+      const key = candidateQuestion && candidateQuestion.id.replace(/^q-\d+-/, candidateQuestion.type + ':');
+      if (key && asked.has(key) && attempts < 50) candidateQuestion = null;
+      else if (key) asked.add(key);
     }
 
     if (candidateQuestion) {

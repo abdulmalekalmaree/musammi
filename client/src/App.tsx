@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { RecitationSession, type MushafData, type SessionState, type ShownCard } from './live/session';
+import { RecitationSession, type MushafData, type Place, type SessionState, type ShownCard } from './live/session';
 import { RIWAYAT, riwayaOf, type RiwayaKey } from './live/riwayat';
 import { loadRiwaya, setRiwaya, type SurahMeta } from './services/quranData';
 import { generateTestExam, type TestQuestion } from './services/testGenerator';
@@ -11,6 +11,11 @@ const ACCESS_KEY = 'hifz_warsh_access_key';
 const HISTORY_KEY = 'hifz_warsh_history';
 const SYNCED_KEY = 'hifz_warsh_history_synced';
 const RIWAYA_KEY = 'hifz_warsh_riwaya';
+const PLACE_KEY = 'hifz_warsh_last_place'; // where the last session stopped
+const RESUME_MS = 15 * 60 * 1000; // a session started this soon after goes on from there
+const SHOWN_LINES = 60; // on screen; the whole session is kept and saved
+const KEPT_LINES = 120; // per session in this phone's history (localStorage is ~5 MB)
+const KEEPALIVE_MAX = 60_000; // a keepalive request body must stay under 64 KB
 
 const store = {
   get(key: string) {
@@ -196,7 +201,9 @@ export const App: React.FC = () => {
     return { s: bs, a: ba };
   }
 
-  async function nextExamQuestion(opts: { surah?: number; juz?: number }) {
+  async function nextExamQuestion(args: { surah?: unknown; juz?: unknown }) {
+    const n = (v: unknown, max: number) => (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= max ? Number(v) : undefined);
+    const opts = { surah: n(args.surah, 114), juz: n(args.juz, 30) };
     const key = `${opts.surah ?? ''}|${opts.juz ?? ''}`;
     if (exam.current.key !== key || !exam.current.queue.length) {
       const queue = await generateTestExam({
@@ -226,7 +233,7 @@ export const App: React.FC = () => {
       }
       // the stretch's final text arrives after the teacher's reply already closed its line
       if (done && prev.slice(-3).some((l) => l.who === 'you' && l.text === text)) return prev;
-      return [...prev, { id: ++lineId.current, who: 'you' as const, text, live: !done }].slice(-60);
+      return [...prev, { id: ++lineId.current, who: 'you' as const, text, live: !done }];
     });
   }
 
@@ -234,7 +241,7 @@ export const App: React.FC = () => {
     setLines((prev) => {
       // close any live line of mine before the teacher speaks
       const closed = prev.map((l) => (l.live ? { ...l, live: false } : l));
-      return [...closed, { id: ++lineId.current, who: 'teacher' as const, text }].slice(-60);
+      return [...closed, { id: ++lineId.current, who: 'teacher' as const, text }];
     });
   }
 
@@ -243,20 +250,22 @@ export const App: React.FC = () => {
     setLines([]);
     setCard(null);
     setPosition('');
+    let s: RecitationSession | null = null;
     try {
       const mushaf = await switchRiwaya(riwaya);
       where.current = [];
       events.current = [];
       exam.current = { key: '', queue: [], n: 0 };
       startedAt.current = Date.now();
-      const s = new RecitationSession(
-        { getToken, mushaf, switchRiwaya, fromHafs, pastSessions: () => pastSessionsText(loadHistory()), tafsir, library, nextExamQuestion },
+      s = new RecitationSession(
+        { getToken, mushaf, switchRiwaya, fromHafs, pastSessions: () => pastSessionsText(loadHistory()), tafsir, library, nextExamQuestion, resume: lastPlace() },
         {
           onState: (st, detail) => {
+            if (session.current !== s) return; // replaced by a newer start(), or already stopped
             if (st === 'closed' && detail) {
               // the session ended itself (idle, quota, connection): save it like «إنهاء»
               setNote(detail);
-              if (session.current === s) stop();
+              stop();
               return;
             }
             setState(st);
@@ -274,17 +283,22 @@ export const App: React.FC = () => {
           onMushafAudio: setMushaf,
           onEvent: (what) => {
             const t = Math.round((Date.now() - startedAt.current) / 1000);
-            events.current = [...events.current, `${t}s ${what}`].slice(-400);
+            events.current.push(`${t}s ${what}`);
+            if (events.current.length > 20000) events.current.splice(0, 1000);
           },
           onReciting: (w) => {
             where.current = [...where.current.filter((x) => x.s !== w.s), w];
           },
         },
       );
+      session.current?.stop(); // two quick taps: only the newest session lives
       session.current = s;
       await s.start();
     } catch (err) {
-      session.current?.stop();
+      // only this call's session: a newer start() may own session.current, or «إنهاء» already ended this one
+      const mine = session.current === s;
+      s?.stop();
+      if (!mine) return;
       session.current = null;
       setState('idle');
       const msg = err instanceof Error ? err.message : String(err);
@@ -293,7 +307,19 @@ export const App: React.FC = () => {
     }
   }
 
+  function lastPlace(): (Place & { ago: number }) | undefined {
+    try {
+      const p = JSON.parse(store.get(PLACE_KEY) || 'null') as (Place & { at: number }) | null;
+      const ago = p ? Date.now() - p.at : Infinity;
+      return p && ago >= 0 && ago < RESUME_MS ? { ...p, ago: Math.round(ago / 60000) } : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   function stop() {
+    const place = session.current?.place();
+    if (session.current) store.set(PLACE_KEY, place ? JSON.stringify({ ...place, at: Date.now() }) : null); // an exam, or no place: nothing to go on from
     session.current?.stop();
     session.current = null;
     startedAt.current = 0;
@@ -305,12 +331,14 @@ export const App: React.FC = () => {
       const kept = prev.filter((l) => l.text.trim()).map(({ who, text }) => ({ who, text }));
       if (kept.length) {
         const session: Past = { at: Date.now(), riwaya: riwayaRef.current, where: where.current, lines: kept, events: events.current };
-        const next = [session, ...loadHistory()].slice(0, 30);
+        // the whole session to the server; the phone keeps a short copy (no events) for past_sessions and the list
+        const next = [{ ...session, lines: kept.slice(-KEPT_LINES), events: undefined }, ...loadHistory()].slice(0, 30);
+        const body = JSON.stringify({ ...session, ua: navigator.userAgent });
         fetch('/api/sessions', {
           method: 'POST',
           headers: { 'X-Access-Key': accessKey ?? '', 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...session, ua: navigator.userAgent }),
-          keepalive: true,
+          body,
+          keepalive: new Blob([body]).size < KEEPALIVE_MAX,
         }).catch(() => {});
         store.set(HISTORY_KEY, JSON.stringify(next));
         setHistory(next);
@@ -369,7 +397,7 @@ export const App: React.FC = () => {
 
         {lines.length > 0 ? (
           <div className="captions" ref={captions} aria-live="polite">
-            {lines.map((l) => (
+            {lines.slice(-SHOWN_LINES).map((l) => (
               <p key={l.id} className={`line ${l.who} ${l.live ? 'live' : ''}`}>{l.text}</p>
             ))}
           </div>
