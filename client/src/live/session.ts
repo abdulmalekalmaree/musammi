@@ -12,7 +12,7 @@
 //   stretch (did it follow the mushaf?), and open_mushaf switches to reciting right away.
 // - A dropped connection resumes with the last handle (or a new context if the server refuses it). Nothing says
 //   whether the model's context survived, so the new turn carries a note of where we are (salat, exam, place).
-// - Google closes a connection at ~600 s without a goAway (sessions 2026-10-28 11:08, 12:53), so after 8 min the
+// - Google closes a connection at ~600 s without a goAway (sessions 2026-10-28 11:08, 12:53), so after 7.5 min the
 //   session hands over at a quiet moment: the model has answered, the mic is held as between stretches, the old
 //   connection is closed and a new one resumes with the handle. Verified live 2026-10-29: the handle names the
 //   whole session (3.8-live sends one, at setup, and never another) and resuming it restores the latest context;
@@ -102,9 +102,13 @@ const HANDOVER_MS = (() => {
     const s = Number(globalThis.localStorage?.getItem('hifz_handover_s'));
     if (s > 0) return s * 1000;
   } catch {}
-  return 8 * 60 * 1000;
+  return 450 * 1000;
 })();
-const HANDOVER_FORCE_MS = HANDOVER_MS + 70000; // no quiet moment by then: hand over anyway, mid-turn
+// Quiet = the model finished a generation since the last cut. Closing the connection 1.5 s after a cut with no
+// answer yet loses the judgment of that stretch (live 2026-10-29: a skipped passage got no «أعد»). Many stretches
+// end with no generation at all, so later any reopen will do, and later still a handover mid-turn.
+const HANDOVER_ANY_MS = HANDOVER_MS + 60000;
+const HANDOVER_FORCE_MS = HANDOVER_MS + 90000;
 const HANDOVER_TRY_MS = 5000; // one handover attempt (the mic is held meanwhile; it usually takes ~1 s)
 const HANDOVER_BUDGET_MS = 8000; // then the ordinary reconnect takes over
 const STILL_CONNECTED = /already connected/i; // the old connection is not yet released on Google's side
@@ -188,6 +192,7 @@ export class RecitationSession {
   private connEpoch = 0; // each lost connection: a tool still running then belongs to the old one
   private connectedAt = 0; // when the current connection's setup completed
   private switching = false; // a handover is under way
+  private answered = false; // the model finished a generation since the last cut
   private drops: number[] = []; // when the connection dropped lately
   private refath = false; // a fath was asked and not yet heard when the connection dropped
   private silentAtDrop = 0;
@@ -439,10 +444,12 @@ export class RecitationSession {
     }
   }
 
-  /** Time to hand over (see the header): the connection is old enough and no tool is running. */
+  /** Time to hand over (see the header): the connection is old enough, the model has answered (or it is late
+   *  enough not to wait for that), and no tool is running. */
   private handoverDue(): boolean {
+    const age = Date.now() - this.connectedAt;
     return this.ready && !this.switching && !this.reconnecting && !this.stopped && this.connectedAt > 0 &&
-      Date.now() - this.connectedAt >= HANDOVER_MS && !this.toolPending;
+      age >= HANDOVER_MS && (this.answered || age >= HANDOVER_ANY_MS) && !this.toolPending;
   }
 
   /** Close the connection before Google cuts it and resume the session on a new one (the mic is held meanwhile). */
@@ -642,6 +649,7 @@ export class RecitationSession {
       this.ev.onEvent(`cut lvl=${this.seg.level.toFixed(3)}`);
       this.send({ realtimeInput: { activityEnd: {} } });
       this.closing = true;
+      this.answered = false;
       this.finishYou();
       clearTimeout(this.hardTimer);
       this.hardTimer = setTimeout(() => this.reopen(), 5000);
@@ -664,6 +672,7 @@ export class RecitationSession {
     const next = this.tracker.nextPhrase();
     this.ev.onEvent(`fath? (${what}) ${next}`);
     this.send({ realtimeInput: { activityEnd: {} } });
+    this.answered = false;
     this.send({ realtimeInput: { text: `(ملاحظة آلية من التطبيق: ${what}. قل همساً هذه الكلمات وحدها كما هي مضبوطة، ثم اسكت: «${next}»)` } });
     this.closing = true;
     this.finishYou();
@@ -792,6 +801,7 @@ export class RecitationSession {
       }
     }
     if (sc.generationComplete || sc.turnComplete) {
+      this.answered = true;
       const said = cleanSpoken(this.teacher);
       this.ev.onEvent(`gen heard=${this.heard} said=${said.length}${this.afterTool ? ' afterTool' : ''}`);
       this.heard = 0;
