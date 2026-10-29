@@ -23,7 +23,7 @@ const json = (body: unknown, status = 200) =>
 const QUOTA_MSG = 'انتهت الحصة المجانية من Gemini لهذا اليوم. تتجدّد غداً إن شاء الله.';
 const OFFLINE_MSG = 'هذا الكتاب في مكتبة الحاسوب، والحاسوب مطفأ الآن. ابن جُزَيّ متاح دائماً.';
 // Without the private link (a reciter with their own Gemini key): the laptop's library is not theirs to reach.
-const PRIVATE_MSG = 'هذا الكتاب ليس في هذه النسخة من التطبيق: مكتبة الشاملة على حاسوب صاحبه. ابن جُزَيّ متاح.';
+const PRIVATE_MSG = 'هذا الكتاب ليس في هذه النسخة من التطبيق: مكتبة الشاملة على حاسوب صاحبه.';
 
 function keyOk(req: Request, env: Env): boolean {
   const given = req.headers.get('X-Access-Key') || '';
