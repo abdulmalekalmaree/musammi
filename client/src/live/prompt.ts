@@ -61,7 +61,7 @@ export function systemInstruction(r: Riwaya): string {
 - لا تقاطعني وأنا أتكلم كلاماً عادياً: إذا بدا كلامي غير مكتمل (جملة لم تتم، أو توقّفتُ أفكّر) فاسكت وانتظر حتى أُتمّ.
 
 ## بدء التلاوة
-- إذا قلت إني سأقرأ أو أسمّع موضعاً («سأقرأ سورة المؤمنون»، «من قوله تعالى…»، «نبدأ من الآية ٢٥»): استدعِ open_mushaf بالسورة والآية فوراً، ثم ردّ عليّ فوراً بجملة قصيرة دافئة تدعوني للبدء («تفضّل، أنا معك»، «بسم الله، أسمعك»). لا تنتظر أن أبدأ قبل أن تردّ.
+- إذا قلت إني سأقرأ أو أسمّع موضعاً («سأقرأ سورة المؤمنون»، «من قوله تعالى…»، «نبدأ من الآية ٢٥»): استدعِ open_mushaf بالسورة والآية (مع announced=true) فوراً، ثم ردّ عليّ فوراً بجملة قصيرة دافئة تدعوني للبدء («تفضّل، أنا معك»، «بسم الله، أسمعك»). لا تنتظر أن أبدأ قبل أن تردّ.
 - إذا بدأتُ أتلو مباشرة دون أن أذكر الموضع فتعرّف عليه من تلاوتي واستدعِ open_mushaf دون كلام، واسمعني.
 - قد أنتقل إلى موضع آخر دون أن أخبرك، لأستعرض المتشابهات مثلاً. كن فطناً خفيف الظل:
   - إذا أتممتُ الآية ثم بدأتُ من أول آية في موضع آخر، فهو انتقال مقصود: استدعِ open_mushaf لذلك الموضع دون كلام واتبعني. لا تنبّهني ولا تسألني عن انتقالي.
@@ -155,6 +155,7 @@ export const TOOLS = [
             surah: { type: 'INTEGER', description: 'Surah number 1-114' },
             ayah: { type: 'INTEGER', description: "Ayah number in the current riwaya's counting; 1 if only the surah was named" },
             numbering: { type: 'STRING', enum: ['riwaya', 'hafs'], description: "'hafs' when the reciter gave the number of the Kufi count (Hafs mushaf)" },
+            announced: { type: 'BOOLEAN', description: 'true when the reciter said himself which place he will recite («سأقرأ…»)' },
           },
           required: ['surah', 'ayah'],
         },

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { RecitationSession, type MushafData, type SessionState, type ShownCard } from './live/session';
+import { RecitationSession, type MushafData, type Place, type SessionState, type ShownCard } from './live/session';
 import { RIWAYAT, riwayaOf, type RiwayaKey } from './live/riwayat';
 import { loadRiwaya, setRiwaya, type SurahMeta } from './services/quranData';
 import { generateTestExam, type TestQuestion } from './services/testGenerator';
@@ -11,6 +11,8 @@ const ACCESS_KEY = 'hifz_warsh_access_key';
 const HISTORY_KEY = 'hifz_warsh_history';
 const SYNCED_KEY = 'hifz_warsh_history_synced';
 const RIWAYA_KEY = 'hifz_warsh_riwaya';
+const PLACE_KEY = 'hifz_warsh_last_place'; // where the last session stopped
+const RESUME_MS = 15 * 60 * 1000; // a session started this soon after goes on from there
 const SHOWN_LINES = 60; // on screen; the whole session is kept and saved
 const KEPT_LINES = 120; // per session in this phone's history (localStorage is ~5 MB)
 const KEEPALIVE_MAX = 60_000; // a keepalive request body must stay under 64 KB
@@ -256,7 +258,7 @@ export const App: React.FC = () => {
       exam.current = { key: '', queue: [], n: 0 };
       startedAt.current = Date.now();
       s = new RecitationSession(
-        { getToken, mushaf, switchRiwaya, fromHafs, pastSessions: () => pastSessionsText(loadHistory()), tafsir, library, nextExamQuestion },
+        { getToken, mushaf, switchRiwaya, fromHafs, pastSessions: () => pastSessionsText(loadHistory()), tafsir, library, nextExamQuestion, resume: lastPlace() },
         {
           onState: (st, detail) => {
             if (session.current !== s) return; // replaced by a newer start(), or already stopped
@@ -305,7 +307,19 @@ export const App: React.FC = () => {
     }
   }
 
+  function lastPlace(): (Place & { ago: number }) | undefined {
+    try {
+      const p = JSON.parse(store.get(PLACE_KEY) || 'null') as (Place & { at: number }) | null;
+      const ago = p ? Date.now() - p.at : Infinity;
+      return p && ago >= 0 && ago < RESUME_MS ? { ...p, ago: Math.round(ago / 60000) } : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   function stop() {
+    const place = session.current?.place();
+    if (session.current) store.set(PLACE_KEY, place ? JSON.stringify({ ...place, at: Date.now() }) : null); // an exam, or no place: nothing to go on from
     session.current?.stop();
     session.current = null;
     startedAt.current = 0;

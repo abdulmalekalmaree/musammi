@@ -14,7 +14,7 @@
 //   whether the model's context survived, so the new turn carries a note of where we are (salat, exam, place).
 
 import { PauseSegmenter } from './pauses';
-import { formatReference, MushafLocator, PositionTracker, rangeFrom, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
+import { formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
 import { normalizeTranscript } from '../utils/arabic';
 import { libraryNote, riwayaBrief } from './prompt';
 import { ayahSpan } from './audio';
@@ -59,6 +59,15 @@ export interface SessionDeps {
   tafsir: (hafsId: number, book?: string) => Promise<Record<string, unknown>>;
   library: (book: string, query: string) => Promise<Record<string, unknown>>;
   nextExamQuestion: (opts: { surah?: number; juz?: number }) => Promise<{ n: number; title: string; cue: string; question: string; expected: string; ayat: { s: number; a: number }[] }>;
+  resume?: Place & { ago: number }; // the last session stopped here a few minutes ago (ago: minutes)
+}
+
+/** Where the reciter is: the ayah, and how many of its words he has recited. */
+export interface Place {
+  riwaya: RiwayaKey;
+  s: number;
+  a: number;
+  w: number;
 }
 
 const WS_BASE = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.';
@@ -194,6 +203,9 @@ export class RecitationSession {
   private heard = 0; // transcript characters of the current stretch (diagnostics)
   private muted = false; // in salat: this turn is not a fath (a stray remark), so it is not played
   private current: { s: number; a: number } | null = null;
+  // A quick restart goes on from the ayah the last session stopped in: until he moves on from it, opening a similar
+  // ayah elsewhere that he did not announce is a slip into a mutashabih (session 12:55: Yunus 75 for al-Muʾminun 45).
+  private anchor: Ayah | null = null;
 
   constructor(private deps: SessionDeps, private ev: SessionEvents) {}
 
@@ -219,7 +231,57 @@ export class RecitationSession {
     this.stream.getAudioTracks()[0]?.addEventListener('ended', () => this.ev.onEvent('mic-ended'));
     document.addEventListener('visibilitychange', this.onVisible);
     await this.keepScreenOn();
+    this.resume();
     await this.connect();
+  }
+
+  /** Where the reciter is now (kept by the app, so that a quick restart goes on from there); none in an exam. */
+  place(): Place | null {
+    const at = this.exam ? undefined : this.tracker.position();
+    return at ? { riwaya: this.deps.mushaf.key, s: at.ayah.s, a: at.ayah.a, w: at.word } : null;
+  }
+
+  /** The last session stopped a few minutes ago: the tracker and the teacher start where it stopped. */
+  private resume() {
+    const r = this.deps.resume;
+    const m = this.deps.mushaf;
+    const i = r && r.riwaya === m.key ? m.quran.findIndex((x) => x.s === r.s && x.a === r.a) : -1;
+    if (!r || i < 0) return;
+    const at = m.quran[i];
+    const prev = m.quran[i - 1]?.s === at.s ? m.quran[i - 1] : at; // he may start again a little before
+    this.tracker.setRange(rangeFrom(m.quran, prev.s, prev.a), false, m.diffs);
+    // the tracker looks 8 words back: restarting the ayah from its beginning must still be followed
+    this.tracker.startAt(at, r.w <= 8 ? r.w : r.w - 8);
+    this.anchor = at;
+    readsLike(m.quran, at, at); // counts the mushaf's words now (~0.1 s), not inside a later open_mushaf
+    this.current = { s: at.s, a: at.a };
+    const name = m.surahs.find((x) => x.no === at.s)?.name_ar ?? '';
+    const short = riwayaOf(m.key).short;
+    this.ev.onPosition(`سورة ${name} · من الآية ${at.a}`);
+    this.ev.onReciting(this.current);
+    this.ev.onEvent(`resumed ${at.s}:${at.a} w${r.w} (${r.ago} min after)`);
+    const said = r.w > 0 ? `، في وسطها، والكلمات التالية: «${this.tracker.nextPhrase()}»` : '';
+    const ago = r.ago < 1 ? 'بعد أقل من دقيقة' : r.ago === 1 ? 'بعد دقيقة' : r.ago === 2 ? 'بعد دقيقتين' : `بعد ${r.ago} دقائق`;
+    const ref = formatReference(this.tracker.ayat.slice(0, 22), m.surahs, m.diffs, short);
+    // sent in the first turn (reopen), like the note after a reconnect
+    this.noteOnReopen =
+      `(ملاحظة آلية من التطبيق: هذه جلسة جديدة ${ago} من السابقة، وقد وقف في السابقة في سورة ${name}، الآية ${at.a} بعدّ ${short}${said}. ` +
+      `فهو يكمل من هناك: إن قرأ ما يشبه هذه الآية من موضع آخر (متشابه) فهي زلة، فقل «أعِد» ولا تنقله إلى ذلك الموضع. ` +
+      `وإن بدأ بداية جديدة واضحة (أول سورة أخرى، أو قال «سأقرأ…») فاتبعه واستدعِ open_mushaf. لا تقل شيئاً بسبب هذه الملاحظة. هذا نصّه المرجعي فاحكم به:\n${ref})`;
+  }
+
+  /** open_mushaf to a place that reads like the ayah he stopped in, before he moved on from it, neither announced
+   *  nor the opening of a surah: a slip into a mutashabih, not a new place. */
+  private slipFromAnchor(target: Ayah, announced: boolean): boolean {
+    const anchor = this.anchor;
+    if (!anchor) return false;
+    const cur = this.tracker.current();
+    if (!cur || Math.abs(cur.id - anchor.id) > 3) {
+      this.anchor = null; // he went on: the usual rules again
+      return false;
+    }
+    if (announced || target.a === 1 || Math.abs(target.id - anchor.id) <= 3) return false;
+    return readsLike(this.deps.mushaf.quran, anchor, target);
   }
 
   stop() {
@@ -707,6 +769,7 @@ export class RecitationSession {
     if (!found || !at) return;
     const range = rangeFrom(m.quran, at.s, at.a, 3);
     this.exam = null;
+    this.anchor = null;
     this.tracker.setRange(range, false, m.diffs);
     this.tracker.feed(this.unplaced.slice(found.from).join(' ') + ' ');
     this.unplaced = [];
@@ -730,6 +793,7 @@ export class RecitationSession {
     // the ayah just before or after is not «elsewhere» (starting a little early, going on after the answer)
     const near = new Set(ayat.flatMap((x) => [x.id - 1, x.id, x.id + 1]));
     this.exam = { ayat, near, told: new Set() };
+    this.anchor = null;
     this.unplaced = [];
     this.reciting = false; // no fath before the answer starts
     this.lastRecitedAt = 0;
@@ -783,7 +847,16 @@ export class RecitationSession {
           let at = { s: Number(args.surah), a: Number(args.ayah) || 1 };
           if (args.numbering === 'hafs') at = (await this.deps.fromHafs(at.s, at.a)) ?? at;
           const range = rangeFrom(m.quran, at.s, at.a);
-          if (range.length) {
+          const anchor = this.anchor;
+          if (range.length && anchor && this.slipFromAnchor(range[0], args.announced === true || String(args.announced) === 'true')) {
+            const name = m.surahs.find((x) => x.no === anchor.s)?.name_ar ?? '';
+            const other = m.surahs.find((x) => x.no === range[0].s)?.name_ar ?? '';
+            this.ev.onEvent(`slip ${range[0].s}:${range[0].a} (stopped in ${anchor.s}:${anchor.a}): not opened`);
+            response = {
+              result: `لم يُفتح. أنهى الجلسة السابقة قبل قليل في سورة ${name}، الآية ${anchor.a}، وما قرأه الآن يشبه سورة ${other}، الآية ${range[0].a} (متشابه): فهي زلة. قل «أعِد» فقط، واحكم بنص سورة ${name} الذي معك. وإن قال صراحة إنه يريد سورة ${other} فاستدعِ open_mushaf مرة أخرى مع announced=true.`,
+            };
+          } else if (range.length) {
+            this.anchor = null;
             this.exam = null;
             this.tracker.setRange(range, false, m.diffs);
             this.reciting = true;
@@ -826,6 +899,7 @@ export class RecitationSession {
           this.deps.mushaf = next;
           this.locator = null;
           this.exam = null;
+          this.anchor = null;
           this.tracker.setRange([]);
           this.current = null;
           response = { result: `صارت الرواية المختارة: ${riwayaOf(next.key).name}. احكم بها من الآن، واستدعِ open_mushaf للموضع.\n${riwayaBrief(riwayaOf(next.key))}` };
