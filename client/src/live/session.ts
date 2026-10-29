@@ -12,6 +12,11 @@
 //   stretch (did it follow the mushaf?), and open_mushaf switches to reciting right away.
 // - A dropped connection resumes with the last handle (or a new context if the server refuses it). Nothing says
 //   whether the model's context survived, so the new turn carries a note of where we are (salat, exam, place).
+// - Google closes a connection at ~600 s without a goAway (sessions 2026-10-28 11:08, 12:53), so after 8 min the
+//   session hands over at a quiet moment: the model has answered, the mic is held as between stretches, the old
+//   connection is closed and a new one resumes with the handle. Verified live 2026-10-29: the handle names the
+//   whole session (3.8-live sends one, at setup, and never another) and resuming it restores the latest context;
+//   a second connection is refused while the first is open («session is already connected to an existing client»).
 
 import { PauseSegmenter } from './pauses';
 import { formatReference, MushafLocator, PositionTracker, rangeFrom, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
@@ -82,6 +87,18 @@ const CONNECT_MS = 15000; // one attempt (token, socket, setup) gets this long
 const RECONNECT_MS = 60000; // after a drop, keep trying this long (a phone switching networks)
 const DROPS_WINDOW_MS = 2 * 60 * 1000;
 const MAX_DROPS = 4; // more drops than this within the window: the service is failing, end instead of looping
+// Handover before Google's ~600 s cut. localStorage hifz_handover_s shortens it for tests.
+const HANDOVER_MS = (() => {
+  try {
+    const s = Number(globalThis.localStorage?.getItem('hifz_handover_s'));
+    if (s > 0) return s * 1000;
+  } catch {}
+  return 8 * 60 * 1000;
+})();
+const HANDOVER_FORCE_MS = HANDOVER_MS + 70000; // no quiet moment by then: hand over anyway, mid-turn
+const HANDOVER_TRY_MS = 5000; // one handover attempt (the mic is held meanwhile; it usually takes ~1 s)
+const HANDOVER_BUDGET_MS = 8000; // then the ordinary reconnect takes over
+const STILL_CONNECTED = /already connected/i; // the old connection is not yet released on Google's side
 const RESUME_GONE = /handle|resum|expired|not.?found|invalid/i; // a setup refused for its resumption handle
 // Mic frames (100 ms) held while the turn is closed: the whole reconnect (budget + one attempt), so that no
 // recitation is lost — a gap would look like skipped ayat to the tracker (a false «أعد»).
@@ -160,6 +177,8 @@ export class RecitationSession {
   private reconnecting = false;
   private connectSeq = 0; // each connection attempt: one cancelled meanwhile must not touch the session
   private connEpoch = 0; // each lost connection: a tool still running then belongs to the old one
+  private connectedAt = 0; // when the current connection's setup completed
+  private switching = false; // a handover is under way
   private drops: number[] = []; // when the connection dropped lately
   private refath = false; // a fath was asked and not yet heard when the connection dropped
   private silentAtDrop = 0;
@@ -277,7 +296,7 @@ export class RecitationSession {
   /** One connection attempt: resolves once the setup is complete (or the session was stopped meanwhile). A failure
    *  has `refused` set when the token came (so the network works) but the Live service gave no setup — e.g. it
    *  no longer knows the resumption handle baked into the token. */
-  private async connect(): Promise<void> {
+  private async connect(handover = false): Promise<void> {
     const seq = ++this.connectSeq;
     let ws: WebSocket | null = null;
     let up = false;
@@ -285,7 +304,7 @@ export class RecitationSession {
     let timer: ReturnType<typeof setTimeout> | undefined;
     // A half-dead network must not hang the session: no setup within CONNECT_MS (token, socket or setup) → failed.
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('تعذّر الاتصال بخدمة Gemini Live (لا جواب)')), CONNECT_MS);
+      timer = setTimeout(() => reject(new Error('تعذّر الاتصال بخدمة Gemini Live (لا جواب)')), handover ? HANDOVER_TRY_MS : CONNECT_MS);
     });
     try {
       const { token, model } = await Promise.race([this.deps.getToken(this.resumeHandle, this.deps.mushaf.key), timeout]);
@@ -311,11 +330,13 @@ export class RecitationSession {
             if (msg.setupComplete !== undefined && !up) {
               up = true;
               this.ready = true;
+              this.connectedAt = Date.now();
+              this.switching = false; // so that reopen() below opens the new connection's turn
               this.ev.onState('listening');
               // Open the first stretch (or resume after a reconnect, flushing what was held).
               this.closing = true;
               this.reopen();
-              if (this.connEpoch) this.afterReconnect();
+              if (this.connEpoch && !handover) this.afterReconnect();
               resolve();
               return;
             }
@@ -354,6 +375,39 @@ export class RecitationSession {
     } finally {
       this.reconnecting = false;
     }
+  }
+
+  /** Time to hand over (see the header): the connection is old enough and no tool is running. */
+  private handoverDue(): boolean {
+    return this.ready && !this.switching && !this.reconnecting && !this.stopped && this.connectedAt > 0 &&
+      Date.now() - this.connectedAt >= HANDOVER_MS && !this.toolPending;
+  }
+
+  /** Close the connection before Google cuts it and resume the session on a new one (the mic is held meanwhile). */
+  private async handOver(forced: boolean) {
+    this.switching = true;
+    const t0 = Date.now();
+    this.ev.onEvent(`handover after ${Math.round((t0 - this.connectedAt) / 1000)}s${forced ? ' (forced)' : ''}${this.resumeHandle ? '' : ', no handle'}`);
+    const old = this.ws;
+    this.ws = null;
+    this.ready = false;
+    if (old) detach(old);
+    let why = '';
+    for (let i = 1; !this.stopped && Date.now() - t0 < HANDOVER_BUDGET_MS; i++) {
+      try {
+        await this.connect(true);
+        if (this.stopped) return;
+        this.ev.onEvent(`handover done in ${((Date.now() - t0) / 1000).toFixed(1)}s${i > 1 ? ` (try ${i})` : ''}`);
+        return;
+      } catch (err) {
+        why = err instanceof Error ? err.message : String(err);
+        this.ev.onEvent(`handover try ${i} failed: ${why}`);
+        if (!STILL_CONNECTED.test(why)) break;
+        await new Promise((r) => setTimeout(r, 400));
+      }
+    }
+    this.switching = false;
+    if (!this.stopped) this.reconnect('handover failed: ' + why);
   }
 
   private async reconnectLoop(why: string) {
@@ -491,6 +545,20 @@ export class RecitationSession {
       this.afterTool = false;
       this.reopen();
     }
+    // No quiet moment came since the handover was due: hand over now, mid-turn (what the model was saying is lost;
+    // Google would cut the connection a little later anyway).
+    if (this.handoverDue() && now - this.connectedAt >= HANDOVER_FORCE_MS) {
+      clearTimeout(this.idleTimer);
+      clearTimeout(this.hardTimer);
+      const said = cleanSpoken(this.teacher);
+      if (said && this.voiced) this.ev.onTeacher(said);
+      this.teacher = '';
+      this.voiced = this.muted = this.genHadAudio = this.fathPending = this.afterTool = false;
+      this.pending = [];
+      this.finishYou();
+      this.closing = true;
+      this.handOver(true);
+    }
     // The recorded mushaf is playing: its sound must not reach the teacher as recitation.
     if (this.mushafAudio) return;
 
@@ -542,7 +610,14 @@ export class RecitationSession {
   }
 
   private reopen() {
-    if (!this.closing || !this.ready || this.toolPending) return;
+    if (!this.closing || !this.ready || this.toolPending || this.switching) return;
+    if (this.handoverDue()) {
+      clearTimeout(this.idleTimer);
+      clearTimeout(this.hardTimer);
+      this.fathPending = false;
+      this.handOver(false);
+      return;
+    }
     if (this.held.length > 20) this.ev.onEvent(`reopen after ${this.held.length / 10}s held`);
     clearTimeout(this.idleTimer);
     clearTimeout(this.hardTimer);

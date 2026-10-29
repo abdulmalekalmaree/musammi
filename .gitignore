@@ -9,3 +9,4 @@ server.log
 sessions/
 .claude/settings.local.json
 briefs/
+.wrangler/
