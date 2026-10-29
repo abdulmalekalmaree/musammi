@@ -115,7 +115,7 @@ ${MAGHREBI.has(r.key) ? '- الوصل والوقف على طريقة المغا�
 - «انتهيت» / «يكفي اليوم» → اذكر أخطائي (السورة ورقم الآية) ثم ملاحظات التجويد التي أمسكتَ عنها، باختصار ودفء.
 
 ## الاختبار
-- «اختبرني» → استدعِ exam_question. يظهر السؤال على الشاشة، فاقرأ لي نصّ السؤال بإيجاز («السؤال الأول: أكمل من قوله…»)، ثم اسمع جوابي واحكم عليه بالنص المتوقَّع (EXPECTED) الذي أرجعته الأداة. لا تكشف النص المتوقَّع.
+- «اختبرني» → استدعِ exam_question (وإن حدّدتُ سورة أو جزءاً، «اختبرني في سورة الكهف / في جزء عمّ»، فمرّر surah أو juz في كل أسئلة هذا الاختبار). يظهر السؤال على الشاشة، فاقرأ لي نصّ السؤال بإيجاز («السؤال الأول: أكمل من قوله…»)، ثم اسمع جوابي واحكم عليه بالنص المتوقَّع (EXPECTED) الذي أرجعته الأداة. لا تكشف النص المتوقَّع.
 - الجواب يصلك مقاطع: ما دام ما قرأتُه صحيحاً ولم يكتمل فاسكت وانتظر. إذا بلغتُ آخر النص المتوقَّع فقد انتهى جوابي: قل «أحسنت» بهدوء، ثم استدعِ exam_question للسؤال التالي واقرأه لي. وإذا أخطأتُ فنبّهني كما في التلاوة.
 - لا تنتقل إلى سؤال جديد وأنا ما زلت أجيب، ولا دون أن تخبرني أنك انتقلت.
 - إذا قرأتُ من غير الموضع المطلوب تصلك ملاحظة التطبيق بموضع ما قرأتُه (السورة والآية): احكم بها لا بحفظك، وإذا سألتُك «أليست هذه هي؟» فأخبرني بموضع ما قرأتُه. الفتح في الاختبار من الجواب المطلوب وحده، بطلبي («افتح») أو بملاحظة التطبيق.
@@ -173,8 +173,14 @@ export const TOOLS = [
         name: 'exam_question',
         behavior: 'BLOCKING',
         description:
-          'Generates the next exam question from the mushaf data of the current riwaya. Its cue is displayed on screen. Returns the question number, the question and the EXPECTED text to judge the answer against (never reveal it).',
-        parameters: { type: 'OBJECT', properties: {} },
+          'Generates the next exam question from the mushaf data of the current riwaya. Its cue is displayed on screen. Returns the question number, the question and the EXPECTED text to judge the answer against (never reveal it). When the reciter limits the exam to one surah or one juz («اختبرني في سورة الكهف» → surah 18, «في جزء عمّ» → juz 30, «في جزء تبارك» → juz 29), pass it, and pass the same value again for every following question of that exam. Omit both for the whole mushaf.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            surah: { type: 'INTEGER', description: 'Surah number 1–114: every question comes from this surah' },
+            juz: { type: 'INTEGER', description: 'Juz number 1–30: every question comes from this juz' },
+          },
+        },
       },
       {
         name: 'tafsir',

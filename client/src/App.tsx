@@ -199,7 +199,9 @@ export const App: React.FC = () => {
     return { s: bs, a: ba };
   }
 
-  async function nextExamQuestion(opts: { surah?: number; juz?: number }) {
+  async function nextExamQuestion(args: { surah?: unknown; juz?: unknown }) {
+    const n = (v: unknown, max: number) => (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= max ? Number(v) : undefined);
+    const opts = { surah: n(args.surah, 114), juz: n(args.juz, 30) };
     const key = `${opts.surah ?? ''}|${opts.juz ?? ''}`;
     if (exam.current.key !== key || !exam.current.queue.length) {
       const queue = await generateTestExam({
