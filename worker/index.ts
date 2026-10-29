@@ -83,9 +83,16 @@ async function tafsir(req: Request, env: Env, url: URL, authed: boolean): Promis
 // so an older save that arrives late does not overwrite a newer one.
 type Meta = { u?: number; end?: number };
 
+/** A JSON body, gzipped by the app (so a long session fits a keepalive request) or not: gzip starts 1f 8b, JSON never does. */
+async function readJson(req: Request): Promise<unknown> {
+  const bytes = new Uint8Array(await req.arrayBuffer());
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return JSON.parse(new TextDecoder().decode(bytes));
+  return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
+}
+
 async function sessions(req: Request, env: Env, url: URL): Promise<Response> {
   if (req.method === 'POST') {
-    const body = (await req.json().catch(() => null)) as { at?: number; end?: number; lines?: unknown[]; events?: unknown[] } | null;
+    const body = (await readJson(req).catch(() => null)) as { at?: number; end?: number; lines?: unknown[]; events?: unknown[] } | null;
     if (!body) return json({ ok: false }, 400);
     const at = Number(body.at) || Date.now();
     const key = `s:${new Date(at).toISOString()}`;

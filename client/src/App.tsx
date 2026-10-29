@@ -87,6 +87,18 @@ function pastSessionsText(items: Past[]): string {
     .join('\n\n');
 }
 
+/** A request body gzipped (the Worker sees the gzip header bytes and inflates it); as is where the browser can't. */
+async function gzipped(json: string): Promise<{ body: Blob; type: string }> {
+  const plain = { body: new Blob([json]), type: 'application/json' };
+  if (typeof CompressionStream === 'undefined') return plain;
+  try {
+    const body = await new Response(plain.body.stream().pipeThrough(new CompressionStream('gzip'))).blob();
+    return { body, type: 'application/json+gzip' };
+  } catch {
+    return plain;
+  }
+}
+
 function loadHistory(): Past[] {
   try {
     return JSON.parse(store.get(HISTORY_KEY) || '[]');
@@ -370,23 +382,24 @@ export const App: React.FC = () => {
     store.set(HISTORY_KEY, JSON.stringify(next));
     setHistory(next);
     // the whole session to the server (owner only: a reciter with their own key keeps them on this device).
-    // keepalive lets it outlive the page, but only for a small body; a bigger one goes as a plain request, and if the
-    // page dies first the save of a minute ago is what stays.
+    // Gzipped (the transcript and events shrink several times over), so that even a long session fits a keepalive
+    // request, the kind that outlives the page when the app is swiped away; a bigger one goes as a plain request, and
+    // if the page dies first the save of a minute ago is what stays.
     if (!accessKey) return;
-    const body = JSON.stringify({ ...session, ua: navigator.userAgent });
+    const key = accessKey;
     const failed = () => {
       if (savedSig.current === sig) savedSig.current = ''; // try again at the next save
     };
-    try {
-      fetch('/api/sessions', {
-        method: 'POST',
-        headers: { 'X-Access-Key': accessKey, 'Content-Type': 'application/json' },
-        body,
-        keepalive: new Blob([body]).size < KEEPALIVE_MAX,
-      }).then((r) => r.ok || failed(), failed);
-    } catch {
-      failed();
-    }
+    gzipped(JSON.stringify({ ...session, ua: navigator.userAgent }))
+      .then(({ body, type }) =>
+        fetch('/api/sessions', {
+          method: 'POST',
+          headers: { 'X-Access-Key': key, 'Content-Type': type },
+          body,
+          keepalive: body.size < KEEPALIVE_MAX,
+        }),
+      )
+      .then((r) => r.ok || failed(), failed);
   }
 
   function stop() {
