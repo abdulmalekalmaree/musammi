@@ -639,8 +639,9 @@ export class RecitationSession {
     this.send({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data } } });
     if (this.seg.speaking) this.lapseSent = false;
     // In salat the reciter cannot ask for help: a long stop inside an ayah is reported as a turn of its own.
+    // Not when the last stretch does not read at the tracker's place (a fath from there would be wrong words).
     if (!deaf && (this.praying || this.reciting) && !this.lapseSent && this.seg.silentMs >= (this.praying ? LAPSE_MS : LAPSE_OUT_MS) &&
-        this.tracker.midAyah() && this.tracker.leftInAyah() >= 2 && now - this.lastRecitedAt < 15000) {
+        this.tracker.midAyah() && this.tracker.leftInAyah() >= 2 && this.tracker.onTrack && now - this.lastRecitedAt < 15000) {
       this.askFath(this.praying ? 'توقّف المصلي' : 'توقّف القارئ وسط الآية');
       return;
     }
@@ -833,7 +834,7 @@ export class RecitationSession {
         const mark = this.stretchMark;
         this.stretchMark = null;
         if (this.praying && mark && !said && Date.now() - this.lastTeacherAt > 10000 && this.tracker.matched - mark.matched >= 2 &&
-            this.tracker.at() <= mark.reached && this.tracker.midAyah() && this.tracker.leftInAyah() >= 1)
+            this.tracker.at() <= mark.reached && this.tracker.midAyah() && this.tracker.leftInAyah() >= 1 && this.tracker.onTrack)
           this.askFath('كرّر المصلي ما وقف عنده');
       }
     }

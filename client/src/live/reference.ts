@@ -159,6 +159,12 @@ export class PositionTracker {
   ayat: Ayah[] = [];
   /** Set when a stretch was found further on than where the reciter was: the ayat in between were left out. */
   skipped: { from: Ayah; to: Ayah; moved: boolean } | null = null;
+  // Where he was before a slip into a similar ayah further on (-1: none), and the ayah he slipped into. Until he
+  // goes back, or reads on past that ayah, a fath is the words after the place he slipped from.
+  private slipFrom = -1;
+  private slipTo = -1;
+  /** The last stretch of 3+ words read in order at the place: a fath may be built from it. */
+  onTrack = true;
   matched = 0; // words matched since the range was opened
   reached = 0; // furthest word reached since the range was opened
   seen = 0; // words heard, and those that matched the text (nearly) exactly
@@ -182,12 +188,44 @@ export class PositionTracker {
     };
     const here = fits(Math.max(0, this.ptr - 3));
     if (here.hit >= ws.length * 0.5) return; // continues where it was
-    let best = { hit: 0, start: -1, end: 0 };
+    const enough = (f: { hit: number; start: number }) => f.start >= 0 && f.hit >= Math.max(4, ws.length * 0.7);
+    const none = { hit: 0, start: -1, end: 0 };
+    let best = none;
     for (let k = this.ptr + 8; k < this.words.length; k++) {
       const f = fits(k);
       if (f.hit > best.hit) best = f;
     }
-    if (best.start < 0 || best.hit < Math.max(4, ws.length * 0.7)) return;
+    // Back to where he was before a slip into a similar ayah further on (after «أعد»): the ayah he slipped from,
+    // with the one before and after it. Its opening words may fit the similar ayah just as well, so this place
+    // goes first.
+    if (this.slipFrom >= 0) {
+      const ayahOf = (i: number) => this.words[Math.min(i, this.words.length - 1)].idx;
+      const at = ayahOf(this.slipFrom);
+      let back = none;
+      for (let k = 0; k < this.words.length && this.words[k].idx <= at + 1; k++) {
+        if (this.words[k].idx < at - 1) continue;
+        const f = fits(k);
+        if (f.hit > back.hit) back = f;
+      }
+      if (enough(back) && back.hit >= best.hit) {
+        this.ptr = this.reached = back.end; // what he read in the similar ayah was never reached
+        this.slipFrom = -1;
+        return;
+      }
+    }
+    if (!enough(best)) {
+      // Further back (a deliberate return, or a repetition that starts more than feed's 8 words behind): follow
+      // only a place the words cannot also be read at elsewhere (a refrain, a repeated phrase), here and ahead
+      // included: a noisy stretch at his place may read better at the same phrase behind.
+      const behind: { hit: number; start: number; end: number }[] = [];
+      for (let k = this.ptr - 9; k >= 0; k--) behind.push(fits(k)); // nearest first
+      const back = behind.reduce((b, f) => (f.hit > b.hit ? f : b), none);
+      if (!enough(back) || back.hit <= best.hit) return;
+      if (behind.some((f) => f.hit >= back.hit && Math.abs(f.start - back.start) > 8)) return;
+      for (let k = Math.max(0, this.ptr - 8); k < this.ptr + 8 && k < this.words.length; k++) if (fits(k).hit >= back.hit) return;
+      this.ptr = back.end;
+      return;
+    }
     const from = this.ayat[this.words[Math.max(0, Math.min(this.ptr, this.words.length) - 1)].idx]; // last ayah reached
     const to = this.ayat[this.words[best.start].idx];
     if (to.id - from.id >= 2) {
@@ -196,6 +234,11 @@ export class PositionTracker {
       const finished = this.ptr >= this.words.length || this.words[this.ptr].idx !== this.words[this.ptr - 1]?.idx;
       const fresh = best.start === 0 || this.words[best.start - 1].idx !== this.words[best.start].idx;
       this.skipped = { from, to, moved: finished && fresh };
+      if (finished && fresh) this.slipFrom = -1;
+      else {
+        if (this.slipFrom < 0) this.slipFrom = this.ptr; // slipping again: the right place is still the first one
+        this.slipTo = this.words[best.start].idx;
+      }
     }
     // in the same ayah or the next, words the transcript dropped (or a short skip feed's window cannot reach): follow
     this.ptr = best.end;
@@ -225,6 +268,8 @@ export class PositionTracker {
     this.pending = '';
     this.matched = 0;
     this.reached = this.ptr;
+    this.slipFrom = -1;
+    this.onTrack = true;
   }
 
   /** Start in this ayah at this word (a new session going on from where the last one stopped). */
@@ -234,6 +279,8 @@ export class PositionTracker {
     let k = first;
     while (k < first + word && this.words[k + 1]?.idx === this.words[first].idx) k++;
     this.ptr = this.reached = k;
+    this.slipFrom = -1;
+    this.onTrack = true;
   }
 
   /** The ayah the reciter is in and how many of its words are behind him. */
@@ -262,11 +309,15 @@ export class PositionTracker {
     this.placeStretch(normalizeTranscript(done).split(' ').filter((w) => w.length >= 2));
     if (this.ptr !== before) {
       this.reached = Math.max(this.reached, this.ptr);
+      this.onTrack = true;
+      this.wentOn();
       return true;
     }
+    let words = 0, inOrder = 0;
     for (const w of normalizeTranscript(done).split(' ')) {
       if (!w || w.length < 2) continue;
       this.seen++;
+      words++;
       let best = -1, bestScore = 0.72;
       // search a little backwards (repetition after «أعد») and forwards (skips, mis-hearings)
       const from = Math.max(0, this.ptr - 8), to = Math.min(this.words.length, this.ptr + 14);
@@ -277,12 +328,29 @@ export class PositionTracker {
       if (best >= 0) {
         // exact only in this riwaya's own form: a Hafs form reaches the word but may be a real slip
         if (sim(w, this.words[best].w) - Math.abs(best - this.ptr) * 0.004 >= 0.88) this.exact++;
+        if (best >= this.ptr && best <= this.ptr + 2) inOrder++;
         this.ptr = best + 1;
         this.matched++;
       }
     }
+    // a word or two tell nothing; otherwise the place must explain the stretch (words matched here and there
+    // around a wrong place moved it, but it does not read there)
+    if (words >= 3) this.onTrack = inOrder >= words * 0.5;
     this.reached = Math.max(this.reached, this.ptr);
+    this.wentOn();
     return this.ptr !== before;
+  }
+
+  /** He read on into the ayah after the one he slipped into: he stays there now. */
+  private wentOn() {
+    if (this.slipFrom < 0) return;
+    const p = this.position();
+    if (p && this.ayat.indexOf(p.ayah) > this.slipTo && p.word >= 3) this.slipFrom = -1;
+  }
+
+  /** Where a fath starts: his place, or the place he slipped from while he has not gone back there. */
+  private fathAt(): number {
+    return this.slipFrom >= 0 ? this.slipFrom : this.ptr;
   }
 
   /** The ayah the reciter is in (or about to start). */
@@ -301,16 +369,18 @@ export class PositionTracker {
   /** Is this word in the text around the reciter's place? In salat the teacher may only say those (a fath). */
   isNear(word: string): boolean {
     if (word.length < 2) return false;
-    return this.words
-      .slice(Math.max(0, this.ptr - 40), this.ptr + 25) // behind: the fath for a skipped ayah
+    const near = (at: number) => this.words
+      .slice(Math.max(0, at - 40), at + 25) // behind: the fath for a skipped ayah
       .some((x) => x.w.startsWith(word) || word.startsWith(x.w) || simWord(word, x) >= 0.75);
+    return near(this.ptr) || (this.slipFrom >= 0 && near(this.slipFrom));
   }
 
-  /** The words of the fath as printed in the mushaf: from the reciter's place to the next waqf mark or the end of
-   *  the ayah (at most `max` words), so the teacher says exactly what is needed. */
+  /** The words of the fath as printed in the mushaf: from the reciter's place (after a slip into a similar ayah,
+   *  from where he slipped) to the next waqf mark or the end of the ayah (at most `max` words), so the teacher says
+   *  exactly what is needed. */
   nextPhrase(max = 6): string {
     const out: string[] = [];
-    for (let k = this.ptr; k < this.words.length && out.length < max; k++) {
+    for (let k = this.fathAt(); k < this.words.length && out.length < max; k++) {
       const { t, w, idx } = this.words[k];
       out.push((t ?? w).replace(/[\u06D6-\u06DB]/g, ''));
       if (/[\u06D6-\u06DB]/.test(t ?? '') || this.words[k + 1]?.idx !== idx) break;
