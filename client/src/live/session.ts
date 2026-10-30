@@ -43,7 +43,7 @@ export interface ShownCard {
 
 export interface SessionEvents {
   onState: (s: SessionState, detail?: string) => void;
-  onYou: (text: string, done: boolean) => void; // live transcript of the current stretch
+  onYou: (text: string, done: boolean, mushaf?: string) => void; // live transcript of the current stretch; mushaf: its words as printed, when read right
   onTeacher: (text: string) => void; // what the teacher said (one turn)
   onSpeaking: (on: boolean) => void;
   onLevel: (level: number) => void;
@@ -181,7 +181,7 @@ export class RecitationSession {
   private tracker = new PositionTracker();
   private lastRecitedAt = 0; // last time the live transcript matched the mushaf text
   private reciting = false; // the last stretch followed the mushaf (or a place was just opened)
-  private lastActiveAt = 0; // recitation or a spoken reply; silence and background voices do not count
+  private lastActiveAt = 0; // recitation, his speech (3+ words) or a spoken reply; silence does not count
   private praying = false;
   private locator: MushafLocator | null = null;
   private unplaced: string[] = []; // the last recited words (in salat), to find the place in the whole mushaf
@@ -230,6 +230,12 @@ export class RecitationSession {
   // A quick restart goes on from the ayah the last session stopped in: until he moves on from it, opening a similar
   // ayah elsewhere that he did not announce is a slip into a mutashabih (session 12:55: Yunus 75 for al-Muʾminun 45).
   private anchor: Ayah | null = null;
+  /** Index in tracker.ayat of the last ayah whose text the teacher has (the reference sent with open_mushaf, a
+   *  resume or a note): as he nears it, the next ayat are sent, or the teacher judges past the end of its text
+   *  (2026-10-30 07:19: «أعد» on every stretch after 23:70, «ليس من الآيات», «أتممت السورة»). */
+  private refUntil = -1;
+  private youFrom = -1; // the tracker's place and matched count when the current stretch began
+  private youMatched = 0;
 
   constructor(private deps: SessionDeps, private ev: SessionEvents) {}
 
@@ -287,6 +293,7 @@ export class RecitationSession {
     const said = r.w > 0 ? `، في وسطها، والكلمات التالية: «${this.tracker.nextPhrase()}»` : '';
     const ago = r.ago < 1 ? 'بعد أقل من دقيقة' : r.ago === 1 ? 'بعد دقيقة' : r.ago === 2 ? 'بعد دقيقتين' : `بعد ${r.ago} دقائق`;
     const ref = formatReference(this.tracker.ayat.slice(0, 22), m.surahs, m.diffs, short);
+    this.refUntil = Math.min(21, this.tracker.ayat.length - 1);
     // sent in the first turn (reopen), like the note after a reconnect
     this.noteOnReopen =
       `(ملاحظة آلية من التطبيق: هذه جلسة جديدة ${ago} من السابقة، وقد وقف في السابقة في سورة ${name}، الآية ${at.a} بعدّ ${short}${said}. ` +
@@ -571,6 +578,7 @@ export class RecitationSession {
       const name = m.surahs.find((x) => x.no === at.s)?.name_ar ?? '';
       const i = this.tracker.ayat.indexOf(at);
       const ref = formatReference(this.tracker.ayat.slice(Math.max(0, i - 1), i + 20), m.surahs, m.diffs, short);
+      this.refUntil = Math.min(i + 19, this.tracker.ayat.length - 1);
       const next = this.tracker.at() > 0 ? `، والكلمات التالية: «${this.tracker.nextPhrase()}»` : '';
       parts.push(`${this.reciting ? 'يقرأ الآن في' : 'آخر موضع فُتح'}: سورة ${name}، الآية ${at.a} بعدّ ${short}${next}. هذا نصّه المرجعي فاحكم به:\n${ref}`);
     }
@@ -703,8 +711,20 @@ export class RecitationSession {
   }
 
   private finishYou() {
-    if (this.you) this.ev.onYou(this.you, true);
+    if (this.you) this.ev.onYou(this.you, true, this.youInMushaf());
     this.you = '';
+  }
+
+  /** The stretch as printed in the mushaf, when it read right at the tracker's place (user, 2026-10-30: what I say
+   *  right is written from the mushaf, fully vowelled; a mistake stays as heard). */
+  private youInMushaf(): string | undefined {
+    const from = this.youFrom;
+    const to = this.tracker.at();
+    const heard = plain(this.you).split(/\s+/).filter((w) => w.length >= 2).length;
+    if (from < 0 || to <= from || heard < 2 || !this.tracker.onTrack) return undefined;
+    const matched = this.tracker.matched - this.youMatched;
+    if (matched < heard * 0.8 || to - from > heard + 3) return undefined;
+    return this.tracker.printed(from, to);
   }
 
   // ── server messages ────────────────────────────────────────────────────
@@ -743,13 +763,19 @@ export class RecitationSession {
     if (sc.inputTranscription?.text) {
       const t: string = sc.inputTranscription.text;
       if (ARABIC.test(t)) {
+        if (!this.you) {
+          this.youFrom = this.tracker.at();
+          this.youMatched = this.tracker.matched;
+        }
         if (this.tracker.feed(t + ' ')) {
           this.lastRecitedAt = Date.now();
           this.reciting = true;
           if (this.praying) this.remember(t);
+          this.extendReference();
         } else {
           if (t.trim().split(/\s+/).length >= 2) this.reciting = false;
-          if (this.praying) this.findPlace(t);
+          // in salat, or before his place is confirmed (he reads far from where the range was opened)
+          if (this.praying || (!this.exam && this.tracker.ayat.length && this.tracker.matched < 6)) this.findPlace(t);
         }
         if (this.exam) this.examElsewhere(t); // common words may move the tracker a little: judge the stretch
         if (this.tracker.skipped) this.reportSkip(this.tracker.skipped);
@@ -759,6 +785,9 @@ export class RecitationSession {
         }
         this.you += t;
         this.heard += t.length;
+        // he is speaking (reciting where the tracker cannot follow yet counts too: 2026-10-30 07:15 the session
+        // ended «after 3 minutes without recitation» while he recited 23:52–62 from a place opened at 23:81)
+        if (plain(this.you).trim().split(/\s+/).length >= 3) this.lastActiveAt = Date.now();
         // «افتح»: the exact words come from the app, so the teacher never says them from memory
         if (FATH_ASKED.test(plain(this.you).trim()) && plain(this.you).trim().split(/\s+/).length <= 4 && (this.tracker.at() > 0 || this.exam)) {
           this.lapseSent = false;
@@ -841,6 +870,33 @@ export class RecitationSession {
   }
 
   /** In salat: the words did not follow the open range, so look for them in the whole mushaf and open it there. */
+  /** He nears the end of the text the teacher has: send the next ayat (and open the following pages when the
+   *  tracker's own range ends too). Not in an exam: the expected answer is the whole text there. */
+  private extendReference() {
+    const m = this.deps.mushaf;
+    const cur = this.tracker.current();
+    if (this.exam || !cur) return;
+    let i = this.tracker.ayat.indexOf(cur);
+    if (i < 0 || i < this.refUntil - 2) return;
+    if (this.refUntil >= this.tracker.ayat.length - 1) {
+      // the range itself ends here: reopen it from his place (same word) so the next pages are followed too
+      const at = this.tracker.position();
+      const range = rangeFrom(m.quran, cur.s, cur.a);
+      if (!at || range.length <= 1) return;
+      this.tracker.setRange(range, false, m.diffs);
+      this.tracker.startAt(cur, at.word);
+      this.tracker.matched = 6; // the place is known
+      i = 0;
+      this.refUntil = 0;
+    }
+    const next = this.tracker.ayat.slice(this.refUntil + 1, this.refUntil + 21);
+    if (!next.length) return;
+    this.refUntil += next.length;
+    this.ev.onEvent(`reference +${next.length} to ${next[next.length - 1].s}:${next[next.length - 1].a}`);
+    const ref = formatReference(next, m.surahs, m.diffs, riwayaOf(m.key).short);
+    this.send({ realtimeInput: { text: `(ملاحظة آلية من التطبيق: تتمة النص المرجعي بعد ما معك، لأنه يقترب من آخره؛ احكم به. لا تقل شيئاً بسبب هذه الملاحظة.)\n${ref}` } });
+  }
+
   private remember(chunk: string) {
     this.unplaced = [...this.unplaced, ...normalizeTranscript(chunk).split(' ').filter((w) => w.length >= 2)].slice(-14);
   }
@@ -853,6 +909,7 @@ export class RecitationSession {
     const found = this.locator.locate(this.unplaced, (x) => open.has(x.id));
     const at = found?.ayah;
     if (!found || !at) return;
+    if (!this.praying && this.slipFromAnchor(at, false)) return; // a mutashabih of where he stopped: the teacher says «أعد»
     const range = rangeFrom(m.quran, at.s, at.a, 3);
     this.exam = null;
     this.anchor = null;
@@ -867,7 +924,9 @@ export class RecitationSession {
     this.ev.onReciting(this.current);
     this.ev.onEvent(`placed ${at.s}:${at.a}`);
     const ref = formatReference(range, m.surahs, m.diffs, riwayaOf(m.key).short);
-    this.send({ realtimeInput: { text: `(ملاحظة آلية من التطبيق: المصلي يقرأ الآن من سورة ${name}، الآية ${at.a}. هذا نصّها المرجعي فاحكم به، ولا تقل شيئاً الآن.)\n${ref}` } });
+    this.refUntil = range.length - 1;
+    const who = this.praying ? 'المصلي' : 'القارئ';
+    this.send({ realtimeInput: { text: `(ملاحظة آلية من التطبيق: ${who} يقرأ الآن من سورة ${name}، الآية ${at.a}. هذا نصّها المرجعي فاحكم به، ولا تقل شيئاً الآن.)\n${ref}` } });
   }
 
   /** The tracker follows the expected answer, so a fath (asked, or after a long stop) comes from it and not from
@@ -945,6 +1004,7 @@ export class RecitationSession {
             this.anchor = null;
             this.exam = null;
             this.tracker.setRange(range, false, m.diffs);
+            this.refUntil = range.length - 1;
             this.reciting = true;
             this.current = { s: range[0].s, a: range[0].a };
             const name = m.surahs.find((x) => x.no === range[0].s)?.name_ar ?? '';

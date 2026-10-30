@@ -270,6 +270,11 @@ button {
   color: var(--parchment);
 }
 
+/* a stretch read right, in the mushaf's own words */
+.line.you.mushaf {
+  color: var(--parchment);
+}
+
 .line.you.live::after {
   content: '';
   display: inline-block;

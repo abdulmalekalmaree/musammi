@@ -2,7 +2,7 @@
 // Build: client/node_modules/.bin/esbuild test/tracker_gap.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/gap.mjs
 // Run:   node /tmp/hw/gap.mjs   (from the repo root; exit 1 on a failure)
 import { readFileSync } from 'node:fs';
-import { PositionTracker, rangeFrom } from '../client/src/live/reference';
+import { MushafLocator, PositionTracker, rangeFrom } from '../client/src/live/reference';
 import { normalizeTranscript as n } from '../client/src/utils/arabic';
 const quran: any[] = JSON.parse(readFileSync('client/public/riwayat/warsh/quran.json', 'utf8'));
 const words = (s: number, a: number) => n(quran.find((x) => x.s === s && x.a === a).c).split(' ').filter(Boolean);
@@ -85,5 +85,29 @@ fails += +!run('… then its own words decide (22:3)', 22, 1, [...upTo11, h(3).s
 fails += +!run('off track: words from elsewhere do not leave a fath place', 22, 5, [h(5), h(6).slice(0, 5), ['وان', 'الله', 'عزيز', 'حكيم', 'قالوا', 'سبحانك']],
   (t) => !t.onTrack);
 fails += +!run('on track after a plain stretch', 22, 5, [h(5), h(6).slice(0, 7)], (t) => t.onTrack && t.midAyah());
+// the place is not confirmed yet (session 2026-10-30 06:38: opened at 23:1, he went on at 23:46; the screen kept «الآية 1»
+// for 12 min; 07:15: restarted at 23:81, he read 23:52): the first clear stretch places him, ahead or behind
+const mu = (a: number) => words(23, a);
+fails += +!run('start: opened at 23:1, reads 23:47', 23, 1, [mu(47).slice(0, 6)],
+  (t) => t.position()!.ayah.a === 47 && t.position()!.word === 6 && !t.skipped);
+// restarted at 23:80, he reads 23:52 (behind, not in the range): the session's whole-mushaf locator places him
+{
+  const at = new MushafLocator(quran).locate(mu(52).slice(0, 10), (x) => x.s === 23 && x.a >= 79);
+  const ok = at?.ayah.s === 23 && at.ayah.a === 52;
+  console.log(`${ok ? 'OK  ' : 'FAIL'} start: restarted at 23:80, reads 23:52: locator → ${at?.ayah.s}:${at?.ayah.a}`);
+  fails += +!ok;
+}
+// … but not on words that fit two places (Hajj 3 / 8 share their first 8 words)
+fails += +!run('start: a refrain does not place him', 22, 1, [h(3).slice(0, 8)], (t) => t.position()!.ayah.a === 1);
+// a stretch read right is shown as printed: vowelled words, the ayah number where an ayah ends (user, 2026-10-30)
+{
+  const t = new PositionTracker();
+  t.setRange(rangeFrom(quran, 23, 64));
+  t.feed(mu(64).join(' ') + ' ' + mu(65).slice(0, 3).join(' ') + ' ');
+  const p = t.printed(0, t.at());
+  const ok = p.startsWith('بَلْ قُلُوبُهُمْ') && p.includes(' ٦٤ ') && p.endsWith('أَخَذْنَا');
+  console.log(`${ok ? 'OK  ' : 'FAIL'} printed stretch: ${p}`);
+  fails += +!ok;
+}
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);

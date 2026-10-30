@@ -175,7 +175,7 @@ export class PositionTracker {
    * further on than the current place, the reciter jumped (often to a similar ayah) and left ayat out.
    */
   private placeStretch(ws: string[]): void {
-    if (ws.length < 4 || this.matched < 6) return; // not before the starting place is confirmed
+    if (ws.length < 4) return;
     // start: the first word that fits (the search from k looks up to 6 words ahead for it)
     const fits = (k: number) => {
       let hit = 0, j = k, start = k;
@@ -190,6 +190,22 @@ export class PositionTracker {
     if (here.hit >= ws.length * 0.5) return; // continues where it was
     const enough = (f: { hit: number; start: number }) => f.start >= 0 && f.hit >= Math.max(4, ws.length * 0.7);
     const none = { hit: 0, start: -1, end: 0 };
+    if (this.matched < 6) {
+      // The starting place is not confirmed yet (a range opened at the surah's start, or a quick restart where the
+      // last session stopped, while he reads elsewhere in it): go where the stretch clearly fits, ahead or behind,
+      // unless it fits as well somewhere else (a refrain). Not a skip: he had not started here.
+      let best = none;
+      const all: { hit: number; start: number; end: number }[] = [];
+      for (let k = 0; k < this.words.length; k++) {
+        const f = fits(k);
+        all.push(f);
+        if (f.hit > best.hit) best = f;
+      }
+      if (!enough(best) || all.some((f) => f.hit >= best.hit && Math.abs(f.start - best.start) > 8)) return;
+      this.ptr = this.reached = best.end;
+      this.matched += best.hit;
+      return;
+    }
     let best = none;
     for (let k = this.ptr + 8; k < this.words.length; k++) {
       const f = fits(k);
@@ -384,6 +400,18 @@ export class PositionTracker {
       const { t, w, idx } = this.words[k];
       out.push((t ?? w).replace(/[\u06D6-\u06DB]/g, ''));
       if (/[\u06D6-\u06DB]/.test(t ?? '') || this.words[k + 1]?.idx !== idx) break;
+    }
+    return out.join(' ');
+  }
+
+  /** The mushaf's own words from index `from` to `to` (exclusive), as printed in this riwaya, with the number after
+   *  each ayah that ends inside: what a stretch read right is shown as. */
+  printed(from: number, to: number): string {
+    const out: string[] = [];
+    for (let k = Math.max(0, from); k < Math.min(to, this.words.length); k++) {
+      const { t, w, idx } = this.words[k];
+      out.push(t ?? w);
+      if (this.words[k + 1]?.idx !== idx) out.push(this.ayat[idx].a.toLocaleString('ar-EG'));
     }
     return out.join(' ');
   }

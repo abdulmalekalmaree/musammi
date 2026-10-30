@@ -9,6 +9,7 @@ what is not in the text (isti'adha, basmala, takbir, breaths). Output per surah,
 Run with the aligner venv (uv venv ~/.venvs/hifz-align; torch/torchaudio CPU, uroman, soundfile):
   ~/.venvs/hifz-align/bin/python scripts/align_timings.py qumbul OUT_DIR [surah ...]
   ~/.venvs/hifz-align/bin/python scripts/align_timings.py warsh OUT_DIR 1 112 --folder URL   (calibration)
+  --words: also the time of every printed word ("words": [[word index, start ms, end ms], …]), to play from a phrase.
 Idempotent: a surah whose output exists is skipped.
 """
 import json
@@ -52,8 +53,8 @@ def romanize(w: str) -> str:
     return ''.join(c for c in roman.romanize_string(w).lower() if c in DICT and c not in '-*')
 
 
-def words_of(text: str, surah: int = 0, ayah: int = 0) -> list[str]:
-    """Printed ayah → romanized words in the model's alphabet (letters + vowels)."""
+def words_of(text: str, surah: int = 0, ayah: int = 0) -> list[tuple[int, str]]:
+    """Printed ayah → (index of the printed word, romanized word in the model's alphabet: letters + vowels)."""
     t = re.sub(r'[\u0660-\u0669\u06F0-\u06F9\d]+', ' ', text)  # the ayah number
     t = SILENT.sub('', ''.join(SPOKEN.get(c, c) for c in t))
     out = []
@@ -63,12 +64,12 @@ def words_of(text: str, surah: int = 0, ayah: int = 0) -> list[str]:
         # The first word of these surahs is always opening letters (the Warsh mushaf vowels them: «أَلَٓمِّٓر»);
         # after it they carry no short vowels («حمٓ عٓسٓقٓ»), unlike «مَآ» in «طه مَآ أَنزَلْنَا».
         if leading and bare and all(c in LETTER_NAMES for c in bare) and (k == 0 or not re.search('[\u064B-\u0650]', w)):
-            out += [r for r in (romanize(LETTER_NAMES[c]) for c in bare) if r]
+            out += [(k, r) for r in (romanize(LETTER_NAMES[c]) for c in bare) if r]
             continue
         leading = False
         r = romanize(w)
         if r:
-            out.append(r)
+            out.append((k, r))
     return out
 
 
@@ -124,12 +125,12 @@ def pause_between(db: np.ndarray, lo_ms: float, hi_ms: float, near_ms: float, th
     return (best[1] + best[2]) * 5, best[0] * 10
 
 
-def align_surah(ayat: list[dict], wav: np.ndarray) -> list[dict]:
+def align_surah(ayat: list[dict], wav: np.ndarray, words: bool = False) -> list[dict]:
     em = emissions(wav)
     star = DICT['*']
     tokens, owner = [star], [(-1, -1)]  # (ayah index, word index) of each token; star = (-1,-1)
     for i, a in enumerate(ayat):
-        for j, w in enumerate(words_of(a['t'], a['s'], a['a'])):
+        for j, w in words_of(a['t'], a['s'], a['a']):
             for c in w:
                 tokens.append(DICT[c])
                 owner.append((i, j))
@@ -143,9 +144,11 @@ def align_surah(ayat: list[dict], wav: np.ndarray) -> list[dict]:
     first = {}
     last = {}
     conf: dict[int, list[float]] = {}
-    for sp, (i, _j) in zip(spans, owner):
+    word_span: dict[tuple[int, int], list[int]] = {}  # (ayah index, printed word) → [first frame, last frame]
+    for sp, (i, j) in zip(spans, owner):
         if i < 0:
             continue
+        word_span.setdefault((i, j), [sp.start, sp.end])[1] = sp.end
         first.setdefault(i, sp.start)
         last[i] = sp.end
         conf.setdefault(i, []).append(float(sp.score))
@@ -165,6 +168,9 @@ def align_surah(ayat: list[dict], wav: np.ndarray) -> list[dict]:
         end = bounds[i + 1] if i + 1 < len(ayat) else min(len(wav) / SR * 1000, ms(last[i]) + 400)
         out.append({'ayah': a['a'], 'start_time': round(bounds[i]), 'end_time': round(end), 'pause_ms': pauses[i],
                     'score': round(float(np.mean(conf[i])), 3)})
+        if words:  # [printed word index, start ms, end ms]; the first word starts where the ayah does
+            ws = sorted((j, round(ms(f)), round(ms(e))) for (k, j), (f, e) in word_span.items() if k == i)
+            out[-1]['words'] = [[j, round(bounds[i]) if n == 0 else st, en] for n, (j, st, en) in enumerate(ws)]
     return out
 
 
@@ -176,6 +182,8 @@ def main():
         k = args.index('--folder')
         folder = args[k + 1]
         args = args[:k] + args[k + 2:]
+    words = '--words' in args
+    args = [x for x in args if x != '--words']
     surahs = [int(x) for x in args] or list(range(1, 115))
     quran = json.load(open(os.path.join(ROOT, 'client/public/riwayat', riwaya, 'quran.json')))
     os.makedirs(out_dir, exist_ok=True)
@@ -185,7 +193,7 @@ def main():
             continue
         ayat = [a for a in quran if a['s'] == s]
         wav = load_audio(f'{folder}{s:03d}.mp3')
-        res = align_surah(ayat, wav)
+        res = align_surah(ayat, wav, words)
         json.dump(res, open(path + '.tmp', 'w'), ensure_ascii=False)
         os.replace(path + '.tmp', path)
         low = [r['ayah'] for r in res if r['score'] < 0.5]
