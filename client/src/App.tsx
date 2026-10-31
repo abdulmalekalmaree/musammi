@@ -6,9 +6,10 @@ import { generateTestExam, type TestQuestion } from './services/testGenerator';
 import { loadGeminiKey, saveGeminiKey, tokenWithOwnKey } from './services/geminiKey';
 import { KeySheet } from './KeySheet';
 
-type Line = { id: number; who: 'you' | 'teacher'; text: string; live?: boolean };
+// m: the stretch as printed in the mushaf (read right): shown instead of the transcript, which is still saved
+type Line = { id: number; who: 'you' | 'teacher'; text: string; live?: boolean; m?: string };
 // at: when the session started (its id: every save of it goes under it); end: when this copy of it was taken
-type Past = { at: number; end?: number; riwaya?: RiwayaKey; where?: { s: number; a: number }[]; lines: { who: 'you' | 'teacher'; text: string }[]; events?: string[] };
+type Past = { at: number; end?: number; riwaya?: RiwayaKey; where?: { s: number; a: number }[]; lines: { who: 'you' | 'teacher'; text: string; m?: string }[]; events?: string[] };
 
 const ACCESS_KEY = 'hifz_warsh_access_key';
 const HISTORY_KEY = 'hifz_warsh_history';
@@ -270,15 +271,19 @@ export const App: React.FC = () => {
     };
   }
 
-  function upsertYou(text: string, done: boolean) {
+  function upsertYou(text: string, done: boolean, m?: string) {
     setLines((prev) => {
       const last = prev[prev.length - 1];
       if (last?.who === 'you' && last.live) {
-        return [...prev.slice(0, -1), { ...last, text, live: !done }];
+        const before = prev[prev.length - 2];
+        // a stretch read right after another one read right: one running text, as in the mushaf
+        if (done && m && before?.who === 'you' && before.m)
+          return [...prev.slice(0, -2), { ...before, text: before.text + ' ' + text, m: before.m + ' ' + m }];
+        return [...prev.slice(0, -1), { ...last, text, live: !done, m }];
       }
       // the stretch's final text arrives after the teacher's reply already closed its line
-      if (done && prev.slice(-3).some((l) => l.who === 'you' && l.text === text)) return prev;
-      return [...prev, { id: ++lineId.current, who: 'you' as const, text, live: !done }];
+      if (done && prev.slice(-3).some((l) => l.who === 'you' && (l.text === text || l.text.endsWith(' ' + text)))) return prev;
+      return [...prev, { id: ++lineId.current, who: 'you' as const, text, live: !done, m }];
     });
   }
 
@@ -371,7 +376,7 @@ export const App: React.FC = () => {
 
   /** Saves the session so far under its start time: each save replaces the one before, on this phone and the server. */
   function save(run: Run, rows: Line[], final = false) {
-    const kept = rows.filter((l) => l.text.trim()).map(({ who, text }) => ({ who, text }));
+    const kept = rows.filter((l) => l.text.trim()).map(({ who, text, m }) => (m ? { who, text, m } : { who, text }));
     if (!run.at || !kept.length) return;
     const sig = `${run.at}|${kept.length}|${kept[kept.length - 1].text.length}|${run.events.length}|${run.where.length}|${run.riwaya}`;
     if (sig === savedSig.current && !final) return; // the last save is sent anyway: one before it may yet fail
@@ -470,7 +475,7 @@ export const App: React.FC = () => {
         {lines.length > 0 ? (
           <div className="captions" ref={captions} aria-live="polite">
             {lines.slice(-SHOWN_LINES).map((l) => (
-              <p key={l.id} className={`line ${l.who} ${l.live ? 'live' : ''}`}>{l.text}</p>
+              <p key={l.id} className={`line ${l.who} ${l.live ? 'live' : ''} ${l.m ? 'mushaf' : ''}`}>{l.m ?? l.text}</p>
             ))}
           </div>
         ) : (
@@ -573,7 +578,7 @@ const History: React.FC<{ items: Past[]; onClose: () => void }> = ({ items, onCl
             {p.riwaya && <span className="past-riwaya" style={{ color: riwayaOf(p.riwaya).color }}> · {riwayaOf(p.riwaya).short}</span>}
           </summary>
           {p.lines.map((l, i) => (
-            <p key={i} className={`line ${l.who}`}>{l.text}</p>
+            <p key={i} className={`line ${l.who} ${l.m ? 'mushaf' : ''}`}>{l.m ?? l.text}</p>
           ))}
         </details>
       ))}
