@@ -38,8 +38,14 @@ CHUNK, CONTEXT = 30 * SR, 2 * SR  # emissions in 30 s windows, with 2 s of conte
 GROUP_S, MARGIN_S = 300, 1.5  # with reference timings: align ≤ 5 min of ayat at a time, 1.5 s into the neighbours
 TIMING = 'https://www.mp3quran.net/api/v3/ayat_timing'
 
-torch.set_num_threads(os.cpu_count() or 4)
+torch.set_num_threads(int(os.environ.get('ALIGN_THREADS') or os.cpu_count() or 4))
 model = bundle.get_model(with_star=True).eval()
+# The weights mapped from a file: reclaimable, so they do not press on other jobs (anon 1.35 → 0.23 GB, same output).
+WEIGHTS = os.path.expanduser('~/.cache/torch/hub/checkpoints/mms_fa_star.pt')
+if not os.path.exists(WEIGHTS):
+    torch.save(model.state_dict(), WEIGHTS + '.tmp')
+    os.replace(WEIGHTS + '.tmp', WEIGHTS)
+model.load_state_dict(torch.load(WEIGHTS, mmap=True, weights_only=True), assign=True)
 DICT = bundle.get_dict(star='*')
 roman = ur.Uroman()
 
