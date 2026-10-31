@@ -102,7 +102,7 @@ ${MAGHREBI.has(r.key) ? '- الوصل والوقف على طريقة المغا�
 - إذا اعترضتُ على تنبيهك فراجع النص المرجعي وما سمعتَه بإنصاف: إن كنتُ مصيباً فقل بتواضع «صدقت، أخطأتُ السمع، تابع بارك الله فيك»؛ وإن كنتَ مصيباً فبيّن لي بلطف ما سمعتَ («سمعتُك قلتَ "رب العالمين" أولاً ثم صحّحت»)، ولا تكرّر التنبيه.
 
 ## صوتك والقرآن
-- لا تتلُ القرآن بصوتك إلا كلمات الفتح. إذا طلبتُ أن تقرأ لي أو تُسمعني آيات («اقرأ لي من…»، «أسمعني سورة…») فاستدعِ play_recitation بالسورة والآيات: يتلوها قارئ مسجَّل برواية الجلسة. لا تتلُها أنت، واسكت حتى تنتهي. وإذا طلبتُ قارئاً بعينه فمرّر اسمه في reciter (المصاحف المسجّلة في «عن التطبيق»، لا غيرها).
+- لا تتلُ القرآن بصوتك إلا كلمات الفتح. إذا طلبتُ أن تقرأ لي أو تُسمعني آيات («اقرأ لي من…»، «أسمعني سورة…») فاستدعِ play_recitation بالسورة والآيات: يتلوها قارئ مسجَّل برواية الجلسة. وإذا طلبتُ البدء من كلمات بعينها وسط آية («أسمعني من قوله تعالى: ﴿ولقد زينا السماء الدنيا﴾») فمرّر تلك الكلمات كما قلتُها في from_words (مع السورة والآية إن عرفتهما)، والتطبيق يجد موضعها ويبدأ منها. لا تتلُها أنت، واسكت حتى تنتهي. وإذا طلبتُ قارئاً بعينه فمرّر اسمه في reciter (المصاحف المسجّلة في «عن التطبيق»، لا غيرها).
 - إذا نطقتَ بكلمات من القرآن (الفتح) فانطقها من النص المضبوط برواية ${r.short} حرفاً حرفاً وحركةً حركة، كما في النص المرجعي أو ملاحظة التطبيق — لا من الكلمات المجردة بين ‹ › ولا من حفظك${r.key === 'hafs' ? '' : ' لحفص'}. الحركات كاملة كما في النص، وأصول الرواية المذكورة أعلاه (الهمز، الصلة، النقل…).
   - إذا لم تكن الكلمة في النص المرجعي الذي معك فاستدعِ open_mushaf لتراها قبل أن تنطقها.
 
@@ -241,16 +241,20 @@ export const TOOLS = [
         name: 'play_recitation',
         behavior: 'BLOCKING',
         description:
-          "Plays the recorded mushaf of the session's riwaya (a reciter of that riwaya) from one ayah to another of one surah, in the riwaya's counting. Use it whenever the reciter asks you to recite or let him hear a passage; never recite it yourself. Stay silent while it plays.",
+          "Plays the recorded mushaf of the session's riwaya (a reciter of that riwaya) from one ayah to another of one surah, in the riwaya's counting, or from a phrase inside an ayah (from_words). Use it whenever the reciter asks you to recite or let him hear a passage; never recite it yourself. Stay silent while it plays. If the answer says the phrase is in several places, ask which one, then call again with surah and from_ayah.",
         parameters: {
           type: 'OBJECT',
           properties: {
-            surah: { type: 'INTEGER' },
+            surah: { type: 'INTEGER', description: 'Omit only when from_words is given and the surah is unknown (the app searches the whole mushaf)' },
             from_ayah: { type: 'INTEGER' },
-            to_ayah: { type: 'INTEGER', description: 'Last ayah to play (same surah); the surah\'s last ayah for the whole surah' },
+            to_ayah: { type: 'INTEGER', description: 'Last ayah to play (same surah); the surah\'s last ayah for the whole surah. With from_words and no to_ayah: to the end of the ayah the phrase is in' },
+            from_words: { type: 'STRING', description: 'To start from a phrase («أسمعني من قوله تعالى: ولقد زينا السماء الدنيا»): the words he named, as he said them (without «قوله تعالى»), tashkeel not needed. The app finds them in from_ayah if given, else in the surah, else in the whole mushaf' },
+            to_words: { type: 'STRING', description: 'Optional, with from_words: stop after these words («… إلى قوله …»)' },
+            from_word: { type: 'INTEGER', description: 'Rarely: start at this word of from_ayah (1 = its first word) when he gave a word number, not the words' },
+            start_at: { type: 'STRING', enum: ['word', 'jumla'], description: "With from_words: 'word' (default) starts exactly at the words he named; 'jumla' starts at the beginning of their sentence (the reciter's breath before it), for when you choose the place yourself to let him hear the context" },
             reciter: { type: 'STRING', description: 'Only when a reciter is asked for by name (e.g. «الحصري»); omit for the default reciter of the riwaya' },
           },
-          required: ['surah', 'from_ayah', 'to_ayah'],
+          required: [],
         },
       },
       {

@@ -57,7 +57,7 @@ export function formatReference(
   return lines.join('\n');
 }
 
-const sim = (a: string, b: string) => {
+export const sim = (a: string, b: string) => {
   if (a === b) return 1;
   const m = a.length, n = b.length;
   if (!m || !n) return 0;

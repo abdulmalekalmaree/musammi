@@ -22,7 +22,7 @@ import { PauseSegmenter } from './pauses';
 import { formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
 import { normalizeTranscript } from '../utils/arabic';
 import { libraryNote, riwayaBrief } from './prompt';
-import { ayahSpan } from './audio';
+import { recitationSpan } from './audio';
 import { riwayaOf, type RiwayaKey } from './riwayat';
 
 /** The mushaf of one riwaya, as the session needs it. */
@@ -991,15 +991,12 @@ export class RecitationSession {
         } else if (c.name === 'prayer_mode') {
           this.setPraying(Boolean(args.on));
         } else if (c.name === 'play_recitation') {
-          const s = Number(args.surah) || this.current?.s || 1;
-          const from = Number(args.from_ayah) || 1;
-          const span = await ayahSpan(m.key, s, from, Number(args.to_ayah) || from, args.reciter);
-          if ('error' in span) response = { error: span.error };
+          const r = await recitationSpan(m, args, this.current?.s); // from_words: found by the client (audio.ts)
+          if ('error' in r) response = { error: r.error };
           else {
-            const name = m.surahs.find((x) => x.no === s)?.name_ar ?? '';
-            this.playMushaf(span.url, span.start, span.end, `${span.reciter} · سورة ${name} ${from}${Number(args.to_ayah) > from ? '–' + args.to_ayah : ''}`);
-            const missing = span.missing ? `ليس في التطبيق تسجيل لـ«${args.reciter}» برواية ${riwayaOf(m.key).short}، فأخبره بذلك. ` : '';
-            response = { result: `${missing}يُتلى الآن بصوت ${span.reciter} برواية ${riwayaOf(m.key).short}. اسكت حتى ينتهي.` };
+            this.playMushaf(r.span.url, r.span.start, r.span.end, r.label);
+            const missing = r.span.missing ? `ليس في التطبيق تسجيل لـ«${args.reciter}» برواية ${riwayaOf(m.key).short}، فأخبره بذلك. ` : '';
+            response = { result: `${missing}${r.note}يُتلى الآن بصوت ${r.span.reciter} برواية ${riwayaOf(m.key).short}. اسكت حتى ينتهي.` };
           }
         } else if (c.name === 'past_sessions') {
           response = { result: this.deps.pastSessions() || 'لا توجد جلسات سابقة على هذا الجهاز.' };
