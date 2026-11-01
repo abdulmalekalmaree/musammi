@@ -18,7 +18,7 @@
 //   whole session (3.8-live sends one, at setup, and never another) and resuming it restores the latest context;
 //   a second connection is refused while the first is open («session is already connected to an existing client»).
 
-import { PauseSegmenter } from './pauses';
+import { DEFAULT_PAUSES, PauseSegmenter } from './pauses';
 import { readRunAfter, type ReadRun, formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
 import { normalizeTranscript } from '../utils/arabic';
 import { libraryNote, riwayaBrief } from './prompt';
@@ -35,6 +35,8 @@ export interface MushafData {
 }
 
 export type SessionState = 'connecting' | 'listening' | 'reconnecting' | 'closed';
+// sending: his voice is leaving the phone; stalled: it is queuing on a connection that has stopped carrying it
+export type VoiceLink = 'quiet' | 'sending' | 'stalled';
 
 export interface ShownCard {
   title: string;
@@ -47,6 +49,8 @@ export interface SessionEvents {
   onTeacher: (text: string, mushaf?: string) => void; // what the teacher said (one turn); mushaf: as printed, when it is the mushaf's words
   onSpeaking: (on: boolean) => void;
   onLevel: (level: number) => void;
+  onLink: (link: VoiceLink) => void;
+  onHeard: () => void; // words came back from Google: the only proof that the audio arrived
   onPosition: (label: string) => void;
   onCard: (card: ShownCard) => void;
   onReciting: (where: { s: number; a: number }) => void;
@@ -118,6 +122,9 @@ const RESUME_GONE = /handle|resum|expired|not.?found|invalid/i; // a setup refus
 // Mic frames (100 ms) held while the turn is closed: the whole reconnect (budget + one attempt), so that no
 // recitation is lost — a gap would look like skipped ayat to the tracker (a false «أعد»).
 const HELD_FRAMES = (RECONNECT_MS + CONNECT_MS) / 100;
+const LINK_HOLD_MS = 1200; // «sending» outlasts a breath, so the status does not flicker with every one
+const STALLED_BYTES = 90_000; // ~2 s of audio in the socket's queue...
+const STALLED_MS = 1000; // ...for this long (a burst of held audio passes through the queue in a moment)
 const VOICE_GAIN = 0.8;
 const SOFT_GAIN = 0.45; // «أعِد»، «أحسنت»: a quiet word over the recitation
 
@@ -213,6 +220,10 @@ export class RecitationSession {
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private hardTimer: ReturnType<typeof setTimeout> | undefined;
   private voicedRunMs = 0;
+  private cutOwed = false; // a stretch ended while the turn was closed
+  private link: VoiceLink = 'quiet';
+  private voicedAt = 0;
+  private queuedMs = 0; // how long the socket's queue has stayed over STALLED_BYTES
   private afterTool = false; // a tool call's answer («تفضّل») comes in a later generation
   // How long the recitation is held for that answer. Opening the mushaf is often silent (the reciter already
   // started), and holding the recitation makes every remark late; a lookup answer needs time to think.
@@ -618,6 +629,7 @@ export class RecitationSession {
     const deaf = this.longAnswer();
     const cut = this.seg.feed(pcm, 16000, deaf);
     this.ev.onLevel(this.seg.level);
+    this.reportLink(now);
     this.micMax = Math.max(this.micMax, this.seg.level);
     if (++this.micFrames % 300 === 0) {
       this.ev.onEvent(`mic max=${this.micMax.toFixed(3)} ${this.ready ? '' : 'not-ready '}${this.closing ? 'held' : 'open'}`);
@@ -653,6 +665,9 @@ export class RecitationSession {
     if (!this.ready || this.closing) {
       this.held.push(data);
       if (this.held.length > HELD_FRAMES) this.held.shift();
+      // He stopped while the turn is closed: the cut is owed, or these words stay unwritten until he speaks again.
+      // Not while the teacher plays: the voice heard then may be the echo.
+      if (cut && !this.playing.length) this.cutOwed = true;
       return;
     }
     this.send({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data } } });
@@ -664,7 +679,8 @@ export class RecitationSession {
       this.askFath(this.praying ? 'توقّف المصلي' : 'توقّف القارئ وسط الآية');
       return;
     }
-    if (cut) {
+    if (cut || (this.cutOwed && this.seg.silentMs >= DEFAULT_PAUSES.pauseMs)) {
+      this.cutOwed = false;
       this.stretchMark = { reached: this.tracker.reached, matched: this.tracker.matched, seen: this.tracker.seen, exact: this.tracker.exact };
       this.stretchFrom = this.lastCut;
       this.lastCut = this.tracker.mark();
@@ -676,6 +692,20 @@ export class RecitationSession {
       clearTimeout(this.hardTimer);
       this.hardTimer = setTimeout(() => this.reopen(), 5000);
     }
+  }
+
+  /** Words only come back when a stretch closes, so while he recites this is the screen's sign that the voice goes
+   *  out. Audio held between stretches counts as sending: the connection is up and it follows at the reopen. */
+  private reportLink(now: number) {
+    if (this.seg.speaking) this.voicedAt = now;
+    this.queuedMs = this.ready && (this.ws?.bufferedAmount ?? 0) > STALLED_BYTES ? this.queuedMs + 100 : 0;
+    const link: VoiceLink = this.queuedMs >= STALLED_MS ? 'stalled'
+      : this.ready && !this.mushafAudio && now - this.voicedAt < LINK_HOLD_MS ? 'sending'
+      : 'quiet';
+    if (link === this.link) return;
+    if (link === 'stalled' || this.link === 'stalled') this.ev.onEvent(`link ${link} queued=${this.ws?.bufferedAmount ?? 0}`);
+    this.link = link;
+    this.ev.onLink(link);
   }
 
   /** Every word of the last stretch matched the mushaf and it stopped inside an ayah: a «أعد» there is a false
@@ -794,6 +824,7 @@ export class RecitationSession {
     if (sc.inputTranscription?.text) {
       const t: string = sc.inputTranscription.text;
       if (ARABIC.test(t)) {
+        this.ev.onHeard();
         if (!this.you) {
           this.youFrom = this.tracker.at();
           this.youMatched = this.tracker.matched;

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { RecitationSession, type MushafData, type Place, type SessionState, type ShownCard } from './live/session';
+import { RecitationSession, type MushafData, type Place, type SessionState, type ShownCard, type VoiceLink } from './live/session';
 import { RIWAYAT, riwayaOf, type RiwayaKey } from './live/riwayat';
 import { loadRiwaya, setRiwaya, type SurahMeta } from './services/quranData';
 import { generateTestExam, type TestQuestion } from './services/testGenerator';
@@ -58,14 +58,15 @@ function takeAccessKey(): string | null {
   return key;
 }
 
-/** What is on screen: mistakes gone, the stretches read right on either side of one are one running text again. */
-function shownLines(lines: Line[]): Line[] {
-  const out: Line[] = [];
+/** What is on screen: mistakes gone, and all he says between two remarks of the teacher one running text, however
+ *  many stretches it was cut into (user, 2026-11-01). */
+function shownLines(lines: Line[]): (Line & { parts?: Line[] })[] {
+  const out: (Line & { parts?: Line[] })[] = [];
   for (const l of lines) {
     if (l.gone) continue;
     const last = out[out.length - 1];
-    if (l.who === 'you' && l.m && last?.who === 'you' && last.m) out[out.length - 1] = { ...last, m: last.m + ' ' + l.m };
-    else out.push(l);
+    if (l.who === 'you' && last?.parts) out[out.length - 1] = { ...last, live: l.live, parts: [...last.parts, l] };
+    else out.push(l.who === 'you' ? { ...l, parts: [l] } : l);
   }
   return out;
 }
@@ -142,6 +143,8 @@ export const App: React.FC = () => {
   const [note, setNote] = useState('');
   const [lines, setLines] = useState<Line[]>([]);
   const [speaking, setSpeaking] = useState(false);
+  const [link, setLink] = useState<VoiceLink>('quiet');
+  const [heard, setHeard] = useState(0); // each new value is one ripple of the orb
   const [position, setPosition] = useState('');
   const [praying, setPraying] = useState(false);
   const [card, setCard] = useState<ShownCard | null>(null);
@@ -356,6 +359,8 @@ export const App: React.FC = () => {
           onTeacher: addTeacher,
           onSpeaking: setSpeaking,
           onLevel: (lvl) => orb.current?.style.setProperty('--level', String(Math.min(1, lvl * 12))),
+          onLink: setLink,
+          onHeard: () => setHeard((n) => n + 1),
           onPosition: setPosition,
           onCard: setCard,
           onPrayer: (on) => {
@@ -447,6 +452,7 @@ export const App: React.FC = () => {
     startedAt.current = 0;
     setState('idle');
     setSpeaking(false);
+    setLink('quiet');
     setPraying(false);
     setMushaf(null);
     setLines((prev) => prev.map((l) => ({ ...l, live: false })));
@@ -456,7 +462,7 @@ export const App: React.FC = () => {
   const status =
     state === 'connecting' ? 'جارٍ الاتصال…'
     : state === 'reconnecting' ? 'لحظة، أستأنف الجلسة…'
-    : state === 'listening' ? (mushaf ? `يُتلى: ${mushaf} — المس للإيقاف` : speaking ? 'الشيخ يتكلّم' : praying ? 'معك في صلاتك' : 'أستمع إليك')
+    : state === 'listening' ? (mushaf ? `يُتلى: ${mushaf} — المس للإيقاف` : link === 'stalled' ? 'الشبكة بطيئة، صوتك لم يصل بعد' : speaking ? 'الشيخ يتكلّم' : praying ? 'معك في صلاتك' : link === 'sending' ? 'صوتك يصلني' : 'أستمع إليك')
     : 'اضغط وتكلّم';
 
   return (
@@ -477,11 +483,12 @@ export const App: React.FC = () => {
       <main className={`stage ${lines.length || card ? 'has-content' : ''}`}>
         <button
           ref={orb}
-          className={`orb ${active ? 'on' : ''} ${speaking || mushaf ? 'speaking' : ''} ${state === 'connecting' || state === 'reconnecting' ? 'busy' : ''}`}
+          className={`orb ${active ? 'on' : ''} ${speaking || mushaf ? 'speaking' : ''} ${state === 'connecting' || state === 'reconnecting' ? 'busy' : ''} ${state === 'listening' && link !== 'quiet' ? link : ''}`}
           onClick={mushaf ? () => session.current?.stopMushaf() : active ? stop : () => start()}
           aria-label={mushaf ? 'إيقاف التلاوة' : active ? 'إنهاء الجلسة' : 'ابدأ'}
         >
           <span className="halo" aria-hidden="true" />
+          {heard > 0 && <span key={heard} className="ripple" aria-hidden="true" />}
           <span className="dot" aria-hidden="true" />
         </button>
         <p className="status">{status}</p>
@@ -503,7 +510,9 @@ export const App: React.FC = () => {
         {lines.length > 0 ? (
           <div className="captions" ref={captions} aria-live="polite">
             {shownLines(lines).slice(-SHOWN_LINES).map((l) => (
-              <p key={l.id} className={`line ${l.who} ${l.live ? 'live' : ''} ${l.m ? 'mushaf' : ''}`}>{l.m ?? l.text}</p>
+              <p key={l.id} className={`line ${l.who} ${l.live ? 'live' : ''} ${!l.parts && l.m ? 'mushaf' : ''}`}>
+                {l.parts ? l.parts.map((p) => <span key={p.id} className={p.m || p.live ? 'bright' : ''}>{(p.m ?? p.text).trim()} </span>) : (l.m ?? l.text)}
+              </p>
             ))}
           </div>
         ) : (
