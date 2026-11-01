@@ -19,10 +19,10 @@
 //   a second connection is refused while the first is open («session is already connected to an existing client»).
 
 import { PauseSegmenter } from './pauses';
-import { formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
+import { readRunAfter, type ReadRun, formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
 import { normalizeTranscript } from '../utils/arabic';
 import { libraryNote, riwayaBrief } from './prompt';
-import { recitationSpan } from './audio';
+import { namesAnEnd, recitationSpan } from './audio';
 import { riwayaOf, type RiwayaKey } from './riwayat';
 
 /** The mushaf of one riwaya, as the session needs it. */
@@ -44,7 +44,7 @@ export interface ShownCard {
 export interface SessionEvents {
   onState: (s: SessionState, detail?: string) => void;
   onYou: (text: string, done: boolean, mushaf?: string) => void; // live transcript of the current stretch; mushaf: its words as printed, when read right
-  onTeacher: (text: string) => void; // what the teacher said (one turn)
+  onTeacher: (text: string, mushaf?: string) => void; // what the teacher said (one turn); mushaf: as printed, when it is the mushaf's words
   onSpeaking: (on: boolean) => void;
   onLevel: (level: number) => void;
   onPosition: (label: string) => void;
@@ -73,6 +73,7 @@ export interface Place {
   s: number;
   a: number;
   w: number;
+  read?: { from: number; to: number }; // the ayat of his last run, for «شغّل ما قرأت» after a restart
 }
 
 const WS_BASE = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.';
@@ -90,6 +91,7 @@ const TAKBIR = /الله ?اكبر/;
 const TASLIM = /السلام عليكم/;
 const plain = (t: string) =>
   t.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
+const STANDING = /كل مره|دائما/; // a request that holds for the requests after it
 const QUICK_TOOLS = new Set(['open_mushaf', 'show_ayah', 'set_riwaya', 'prayer_mode', 'play_recitation']);
 // Reconnecting: nothing may hang the session or loop for ever.
 const CONNECT_MS = 15000; // one attempt (token, socket, setup) gets this long
@@ -236,6 +238,9 @@ export class RecitationSession {
   private refUntil = -1;
   private youFrom = -1; // the tracker's place and matched count when the current stretch began
   private youMatched = 0;
+  private lastRead: ReadRun | null = null; // the ayat he read last in one run
+  private lastAsked = ''; // his last finished stretch: a request comes in it or in the one still open
+  private standing = ''; // what he asked for every time, this session
 
   constructor(private deps: SessionDeps, private ev: SessionEvents) {}
 
@@ -268,7 +273,9 @@ export class RecitationSession {
   /** Where the reciter is now (kept by the app, so that a quick restart goes on from there); none in an exam. */
   place(): Place | null {
     const at = this.exam ? undefined : this.tracker.position();
-    return at ? { riwaya: this.deps.mushaf.key, s: at.ayah.s, a: at.ayah.a, w: at.word } : null;
+    if (!at) return null;
+    const run = this.lastRead?.s === at.ayah.s ? this.lastRead : null;
+    return { riwaya: this.deps.mushaf.key, s: at.ayah.s, a: at.ayah.a, w: at.word, ...(run && { read: { from: run.from, to: run.to } }) };
   }
 
   /** The last session stopped a few minutes ago: the tracker and the teacher start where it stopped. */
@@ -285,6 +292,8 @@ export class RecitationSession {
     this.anchor = at;
     readsLike(m.quran, at, at); // counts the mushaf's words now (~0.1 s), not inside a later open_mushaf
     this.current = { s: at.s, a: at.a };
+    // w = 0: he stopped at the end of the ayah before
+    this.lastRead = r.read ? { s: at.s, ...r.read } : { s: at.s, from: r.w ? at.a : prev.a, to: r.w ? at.a : prev.a };
     const name = m.surahs.find((x) => x.no === at.s)?.name_ar ?? '';
     const short = riwayaOf(m.key).short;
     this.ev.onPosition(`سورة ${name} · من الآية ${at.a}`);
@@ -536,7 +545,7 @@ export class RecitationSession {
     clearTimeout(this.idleTimer);
     clearTimeout(this.hardTimer);
     const said = cleanSpoken(this.teacher);
-    if (said && this.voiced) this.ev.onTeacher(said); // what was heard of the cut answer
+    if (said && this.voiced) this.teacherSaid(said); // what was heard of the cut answer
     this.refath = this.fathPending && !this.voiced; // asked, not heard: asked again if the reciter still waits
     this.silentAtDrop = this.seg.silentMs;
     this.droppedAt = Date.now();
@@ -628,7 +637,7 @@ export class RecitationSession {
       clearTimeout(this.idleTimer);
       clearTimeout(this.hardTimer);
       const said = cleanSpoken(this.teacher);
-      if (said && this.voiced) this.ev.onTeacher(said);
+      if (said && this.voiced) this.teacherSaid(said);
       this.teacher = '';
       this.voiced = this.muted = this.genHadAudio = this.fathPending = this.afterTool = false;
       this.pending = [];
@@ -711,8 +720,20 @@ export class RecitationSession {
   }
 
   private finishYou() {
-    if (this.you) this.ev.onYou(this.you, true, this.youInMushaf());
+    if (this.you) {
+      this.ev.onYou(this.you, true, this.youInMushaf());
+      this.lastAsked = this.you;
+      if (STANDING.test(plain(this.you)) && namesAnEnd(this.you)) this.standing = this.you; // «في كل مرة آيتين»
+      const first = this.tracker.ayahAt(this.youFrom);
+      const end = this.tracker.ayahAt(this.tracker.at() - 1);
+      if (first && end && end.s === first.s && this.tracker.at() > this.youFrom)
+        this.lastRead = readRunAfter(this.lastRead, first.s, first.a, end.a);
+    }
     this.you = '';
+  }
+
+  private teacherSaid(said: string) {
+    this.ev.onTeacher(said, this.tracker.asPrinted(said));
   }
 
   /** The stretch as printed in the mushaf, when it read right at the tracker's place (user, 2026-10-30: what I say
@@ -797,7 +818,7 @@ export class RecitationSession {
         if (!this.praying && TAKBIR.test(said))
           this.setPraying(true, '(ملاحظة آلية من التطبيق: كبّر تكبيرة الإحرام، فهو الآن في الصلاة. طبّق قواعد الصلاة، ولا تقل شيئاً الآن.)');
         else if (this.praying && TASLIM.test(said))
-          this.setPraying(false, '(ملاحظة آلية من التطبيق: سلّم المصلي وانتهت صلاته.)');
+          this.setPraying(false, '(ملاحظة آلية من التطبيق: سلّم المصلي وانتهت صلاته. اسكت ولا تقل شيئاً، واسمعه إن كلّمك.)');
         this.ev.onYou(this.you.trim(), false);
       }
     }
@@ -836,7 +857,7 @@ export class RecitationSession {
       this.ev.onEvent(`gen heard=${this.heard} said=${said.length}${this.afterTool ? ' afterTool' : ''}`);
       this.heard = 0;
       if (this.muted) this.ev.onEvent('muted: ' + said);
-      else if (said) this.ev.onTeacher(said);
+      else if (said) this.teacherSaid(said);
       this.muted = false;
       this.teacher = '';
       this.voiced = false;
@@ -1052,7 +1073,11 @@ export class RecitationSession {
         } else if (c.name === 'prayer_mode') {
           this.setPraying(Boolean(args.on));
         } else if (c.name === 'play_recitation') {
-          const r = await recitationSpan(m, args, this.current?.s); // from_words: found by the client (audio.ts)
+          const run = args.last_read === true || String(args.last_read) === 'true' ? this.lastRead : null;
+          // from_words: found by the client (audio.ts)
+          const r = run
+            ? await recitationSpan(m, { reciter: args.reciter, surah: run.s, from_ayah: run.from, to_ayah: run.to }, run.s)
+            : await recitationSpan(m, args, this.current?.s, `${this.standing} ${this.you || this.lastAsked}`);
           if ('error' in r) response = { error: r.error };
           else {
             this.playMushaf(r.span.url, r.span.start, r.span.end, r.label);

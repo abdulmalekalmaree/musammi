@@ -2,7 +2,7 @@
 // Build: client/node_modules/.bin/esbuild test/tracker_gap.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/gap.mjs
 // Run:   node /tmp/hw/gap.mjs   (from the repo root; exit 1 on a failure)
 import { readFileSync } from 'node:fs';
-import { MushafLocator, PositionTracker, rangeFrom } from '../client/src/live/reference';
+import { MushafLocator, PositionTracker, rangeFrom, readRunAfter } from '../client/src/live/reference';
 import { normalizeTranscript as n } from '../client/src/utils/arabic';
 const quran: any[] = JSON.parse(readFileSync('client/public/riwayat/warsh/quran.json', 'utf8'));
 const words = (s: number, a: number) => n(quran.find((x) => x.s === s && x.a === a).c).split(' ').filter(Boolean);
@@ -107,6 +107,28 @@ fails += +!run('start: a refrain does not place him', 22, 1, [h(3).slice(0, 8)],
   const p = t.printed(0, t.at());
   const ok = p.startsWith('بَلْ قُلُوبُهُمْ') && p.includes(' ٦٤ ') && p.endsWith('أَخَذْنَا');
   console.log(`${ok ? 'OK  ' : 'FAIL'} printed stretch: ${p}`);
+  fails += +!ok;
+}
+{
+  const t = new PositionTracker();
+  t.setRange(rangeFrom(quran, 23, 1));
+  const show = (label: string, said: string, want: string | undefined) => {
+    const got = t.asPrinted(said);
+    const ok = want === undefined ? got === undefined : !!got?.includes(want);
+    console.log(`${ok ? 'OK  ' : 'FAIL'} teacher as printed, ${label}: ${got}`);
+    fails += +!ok;
+  };
+  show('stray Hebrew letter (06:38 line 107)', '…بَل لَّا يَשْعُرُونَ.', 'يَشْعُرُونَۖ');
+  show('wrong vowels, after «أعد» (06:38 line 68)', 'أَعِدْ: المُهْلِكِينَ.', 'أعِد: ');
+  show('talk stays as said', 'أحسنت، بارك الله فيك', undefined);
+  show('«أعد» alone stays', 'أعِد.', undefined);
+  let run = readRunAfter(null, 23, 50, 52);
+  run = readRunAfter(run, 23, 53, 55);
+  run = readRunAfter(run, 23, 51, 52); // a repetition
+  const kept = run.from === 50 && run.to === 55;
+  const moved = readRunAfter(run, 23, 90, 91);
+  const ok = kept && moved.from === 90 && moved.to === 91 && readRunAfter(moved, 24, 1, 2).s === 24;
+  console.log(`${ok ? 'OK  ' : 'FAIL'} last run: ${JSON.stringify([run, moved])}`);
   fails += +!ok;
 }
 console.log(fails ? `${fails} failing` : 'all ok');

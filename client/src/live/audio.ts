@@ -3,6 +3,7 @@
 import type { RiwayaKey } from './riwayat';
 import type { Ayah, HafsDiffs, SurahInfo } from './reference';
 import { bestHits, findPhrase } from './phrase';
+import { normalizeArabic } from '../utils/arabic';
 
 const CDN = 'https://cdn.mp3quran.net/audio/';
 const TIMING = 'https://www.mp3quran.net/api/v3/ayat_timing';
@@ -204,6 +205,13 @@ export interface RecitationArgs {
   reciter?: string;
 }
 
+/** Did he name an end? If not, one ayah is played, whatever range the model chose (the mic is shut while it plays). A surah or a portion of it, «إلى آخر…», «إلى قوله…», or a number of ayat. The range the model
+ *  fills in by itself otherwise runs to the surah's end (2026-10-30: «شغل الآية التي وقفت عندها» → 23:72–119). */
+export function namesAnEnd(said: string): boolean {
+  return /[\d\u0660-\u0669]/.test(said)
+    || /سوره|كامل|حزب|جزء|ثمن|ربع|صفحه|(الي|حتي) (اخر|نهايه|الايه|ايه|قوله|اثن|ثلاث|اربع|خمس|ست|سبع|ثمان|تسع|عشر|مئه|مائه)|ايتين|(ثلاث|اربع|خمس|ست|سبع|ثمان|ثماني|تسع|عشر|عشرين|ثلاثين) (ايات|ايه)/.test(normalizeArabic(said));
+}
+
 const LETTERS = /[ء-يٱ-ۓ]/;
 const printedWords = (x: Ayah) => x.t.split(/\s+/).filter((t) => LETTERS.test(t)).map((t) => t.replace(/[ۖ-ۛ]/g, ''));
 
@@ -215,12 +223,19 @@ export async function recitationSpan(
   m: { key: RiwayaKey; quran: Ayah[]; diffs: HafsDiffs; surahs: SurahInfo[] },
   args: RecitationArgs,
   surahNow?: number,
+  said?: string, // what he asked in, when the end of the range should be checked against it
 ): Promise<{ span: Span; label: string; note: string } | { error: string }> {
   const nameOf = (s: number) => m.surahs.find((x) => x.no === s)?.name_ar ?? String(s);
   let s = Number(args.surah) || surahNow || 1;
   const knownSurah = !!(Number(args.surah) || surahNow);
   const fromAyah = Number(args.from_ayah) || 0;
   const toAyah = Number(args.to_ayah) || 0;
+  let shortened = 0;
+  const upTo = (first: number) => {
+    if (said === undefined || toAyah <= first || namesAnEnd(said)) return toAyah;
+    return (shortened = first);
+  };
+  const shortNote = () => (shortened ? `لم يذكر أين يقف، فتُتلى الآية ${shortened} وحدها، فلا تزد عليها إلا إن طلب. ` : '');
   const phrase = String(args.from_words ?? '').trim();
   let from: WordPlace;
   let note = '';
@@ -249,9 +264,10 @@ export async function recitationSpan(
   } else {
     // whole ayat, as before
     const a = fromAyah || 1;
-    const span = await ayahSpan(m.key, s, a, toAyah || a, args.reciter);
+    const last = upTo(a);
+    const span = await ayahSpan(m.key, s, a, last || a, args.reciter);
     if ('error' in span) return span;
-    return { span, label: `${span.reciter} · سورة ${nameOf(s)} ${a}${toAyah > a ? '–' + toAyah : ''}`, note };
+    return { span, label: `${span.reciter} · سورة ${nameOf(s)} ${a}${last > a ? '–' + last : ''}`, note: note + shortNote() };
   }
   let to: WordPlace | undefined;
   const endPhrase = String(args.to_words ?? '').trim();
@@ -261,7 +277,7 @@ export async function recitationSpan(
       .sort((a, b) => a.last.ayah.id - b.last.ayah.id || a.last.word - b.last.word);
     if (after.length) to = { ayah: after[0].last.ayah.a, word: after[0].last.word };
     else note += `لم أجد «${endPhrase}» بعد موضع البدء، فيُتلى إلى آخر الآية. `;
-  } else if (toAyah > from.ayah) to = { ayah: toAyah };
+  } else if (toAyah > from.ayah) to = { ayah: upTo(from.ayah) };
   const at: StartAt = args.start_at === 'jumla' ? 'jumla' : 'word';
   const span = await phraseSpan(m.key, s, from, to, { reciter: args.reciter, at });
   if ('error' in span) return span;
@@ -271,5 +287,5 @@ export async function recitationSpan(
   if (!span.exact) note += `ليس لهذه السورة توقيت للكلمات في تسجيل ${span.reciter} بعد، فيُتلى من أول الآية ${from.ayah}؛ أخبره بذلك. `;
   else if (k < (from.word ?? 0)) note += `يبدأ من أول الجملة: «${words}…». `;
   const last = to && to.ayah > span.from.ayah ? '–' + to.ayah : '';
-  return { span, label: `${span.reciter} · سورة ${nameOf(s)} ${span.from.ayah}${last} «${words}…»`, note };
+  return { span, label: `${span.reciter} · سورة ${nameOf(s)} ${span.from.ayah}${last} «${words}…»`, note: note + shortNote() };
 }

@@ -150,6 +150,18 @@ export function readsLike(quran: Ayah[], anchor: Ayah, target: Ayah): boolean {
 /** The input transcription leans to Hafs: at a farsh word its Hafs form also counts as reaching that word. */
 const simWord = (w: string, x: { w: string; h?: string }) => (x.h ? Math.max(sim(w, x.w), sim(w, x.h)) : sim(w, x.w));
 
+/** The ayat he read last in one run (play_recitation's last_read). */
+export interface ReadRun {
+  s: number;
+  from: number;
+  to: number;
+}
+
+/** A stretch of ayat from..to joins the run when it starts inside it or right after it (a repetition stays inside). */
+export function readRunAfter(run: ReadRun | null, s: number, from: number, to: number): ReadRun {
+  return run && run.s === s && from >= run.from && from <= run.to + 1 ? { ...run, to: Math.max(run.to, to) } : { s, from, to };
+}
+
 /** Follows the reciter through the reference range using the live input transcription. */
 export class PositionTracker {
   // idx → index in ayat; t: the word as printed; h: the word as Hafs reads it, where this riwaya differs (farsh)
@@ -414,6 +426,26 @@ export class PositionTracker {
       if (this.words[k + 1]?.idx !== idx) out.push(this.ayat[idx].a.toLocaleString('ar-EG'));
     }
     return out.join(' ');
+  }
+
+  /** The ayah of the word at index k. */
+  ayahAt(k: number): Ayah | undefined {
+    const w = this.words[k];
+    return w && this.ayat[w.idx];
+  }
+
+  /** What the teacher said, when it is the mushaf's words at a place in the range, as printed there, nearest place
+   *  first (the transcript of its voice carries wrong vowels and stray letters: «يَשْعُرُونَ»). */
+  asPrinted(said: string): string | undefined {
+    const ws = normalizeTranscript(said.replace(/[…«»"]/g, ' ')).split(' ').filter(Boolean);
+    const redo = ws[0] === 'اعد' && ws.length > 1;
+    if (redo) ws.shift();
+    if (ws.length < 2 && (ws[0]?.length ?? 0) < 6) return undefined;
+    const last = this.words.length - ws.length;
+    const places = Array.from({ length: Math.max(0, last + 1) }, (_, k) => k).sort((a, b) => Math.abs(a - this.ptr) - Math.abs(b - this.ptr));
+    const k = places.find((p) => ws.every((w, i) => simWord(w, this.words[p + i]) >= 0.8));
+    if (k === undefined) return undefined;
+    return (redo ? 'أعِد: ' : '') + this.printed(k, k + ws.length);
   }
 
   /** Words left in the current ayah (the transcript often drops the last word of a stretch). */

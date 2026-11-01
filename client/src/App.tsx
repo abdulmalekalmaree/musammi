@@ -5,9 +5,11 @@ import { loadRiwaya, setRiwaya, type SurahMeta } from './services/quranData';
 import { generateTestExam, type TestQuestion } from './services/testGenerator';
 import { loadGeminiKey, saveGeminiKey, tokenWithOwnKey } from './services/geminiKey';
 import { KeySheet } from './KeySheet';
+import { normalizeTranscript } from './utils/arabic';
 
 // m: the stretch as printed in the mushaf (read right): shown instead of the transcript, which is still saved
-type Line = { id: number; who: 'you' | 'teacher'; text: string; live?: boolean; m?: string };
+// gone: taken off the screen, still saved
+type Line = { id: number; who: 'you' | 'teacher'; text: string; live?: boolean; m?: string; gone?: boolean };
 // at: when the session started (its id: every save of it goes under it); end: when this copy of it was taken
 type Past = { at: number; end?: number; riwaya?: RiwayaKey; where?: { s: number; a: number }[]; lines: { who: 'you' | 'teacher'; text: string; m?: string }[]; events?: string[] };
 
@@ -18,6 +20,7 @@ const RIWAYA_KEY = 'hifz_warsh_riwaya';
 const PLACE_KEY = 'hifz_warsh_last_place'; // where the last session stopped
 const RESUME_MS = 15 * 60 * 1000; // a session started this soon after goes on from there
 const SHOWN_LINES = 60; // on screen; the whole session is kept and saved
+const MISTAKE_MS = 8000; // a mistake stays this long after «أعد», so that he sees what he said (user, 2026-10-30)
 const KEPT_LINES = 120; // per session in this phone's history (localStorage is ~5 MB)
 const KEEPALIVE_MAX = 60_000; // a keepalive request body must stay under 64 KB
 const SAVE_EVERY = 60_000; // a running session is saved this often (when something changed), so a killed app loses little
@@ -54,6 +57,29 @@ function takeAccessKey(): string | null {
   if (key) document.querySelector('link[rel=manifest]')?.setAttribute('href', '/manifest.json?k=' + encodeURIComponent(key));
   return key;
 }
+
+/** What is on screen: mistakes gone, the stretches read right on either side of one are one running text again. */
+function shownLines(lines: Line[]): Line[] {
+  const out: Line[] = [];
+  for (const l of lines) {
+    if (l.gone) continue;
+    const last = out[out.length - 1];
+    if (l.who === 'you' && l.m && last?.who === 'you' && last.m) out[out.length - 1] = { ...last, m: last.m + ' ' + l.m };
+    else out.push(l);
+  }
+  return out;
+}
+
+/** «أعد» number id leaves the screen, with the mistake it answered (the stretches before it not read right). */
+function withoutMistake(lines: Line[], id: number): Line[] {
+  const at = lines.findIndex((l) => l.id === id);
+  if (at < 0) return lines;
+  let first = at;
+  while (first > 0 && !lines[first - 1].m && !lines[first - 1].live && (lines[first - 1].who === 'you' || isRedo(lines[first - 1].text))) first--;
+  return lines.map((l, i) => (i >= first && i <= at ? { ...l, gone: true } : l));
+}
+
+const isRedo = (text: string) => normalizeTranscript(text).split(' ').every((w) => w === 'اعد');
 
 let surahNames: SurahMeta[] = [];
 const nameOf = (s: number) => surahNames.find((x) => x.no === s)?.name_ar ?? String(s);
@@ -287,12 +313,14 @@ export const App: React.FC = () => {
     });
   }
 
-  function addTeacher(text: string) {
+  function addTeacher(text: string, m?: string) {
+    const id = ++lineId.current;
     setLines((prev) => {
       // close any live line of mine before the teacher speaks
       const closed = prev.map((l) => (l.live ? { ...l, live: false } : l));
-      return [...closed, { id: ++lineId.current, who: 'teacher' as const, text }];
+      return [...closed, { id, who: 'teacher' as const, text, m }];
     });
+    if (isRedo(text)) setTimeout(() => setLines((prev) => withoutMistake(prev, id)), MISTAKE_MS);
   }
 
   async function start(auto = false) {
@@ -474,7 +502,7 @@ export const App: React.FC = () => {
 
         {lines.length > 0 ? (
           <div className="captions" ref={captions} aria-live="polite">
-            {lines.slice(-SHOWN_LINES).map((l) => (
+            {shownLines(lines).slice(-SHOWN_LINES).map((l) => (
               <p key={l.id} className={`line ${l.who} ${l.live ? 'live' : ''} ${l.m ? 'mushaf' : ''}`}>{l.m ?? l.text}</p>
             ))}
           </div>

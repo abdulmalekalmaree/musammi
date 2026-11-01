@@ -112,6 +112,29 @@ const run = async () => {
   check('tool: plain ayat as before', 'span' in r && r.span.start === 1.5 && r.span.end === 4.5, r);
   r = await recitationSpan(m, { surah: 67, from_ayah: 9, from_words: 'وجعلناها رجوما للشياطين' });
   check('tool: wrong ayah given → found in the surah, said', 'span' in r && r.note.includes('الآية 5'), r);
+  // what he said on 2026-10-30, with the range the model chose
+  r = await recitationSpan(m, { surah: 23, from_ayah: 72, to_ayah: 119 }, 23, 'شغل الايه التي وقفت عندها');
+  check('range: no end named → one ayah, said', 'span' in r && r.note.includes('الآية 72') && r.label.endsWith(' 72'), 'label' in r ? r.label : r);
+  r = await recitationSpan(m, { surah: 23, from_ayah: 65, to_ayah: 119 }, 23, 'واصل واصل، شغلي من قوله تعالى حتى اذا اخذنا مترفيهم بالعذاب');
+  check('range: «حتى» of the verse names no end', 'span' in r && r.label.endsWith(' 65'), 'label' in r ? r.label : r);
+  r = await recitationSpan(m, { surah: 2, from_ayah: 123, to_ayah: 144 }, 2, 'شغل من قوله تعالى واذ ابتلى ابراهيم ربه');
+  check('range: from a place, no end → one ayah', 'span' in r && r.label.endsWith(' 123'), 'label' in r ? r.label : r);
+  r = await recitationSpan(m, { surah: 23, from_ayah: 1, to_ayah: 118 }, 23, 'شغل سورة المؤمنون');
+  check('range: the whole surah stays whole', 'span' in r && !r.note && r.label.endsWith('1–118'), 'label' in r ? r.label : r);
+  r = await recitationSpan(m, { surah: 23, from_ayah: 76, to_ayah: 110 }, 23, 'شغل الى اخر السورة');
+  check('range: «إلى آخر…» stays', 'span' in r && !r.note, r);
+  r = await recitationSpan(m, { surah: 23, from_ayah: 76, to_ayah: 90 }, 23, 'شغل عشرين آية');
+  check('range: a number of ayat stays', 'span' in r && !r.note, r);
+  r = await recitationSpan(m, { surah: 67, from_ayah: 2, to_ayah: 4 }, 67, 'شغل هذه');
+  check('range: a short one too', 'span' in r && r.label.endsWith(' 2'), 'label' in r ? r.label : r);
+  r = await recitationSpan(m, { surah: 10, from_ayah: 3, to_ayah: 4 }, 10, 'انا اريد ان تشغل في كل مرة ايتين فقط من سورة يونس. اكمل');
+  check('range: a standing request holds', 'span' in r && !r.note && r.label.endsWith('3–4'), 'label' in r ? r.label : r);
+  r = await recitationSpan(m, { surah: 23, from_ayah: 65, to_ayah: 70, from_words: 'حتى اذا اخذنا مترفيهم' }, 23, 'شغل من قوله حتى اذا اخذنا مترفيهم');
+  check('range: from words, no end → that ayah', 'span' in r && r.span.end > r.span.start && !r.label.includes('–'), 'label' in r ? r.label : r);
+  r = await recitationSpan(m, { surah: 23, from_ayah: 5, to_ayah: 8 }, 23, 'شغل من خمسه الى ثمانيه');
+  check('range: an end said in words stays', 'span' in r && !r.note, r);
+  r = await recitationSpan(m, { surah: 23, from_ayah: 50, to_ayah: 95 }, 23);
+  check('range: last_read is not cut', 'span' in r && !r.note, r);
 };
 run().then(() => {
   console.log(fails ? `${fails} failing` : 'all ok');
