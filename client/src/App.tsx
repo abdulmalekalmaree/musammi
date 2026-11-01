@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { RecitationSession, type MushafData, type Place, type SessionState, type ShownCard, type VoiceLink } from './live/session';
 import { RIWAYAT, riwayaOf, type RiwayaKey } from './live/riwayat';
+import { recordMic } from './live/recorder';
 import { loadRiwaya, setRiwaya, type SurahMeta } from './services/quranData';
 import { generateTestExam, type TestQuestion } from './services/testGenerator';
-import { loadGeminiKey, saveGeminiKey, tokenWithOwnKey } from './services/geminiKey';
+import { listenTokenWithOwnKey, loadGeminiKey, saveGeminiKey, tokenWithOwnKey } from './services/geminiKey';
 import { KeySheet } from './KeySheet';
 import { normalizeTranscript } from './utils/arabic';
 
@@ -245,6 +246,18 @@ export const App: React.FC = () => {
     return { token: data.token as string, model: data.model as string };
   }
 
+  async function getListenToken() {
+    if (geminiKey) return listenTokenWithOwnKey(geminiKey);
+    const res = await fetch('/api/live/token', {
+      method: 'POST',
+      headers: { ...authed(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ listen: true }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'تعذّر الاستماع');
+    return { token: data.token as string, model: data.model as string };
+  }
+
   async function tafsir(hafsId: number, book?: string) {
     const q = new URLSearchParams({ hafs: String(hafsId), book: book ?? 'ibn_juzay' });
     const res = await fetch('/api/tafsir?' + q, { headers: authed(), signal: AbortSignal.timeout(15000) });
@@ -341,9 +354,15 @@ export const App: React.FC = () => {
       where.current = [];
       events.current = [];
       exam.current = { key: '', queue: [], n: 0 };
-      startedAt.current = Date.now();
+      const at = (startedAt.current = Date.now());
+      const onEvent = (what: string) => {
+        const t = Math.round((Date.now() - startedAt.current) / 1000);
+        events.current.push(`${t}s ${what}`);
+        if (events.current.length > 20000) events.current.splice(0, 1000);
+      };
+      const record = accessKey ? (stream: MediaStream) => recordMic(stream, at, accessKey, onEvent) : undefined;
       s = new RecitationSession(
-        { getToken, mushaf, switchRiwaya, fromHafs, pastSessions: () => pastSessionsText(loadHistory().filter((p) => p.at !== startedAt.current)), tafsir, library, nextExamQuestion, resume: lastPlace() },
+        { getToken, getListenToken, mushaf, switchRiwaya, fromHafs, pastSessions: () => pastSessionsText(loadHistory().filter((p) => p.at !== startedAt.current)), tafsir, library, nextExamQuestion, resume: lastPlace(), record },
         {
           onState: (st, detail) => {
             if (session.current !== s) return; // replaced by a newer start(), or already stopped
@@ -368,11 +387,7 @@ export const App: React.FC = () => {
             setVeil(true);
           },
           onMushafAudio: setMushaf,
-          onEvent: (what) => {
-            const t = Math.round((Date.now() - startedAt.current) / 1000);
-            events.current.push(`${t}s ${what}`);
-            if (events.current.length > 20000) events.current.splice(0, 1000);
-          },
+          onEvent,
           onReciting: (w) => {
             where.current = [...where.current.filter((x) => x.s !== w.s), w];
           },

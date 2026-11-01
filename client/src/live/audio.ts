@@ -224,7 +224,8 @@ export async function recitationSpan(
   args: RecitationArgs,
   surahNow?: number,
   said?: string, // what he asked in, when the end of the range should be checked against it
-): Promise<{ span: Span; label: string; note: string } | { error: string }> {
+): Promise<{ span: Span; label: string; note: string; ayat: Ayah[] } | { error: string }> {
+  const played = (s: number, from: number, to: number) => m.quran.filter((x) => x.s === s && x.a >= from && x.a <= to);
   const nameOf = (s: number) => m.surahs.find((x) => x.no === s)?.name_ar ?? String(s);
   let s = Number(args.surah) || surahNow || 1;
   const knownSurah = !!(Number(args.surah) || surahNow);
@@ -267,7 +268,7 @@ export async function recitationSpan(
     const last = upTo(a);
     const span = await ayahSpan(m.key, s, a, last || a, args.reciter);
     if ('error' in span) return span;
-    return { span, label: `${span.reciter} · سورة ${nameOf(s)} ${a}${last > a ? '–' + last : ''}`, note: note + shortNote() };
+    return { span, label: `${span.reciter} · سورة ${nameOf(s)} ${a}${last > a ? '–' + last : ''}`, note: note + shortNote(), ayat: played(s, a, span.end === Infinity ? Infinity : last || a) };
   }
   let to: WordPlace | undefined;
   const endPhrase = String(args.to_words ?? '').trim();
@@ -287,5 +288,5 @@ export async function recitationSpan(
   if (!span.exact) note += `ليس لهذه السورة توقيت للكلمات في تسجيل ${span.reciter} بعد، فيُتلى من أول الآية ${from.ayah}؛ أخبره بذلك. `;
   else if (k < (from.word ?? 0)) note += `يبدأ من أول الجملة: «${words}…». `;
   const last = to && to.ayah > span.from.ayah ? '–' + to.ayah : '';
-  return { span, label: `${span.reciter} · سورة ${nameOf(s)} ${span.from.ayah}${last} «${words}…»`, note: note + shortNote() };
+  return { span, label: `${span.reciter} · سورة ${nameOf(s)} ${span.from.ayah}${last} «${words}…»`, note: note + shortNote(), ayat: played(s, span.from.ayah, to?.ayah ?? span.from.ayah) };
 }

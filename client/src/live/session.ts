@@ -24,6 +24,7 @@ import { normalizeTranscript } from '../utils/arabic';
 import { libraryNote, riwayaBrief } from './prompt';
 import { namesAnEnd, recitationSpan } from './audio';
 import { riwayaOf, type RiwayaKey } from './riwayat';
+import { frameLevel, holdsStopWord, StopListener } from './stopword';
 
 /** The mushaf of one riwaya, as the session needs it. */
 export interface MushafData {
@@ -55,12 +56,13 @@ export interface SessionEvents {
   onCard: (card: ShownCard) => void;
   onReciting: (where: { s: number; a: number }) => void;
   onPrayer: (on: boolean) => void;
-  onMushafAudio: (label: string | null) => void; // the recorded mushaf is playing (tap stops it)
+  onMushafAudio: (label: string | null) => void; // the recorded mushaf is playing (a tap or «حسبك» stops it)
   onEvent: (what: string) => void; // kept with the saved session, to see later why a session stopped
 }
 
 export interface SessionDeps {
   getToken: (resumeHandle: string | null, riwaya: RiwayaKey) => Promise<{ token: string; model: string }>;
+  getListenToken: () => Promise<{ token: string; model: string }>; // stopword.ts
   mushaf: MushafData;
   switchRiwaya: (key: RiwayaKey) => Promise<MushafData>; // loads it and updates the screen
   fromHafs: (surah: number, ayah: number) => Promise<{ s: number; a: number } | null>; // Kufi number → this riwaya
@@ -69,6 +71,7 @@ export interface SessionDeps {
   library: (book: string, query: string) => Promise<Record<string, unknown>>;
   nextExamQuestion: (opts: { surah?: number; juz?: number }) => Promise<{ n: number; title: string; cue: string; question: string; expected: string; ayat: { s: number; a: number }[] }>;
   resume?: Place & { ago: number }; // the last session stopped here a few minutes ago (ago: minutes)
+  record?: (stream: MediaStream) => () => void; // keeps the session's audio (recorder.ts, the owner only); returns its stop
 }
 
 /** Where the reciter is: the ayah, and how many of its words he has recited. */
@@ -127,6 +130,8 @@ const STALLED_BYTES = 90_000; // ~2 s of audio in the socket's queue...
 const STALLED_MS = 1000; // ...for this long (a burst of held audio passes through the queue in a moment)
 const VOICE_GAIN = 0.8;
 const SOFT_GAIN = 0.45; // «أعِد»، «أحسنت»: a quiet word over the recitation
+const ECHO_AFTER_S = 5; // his transcript comes when the stretch closes, so its reply can start this long after the audio ended
+const ECHO_SHARE = 0.85; // of the words heard, so many are the teacher's own (not 4 of 5: «جزاك الله خيرا يا شيخ» was his)
 
 // The model sometimes "says" placeholders instead of staying silent: <no speech>, {pause}, *صمت تام*, <!-- … -->, ___
 // Said over the teacher's answer without asking it to stop.
@@ -139,6 +144,16 @@ export function cleanSpoken(text: string): string {
     .replace(/\s+/g, ' ')
     .trim();
   return ARABIC.test(t) ? t : '';
+}
+
+const echoWords = (text: string) =>
+  normalizeTranscript(cleanSpoken(text).replace(/["«»()﴿﴾]/g, ' ')).split(' ').filter((w) => w.length >= 2);
+
+/** `heard` is `said` coming back: three words or more (fewer tell nothing), nearly all of them the teacher's. */
+export function isOwnEcho(heard: string, said: string): boolean {
+  const words = echoWords(heard);
+  const own = new Set(echoWords(said));
+  return words.length >= 3 && words.filter((w) => own.has(w)).length / words.length >= ECHO_SHARE;
 }
 
 const WORKLET = `
@@ -176,13 +191,15 @@ export class RecitationSession {
   private micCtx: AudioContext | null = null;
   private outCtx: AudioContext | null = null;
   private stream: MediaStream | null = null;
+  private stopRecording: (() => void) | null = null;
   private playing: AudioBufferSourceNode[] = [];
   private playEnd = 0;
   // The teacher's voice comes back through the phone's echo canceller (up to 0.07 RMS with nobody speaking, against
   // a 0.012 voice threshold): counted as the reciter, it stopped long answers and made the model answer its own echo.
-  // The transcription never turned that echo into words, so while a long answer plays only transcribed words of the
-  // reciter stop it (sessions 2026-10-28 11:19, 11:23).
-  private spoken: { text: string; t0: number } | null = null; // the answer playing: how much of it was heard
+  // So while a long answer plays only transcribed words of the reciter stop it (sessions 2026-10-28 11:19, 11:23). The
+  // mic stays open for that, so the echo can still come back as his words (2026-10-30 06:38, 2026-11-01 08:36): the
+  // reply to it is not played (ownEcho).
+  private spoken: { text: string; t0: number } | null = null; // the last answer: how much of it was heard
   private noteOnReopen = '';
   private wakeLock: { release: () => Promise<void> } | null = null;
 
@@ -240,6 +257,8 @@ export class RecitationSession {
   private micMax = 0; // loudest frame in the last 30 s, and frames counted (diagnostics: is the mic alive?)
   private micFrames = 0;
   private heard = 0; // transcript characters of the current stretch (diagnostics)
+  private heardText = ''; // the transcript since the last generation, and the tracker when it began
+  private heardFrom = 0;
   private muted = false; // in salat: this turn is not a fath (a stray remark), so it is not played
   private current: { s: number; a: number } | null = null;
   // A quick restart goes on from the ayah the last session stopped in: until he moves on from it, opening a similar
@@ -277,6 +296,7 @@ export class RecitationSession {
     tap.port.onmessage = (e: MessageEvent<Float32Array>) => this.onMic(e.data);
     this.micCtx.createMediaStreamSource(this.stream).connect(tap);
     this.stream.getAudioTracks()[0]?.addEventListener('ended', () => this.ev.onEvent('mic-ended'));
+    this.stopRecording = this.deps.record?.(this.stream) ?? null;
     document.addEventListener('visibilitychange', this.onVisible);
     await this.keepScreenOn();
     this.resume();
@@ -348,6 +368,8 @@ export class RecitationSession {
     }
     this.ws = null;
     this.stopPlayback();
+    this.stopRecording?.();
+    this.stopRecording = null;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.micCtx?.close();
     this.outCtx?.close();
@@ -660,7 +682,10 @@ export class RecitationSession {
       this.handOver(true);
     }
     // The recorded mushaf is playing: its sound must not reach the teacher as recitation.
-    if (this.mushafAudio) return;
+    if (this.mushafAudio) {
+      this.stopListener?.feed(data, frameLevel(pcm));
+      return;
+    }
 
     if (!this.ready || this.closing) {
       this.held.push(data);
@@ -829,6 +854,7 @@ export class RecitationSession {
           this.youFrom = this.tracker.at();
           this.youMatched = this.tracker.matched;
         }
+        if (!this.heardText) this.heardFrom = this.tracker.matched;
         if (this.tracker.feed(t + ' ')) {
           this.lastRecitedAt = Date.now();
           this.reciting = true;
@@ -847,6 +873,7 @@ export class RecitationSession {
         }
         this.you += t;
         this.heard += t.length;
+        this.heardText += t;
         // he is speaking (reciting where the tracker cannot follow yet counts too: 2026-10-30 07:15 the session
         // ended «after 3 minutes without recitation» while he recited 23:52–62 from a place opened at 23:81)
         if (plain(this.you).trim().split(/\s+/).length >= 3) this.lastActiveAt = Date.now();
@@ -878,6 +905,11 @@ export class RecitationSession {
         this.turnGain.gain.setTargetAtTime(VOICE_GAIN, this.outCtx.currentTime, 0.3);
       const first = normalizeTranscript(cleanSpoken(this.teacher)).split(' ')[0];
       const again = first?.startsWith('اعد');
+      if (!this.voiced && !this.muted && first && this.ownEcho()) {
+        this.ev.onEvent('echo: ' + this.heardText.trim());
+        this.muted = true;
+        this.pending = [];
+      }
       if (!this.voiced && !this.muted && first && (this.praying ? (again ? this.stretchWasRight() : !this.tracker.isNear(first)) : again && this.breathNotSlip())) {
         this.muted = true;
         this.pending = [];
@@ -898,6 +930,7 @@ export class RecitationSession {
       const said = cleanSpoken(this.teacher);
       this.ev.onEvent(`gen heard=${this.heard} said=${said.length}${this.afterTool ? ' afterTool' : ''}`);
       this.heard = 0;
+      this.heardText = '';
       if (this.muted) this.ev.onEvent('muted: ' + said);
       else if (said) this.teacherSaid(said);
       this.muted = false;
@@ -1122,7 +1155,7 @@ export class RecitationSession {
             : await recitationSpan(m, args, this.current?.s, `${this.standing} ${this.you || this.lastAsked}`);
           if ('error' in r) response = { error: r.error };
           else {
-            this.playMushaf(r.span.url, r.span.start, r.span.end, r.label);
+            this.playMushaf(r.span.url, r.span.start, r.span.end, r.label, !holdsStopWord(r.ayat));
             const missing = r.span.missing ? `ليس في التطبيق تسجيل لـ«${args.reciter}» برواية ${riwayaOf(m.key).short}، فأخبره بذلك. ` : '';
             response = { result: `${missing}${r.note}يُتلى الآن بصوت ${r.span.reciter} برواية ${riwayaOf(m.key).short}. اسكت حتى ينتهي.` };
           }
@@ -1171,9 +1204,10 @@ export class RecitationSession {
   }
 
   private mushafAudio: HTMLAudioElement | null = null;
+  private stopListener: StopListener | null = null;
 
   /** The recorded mushaf, through the same output as the teacher's voice (so one volume controls both). */
-  private playMushaf(url: string, start: number, end: number, label: string) {
+  private playMushaf(url: string, start: number, end: number, label: string, listen: boolean) {
     this.stopMushaf();
     const ctx = this.outCtx;
     if (!ctx) return;
@@ -1182,6 +1216,7 @@ export class RecitationSession {
     el.src = url + (end < Infinity ? `#t=${start},${end}` : start ? `#t=${start}` : '');
     ctx.createMediaElementSource(el).connect(ctx.destination);
     this.mushafAudio = el;
+    if (listen) this.stopListener = new StopListener(this.deps.getListenToken, () => this.stoppedByWord(), (what) => this.ev.onEvent(what));
     this.ev.onMushafAudio(label);
     this.ev.onEvent('mushaf ' + label);
     const done = () => this.mushafAudio === el && this.stopMushaf();
@@ -1192,10 +1227,17 @@ export class RecitationSession {
     el.play().catch(done);
   }
 
+  private stoppedByWord() {
+    this.ev.onEvent('stopped by «حسبك»');
+    this.stopMushaf();
+  }
+
   stopMushaf() {
     const el = this.mushafAudio;
     if (!el) return;
     this.mushafAudio = null;
+    this.stopListener?.close();
+    this.stopListener = null;
     el.pause();
     el.removeAttribute('src');
     this.ev.onMushafAudio(null);
@@ -1231,6 +1273,15 @@ export class RecitationSession {
   private longAnswer(): boolean {
     const now = this.outCtx?.currentTime ?? 0;
     return !!this.spoken && this.playEnd - this.spoken.t0 > 1.5 && now < this.playEnd + 0.3;
+  }
+
+  /** What came in since the last generation is the teacher's last answer coming back through the mic: the model must
+   *  not answer it as his words. Recitation that follows the mushaf is never this (he repeats a fath). */
+  private ownEcho(): boolean {
+    const ctx = this.outCtx;
+    const s = this.spoken;
+    if (!ctx || !s || ctx.currentTime > this.playEnd + ECHO_AFTER_S || !isOwnEcho(this.heardText, s.text)) return false;
+    return (this.tracker.matched - this.heardFrom) * 2 < echoWords(this.heardText).length;
   }
 
   /** Transcribed words of the reciter over the answer: not the teacher's own words coming back, not «طيب»/«نعم». */

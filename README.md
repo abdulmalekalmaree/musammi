@@ -108,7 +108,7 @@ the token call it:
 | Token minted by | the Worker, with the owner's `GEMINI_API_KEY` | your browser, with your key, straight at Google |
 | Gemini quota | the owner's | yours (free tier works) |
 | Tafsir and library | Ibn Juzay + the laptop's Shamela books | Ibn Juzay |
-| Sessions saved | phone + Cloudflare KV | your phone only |
+| Sessions saved | phone + Cloudflare KV, audio in R2 | your phone only, no audio |
 
 ### One live turn
 
@@ -153,9 +153,9 @@ sequenceDiagram
 <details>
 <summary><b>Recitation is not speech.</b> Voice activity detection, transcription and the model all lean on everyday speech.</summary>
 
-- **Manual turns** ([`pauses.ts`](client/src/live/pauses.ts)): an adaptive noise floor, a turn cut at a 0.5 s pause while
+- **Manual turns** ([`pauses.ts`](client/src/live/pauses.ts)): an adaptive noise floor, a turn cut at a 0.3 s pause while
   reciting and at 1.3 s while talking, so a question is not cut mid-sentence. Long continuous recitation is
-  cut at the next short dip after 3 s, so «أعِد» never comes late.
+  cut at the next short dip after 1.5 s, so «أعِد» never comes late.
 - **Turn-taking that never cancels an answer** ([`session.ts`](client/src/live/session.ts)): the next `activityStart`
   waits for `generationComplete`, or 1.5 s of silence, or a 5 s hard timer. Audio recorded meanwhile is held and
   flushed. The turn is never reopened while a tool runs.
@@ -257,9 +257,10 @@ client/                 the app (React 19, Vite): one screen, one ink dot
   src/live/prompt.ts      the teacher's instructions and tools (one source for every token)
   src/live/token.ts       the ephemeral token, minted by the Worker or by the browser
   src/live/riwayat.ts     the eight riwayat; src/live/audio.ts the recorded reciters
+  src/live/stopword.ts    «حسبك» stops a recording; src/live/recorder.ts the owner's session audio
   src/KeySheet.tsx        bring your own key
   public/riwayat/<key>/   KFGQPC text, fonts and derived data; public/guide.html the Arabic guide
-worker/index.ts         Cloudflare Worker: static app, token for the owner, tafsir, library proxy, sessions
+worker/index.ts         Cloudflare Worker: static app, token for the owner, tafsir, library proxy, sessions, audio
 server/                 the owner's laptop: Shamela library API behind the tunnel
 scripts/                data builders (riwayat, tafsir export), Shamela daemon, forced alignment (on hold)
 skills/                 the teacher's specification, as a Gemini app skill
@@ -269,11 +270,11 @@ test/                   data checks: node test/verify_warsh_logic.js
 
 ## Privacy and terms
 
-- **Your voice** goes from your phone to Google's Gemini Live, nowhere else. On the free tier, Google may have
+- **Your voice** goes from your phone to Google's Gemini Live, nowhere else, and is not recorded. On the free tier, Google may have
   human reviewers read what it receives and use it to improve its products; with billing enabled it does not
   ([Gemini API terms](https://ai.google.dev/gemini-api/terms)). Google requires users to be 18 or older.
 - **Your key** stays in your browser and is sent only to Google.
-- **Your sessions** stay on your phone. Only the owner's own sessions (private link) are saved to the owner's Cloudflare KV.
+- **Your sessions** stay on your phone. Only the owner's own sessions (private link) are saved to the owner's Cloudflare account, with their audio.
 
 ## Status and roadmap
 

@@ -76,7 +76,8 @@ Note these silently for the summary instead.
   the end of one verse to the next. Both are correct. Never treat them as mistakes.
 - When I join, word endings carry their ḥaraka (tanwīn merges into what follows; in Warsh,
   naql across the join: «حَمِيدٌ اَلَمْ» → «حَمِيدُنَلَمْ»). When I stop, the ending is silent.
-  The ending of a word is never a mistake because I joined or stopped.
+  The ending of a word is never a mistake because I joined or stopped. A last letter that fades at a
+  stop or at the end of a breath (the nūn of «يَجْـَٔرُونَ») and that you did not hear clearly is correct.
 
 # In prayer (ṣalāt)
 - I do NOT announce my prayer. If you hear «الله أكبر» (usually followed by al-Fātiḥa),

@@ -40,7 +40,7 @@ export function formatReference(
   riwaya = 'ورش',
 ): string {
   if (!ayat.length) return '';
-  const lines: string[] = [`REFERENCE TEXT (KFGQPC، رواية ${riwaya}) — كل آية مضبوطة برسم مصحف الرواية (منها وحدها تنطق ما تنطقه)، وبعدها ‹الكلمات مجردة› للمقارنة بالتفريغ فقط، فلا تنطقها:`];
+  const lines: string[] = [`REFERENCE TEXT (KFGQPC، رواية ${riwaya}) — كل آية مضبوطة برسم مصحف الرواية (منها وحدها تنطق ما تنطقه)، وبعدها ‹الكلمات مجردة› للمقارنة بالتفريغ فقط، فلا تنطقها؛ وقد تسقط منها الهمزة («يجرون» هي «يَجْـَٔرُونَ»)، فاحكم بالمضبوط:`];
   let cur = -1;
   for (const x of ayat) {
     if (x.s !== cur) {
