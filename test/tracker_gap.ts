@@ -131,5 +131,33 @@ fails += +!run('start: a refrain does not place him', 22, 1, [h(3).slice(0, 8)],
   console.log(`${ok ? 'OK  ' : 'FAIL'} last run: ${JSON.stringify([run, moved])}`);
   fails += +!ok;
 }
+// A stretch read right and stopped for a breath: «أعد» is false there. Each case: the place, the stretches before, the last one.
+{
+  const pause = (label: string, s: number, a: number, before: string[], last: string, right: boolean, end = ' ') => {
+    const t = new PositionTracker();
+    t.setRange(rangeFrom(quran, s, a));
+    for (const c of before) t.feed(c + ' ');
+    const m = t.mark();
+    t.feed(last + end);
+    const ok = t.readRight(m) === right;
+    console.log(`${ok ? 'OK  ' : 'FAIL'} breath: ${label}: right=${t.readRight(m)}`);
+    fails += +!ok;
+  };
+  const w29 = words(29, 46);
+  pause('stops at «بالذي» (29:46, the user 10-29 and 10-30)', 29, 46, [w29.slice(0, 12).join(' ')], 'وقولوا آمنا بالذي', true);
+  pause('breath, then back over the last words (10-29 06:04)', 29, 46, ['ولا تجادلوا اهل الكتاب الا بالتي هي احسن الا'], 'الا بالتي هي احسن الا الذين ظلموا منهم', true);
+  const w = words(2, 281);
+  pause('stops mid-ayah after plain reading', 2, 281, [w.slice(0, 10).join(' ')], w.slice(10, 18).join(' '), true);
+  pause('three words left out inside the stretch', 2, 281, [w.slice(0, 10).join(' ')], [...w.slice(10, 13), ...w.slice(16, 21)].join(' '), false);
+  pause('one word left out', 2, 281, [w.slice(0, 10).join(' ')], [...w.slice(10, 13), ...w.slice(14, 19)].join(' '), false);
+  pause('a word changed', 2, 281, [w.slice(0, 10).join(' ')], [...w.slice(10, 13), 'سبحان', ...w.slice(14, 19)].join(' '), false);
+  pause('two words: too little to tell', 2, 281, [w.slice(0, 10).join(' ')], w.slice(10, 12).join(' '), false);
+  pause('stopped at the end of the ayah: not a breath inside it', 67, 2, [], words(67, 2).join(' '), false);
+  pause('slip into 24:14 from 24:21 (10-31)', 24, 21, [words(24, 21).slice(0, 22).join(' '), 'ولولا فضل الله عليكم ورحمته'], 'في الدنيا والاخره', false);
+  pause('the last word still in feed\'s buffer, right', 2, 281, [w.slice(0, 10).join(' ')], w.slice(10, 15).join(' '), true, '');
+  pause('the last word still in feed\'s buffer, wrong', 2, 281, [w.slice(0, 10).join(' ')], [...w.slice(10, 14), 'سبحان'].join(' '), false, '');
+  pause('«إن الله خبير» then a stop', 40, 44, ['فستذكرون ما اقول لكم وافوض امري الى الله'], 'ان الله خبير', false, '');
+  pause('«خبير» for «بصير» (40:44, 10-31)', 40, 44, ['فستذكرون ما اقول لكم'], 'وافوض امري الى الله ان الله خبير بالعباد', false);
+}
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);

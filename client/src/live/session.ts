@@ -205,6 +205,8 @@ export class RecitationSession {
   // then (the reciter is often already repeating) cancels the fath itself, so the turn waits for it.
   private fathPending = false;
   private stretchMark: { reached: number; matched: number; seen: number; exact: number } | null = null; // the tracker when the stretch closed
+  private lastCut: ReturnType<PositionTracker['mark']> | null = null; // the tracker at the last cut, and at the one before it,
+  private stretchFrom: ReturnType<PositionTracker['mark']> | null = null; // where the stretch just closed began
   private lastTeacherAt = 0;
   private closing = false;
   private held: string[] = [];
@@ -553,7 +555,7 @@ export class RecitationSession {
     this.voiced = this.muted = this.genHadAudio = false;
     this.pending = [];
     this.fathPending = this.afterTool = this.toolPending = false;
-    this.stretchMark = null;
+    this.stretchMark = this.lastCut = this.stretchFrom = null;
     this.finishYou();
     this.closing = true; // hold the mic audio until the new connection is up
   }
@@ -664,6 +666,8 @@ export class RecitationSession {
     }
     if (cut) {
       this.stretchMark = { reached: this.tracker.reached, matched: this.tracker.matched, seen: this.tracker.seen, exact: this.tracker.exact };
+      this.stretchFrom = this.lastCut;
+      this.lastCut = this.tracker.mark();
       this.ev.onEvent(`cut lvl=${this.seg.level.toFixed(3)}`);
       this.send({ realtimeInput: { activityEnd: {} } });
       this.closing = true;
@@ -681,6 +685,12 @@ export class RecitationSession {
     if (!m) return false;
     const seen = this.tracker.seen - m.seen;
     return seen >= 2 && this.tracker.exact - m.exact === seen && this.tracker.midAyah();
+  }
+
+  /** Out of salat: the whole stretch read right and stopped inside an ayah. A «أعد» then is the same false alarm
+   *  (he stopped at «الذي» to breathe, user 2026-10-30). Words left out anywhere in the stretch keep it. */
+  private breathNotSlip(): boolean {
+    return !!this.stretchFrom && this.tracker.readRight(this.stretchFrom);
   }
 
   /** In salat: the reciter stopped or repeated where they stopped (asking for what follows) → the fath. */
@@ -836,7 +846,8 @@ export class RecitationSession {
       if (this.voiced && this.turnGain && this.outCtx && cleanSpoken(this.teacher).split(/\s+/).length > 3)
         this.turnGain.gain.setTargetAtTime(VOICE_GAIN, this.outCtx.currentTime, 0.3);
       const first = normalizeTranscript(cleanSpoken(this.teacher)).split(' ')[0];
-      if (!this.voiced && !this.muted && first && this.praying && (first.startsWith('اعد') ? this.stretchWasRight() : !this.tracker.isNear(first))) {
+      const again = first?.startsWith('اعد');
+      if (!this.voiced && !this.muted && first && (this.praying ? (again ? this.stretchWasRight() : !this.tracker.isNear(first)) : again && this.breathNotSlip())) {
         this.muted = true;
         this.pending = [];
       }

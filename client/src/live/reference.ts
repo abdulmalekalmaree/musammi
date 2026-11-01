@@ -181,6 +181,7 @@ export class PositionTracker {
   reached = 0; // furthest word reached since the range was opened
   seen = 0; // words heard, and those that matched the text (nearly) exactly
   exact = 0;
+  jumps = 0; // moves forward past text: words left out, or a move to another place
 
   /**
    * A whole stretch (the transcript arrives per stretch): where in the range does it fit best? If clearly
@@ -336,6 +337,7 @@ export class PositionTracker {
     const before = this.ptr;
     this.placeStretch(normalizeTranscript(done).split(' ').filter((w) => w.length >= 2));
     if (this.ptr !== before) {
+      this.jumps++;
       this.reached = Math.max(this.reached, this.ptr);
       this.onTrack = true;
       this.wentOn();
@@ -355,8 +357,9 @@ export class PositionTracker {
       }
       if (best >= 0) {
         // exact only in this riwaya's own form: a Hafs form reaches the word but may be a real slip
-        if (sim(w, this.words[best].w) - Math.abs(best - this.ptr) * 0.004 >= 0.88) this.exact++;
+        if (sim(w, this.words[best].w.replace(/ءا/g, 'ا')) - Math.abs(best - this.ptr) * 0.004 >= 0.88) this.exact++; // «ءامنوا» is transcribed «امنوا»
         if (best >= this.ptr && best <= this.ptr + 2) inOrder++;
+        if (best > this.ptr) this.jumps++;
         this.ptr = best + 1;
         this.matched++;
       }
@@ -392,6 +395,19 @@ export class PositionTracker {
   midAyah(): boolean {
     if (!this.ptr || this.ptr >= this.words.length) return false;
     return this.words[this.ptr].idx === this.words[this.ptr - 1].idx;
+  }
+
+  mark() {
+    return { seen: this.seen, exact: this.exact, jumps: this.jumps };
+  }
+
+  /** Since the mark: 3+ words, each as printed, in order with nothing left out (going back over them is a restart), up
+   *  to a stop inside an ayah. The stretch is right, so far: a stop there is a breath. */
+  readRight(m: { seen: number; exact: number; jumps: number }): boolean {
+    const seen = this.seen - m.seen;
+    if (!(seen >= 3 && this.exact - m.exact === seen && this.jumps === m.jumps && this.onTrack && this.midAyah())) return false;
+    const last = normalizeTranscript(this.pending).trim(); // feed keeps a word until it is complete: the stretch's last one
+    return !last || sim(last, this.words[this.ptr].w.replace(/ءا/g, 'ا')) >= 0.88;
   }
 
   /** Is this word in the text around the reciter's place? In salat the teacher may only say those (a fath). */
