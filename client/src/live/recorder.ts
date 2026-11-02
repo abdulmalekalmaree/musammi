@@ -40,6 +40,7 @@ export function recordMic(stream: MediaStream, at: number, accessKey: string, on
           refused = true;
           queue.length = 0;
           onEvent('audio-refused ' + r.status);
+          if (rec.state !== 'inactive') rec.stop();
           break;
         }
         if (!r.ok) throw new Error(String(r.status));
