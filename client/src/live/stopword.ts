@@ -2,9 +2,10 @@
 // only when a turn closes, and the recording must not reach the teacher as recitation. So while a recording plays the
 // mic also goes to a connection of its own on the transcription model, in short windows. Measured 2026-11-01 over the
 // recitation at echo level: the final transcript of a closed window holds the voice in front and leaves the recitation
-// out (34 of 36 tries, median 2.8 s). But the vocabulary it needs (5 of 10 without) also makes it hear the word in the
-// recitation, about every 2.5 min («عليك البلاغ» → «حسبك البلاغ»), so a hit counts only if the mic was louder than the
-// recording: 6 false hits at 1.63× at most; true words 1.7× or more, but for 2 of 27 tries (word over echo at 2:1 or better).
+// out. But the vocabulary it needs (5 of 10 without) also makes it hear the word in the recitation, about every 2.5 min
+// («عليك البلاغ» → «حسبك البلاغ»), so a hit counts only if the mic was louder than the recording: 9 false hits at 1.63× at
+// most. With that check, this code on mixed audio: 28 of 30 tries at echo up to half the voice, median 2.6 s, worst 3.7 s
+// (the 2 lost at ×1.69 and ×1.20); 0 of 6 with the echo as loud as the voice; no false stop in 8 min of recitation alone.
 // What did not work: automatic activity detection (one long utterance); interim text (it follows the recitation and
 // hides the word, and says it falsely); closing and reopening at once (the final is lost); a 2 s window (false hits
 // more often). The token comes from token.ts.
