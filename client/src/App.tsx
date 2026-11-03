@@ -307,7 +307,7 @@ export const App: React.FC = () => {
       n: ++exam.current.n,
       title: q.typeName,
       cue: q.cueText,
-      question: `${q.typeName} — سورة ${q.surahNameAr}، الآية ${q.ayahNo}`,
+      question: q.ask, // «typeName — surah, ayah» gave where_is_this its own answer, and juz_start no words
       expected: q.expectedText,
       ayat: q.type === 'where_is_this' ? [] : q.expectedAyatList.map((x) => ({ s: x.s, a: x.a })), // a name is asked: nothing to recite
     };
