@@ -32,6 +32,12 @@ LIBRARY_ORIGIN = "https://hifz.benjelloun.dev"
 name = "tarteel-warsh"
 routes = [{ pattern = "tarteel-warsh.benjelloun.dev", custom_domain = true }]
 
+# every request to the Worker first, so pages redirect too instead of being served from the assets
+[env.mushaf.assets]
+directory = "client/dist"
+binding = "ASSETS"
+run_worker_first = true
+
 [[env.mushaf.kv_namespaces]]
 binding = "SESSIONS"
 id = "d04e77249cf047d0a24fdff0a451b0f4"
