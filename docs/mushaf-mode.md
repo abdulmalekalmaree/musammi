@@ -63,7 +63,7 @@ again.
 
 [`scripts/build_mushaf_layout.py`](../scripts/build_mushaf_layout.py) does that once, at build time:
 
-1. Every printed word (a token with letters; «۞» goes with the word after it, the ayah's number becomes a disc)
+1. Every printed word (a token with letters; «۞» goes with the word after it, the ayah's end is the font's own ornament, ۝, with the number in plain digits inside it)
    is measured in the font with HarfBuzz.
 2. The words of the whole mushaf are laid out by dynamic programming, under the data's constraints: each ayah
    starts on its first line and ends on its last, its words never leave them, and a line may hold the end of one
@@ -76,9 +76,9 @@ again.
    stretched word is measured again, since a tatweel can undo a ligature, and the line is trimmed if it overshoots.
    Before kashida the median line fills 80 % of W; after it, 99.2 % (5th percentile 98.5 %). The four lines that
    cannot reach 85 % (few words, few joining letters: the end of a surah) stay unstretched and centred.
-5. It writes `client/public/riwayat/warsh/mushaf.json` (980 KB, about a quarter of that gzipped): for each page, its
+5. It writes `client/public/riwayat/warsh/mushaf.json` (970 KB, about a quarter of that gzipped): for each page, its
    15 lines as `[ayah id, first word, last word]` segments; `k`, the kashida as `[ayah id, word, character, count]`
-   (60,454 words); `f`, a font scale for the 41 pages that hold a line longer than W (smallest 0.85); and `c`, the
+   (59,972 words); `f`, a font scale for the 38 pages that hold a line longer than W (smallest 0.86); and `c`, the
    centred lines.
 
 In the browser ([`MushafView.tsx`](../client/src/mushaf/MushafView.tsx)) the font is sized so that W fills the

@@ -135,22 +135,40 @@
   color: var(--parchment);
 }
 
-/* the ayah's number, in plain digits, in a disc */
+/* the ayah's end: the font's own frame, ۝ (it fills it only with Eastern digits), and the plain digits where the font
+   sets its own: centred across the frame (0.779em wide), their middle 0.223em above the baseline. .d is an empty box
+   on the baseline at the frame's left edge, so the offsets hold whatever the line's height. */
 .num {
-  display: inline-grid;
-  place-items: center;
-  min-width: 1.5em;
-  height: 1.5em;
-  padding-inline: 0.15em;
-  font-family: var(--ui);
-  font-size: 0.62em;
-  font-weight: 500;
-  line-height: 1;
   color: var(--ink);
-  border: 1px solid color-mix(in srgb, var(--ink) 60%, transparent);
-  border-radius: 999px;
+}
+
+.num .d {
+  display: inline-block;
+  position: relative;
+  width: 0;
+  height: 0;
+}
+
+/* the digits as tall as the font's (0.27em: 0.36em of type), three of them smaller to stay inside the circle; the
+   offsets are 0.39em and 0.223em of the page's type, written in the digits' own em */
+.num .n {
+  position: absolute;
+  left: calc(0.39em / 0.36);
+  bottom: calc(0.223em / 0.36);
+  transform: translate(-50%, 50%);
+  font-family: var(--ui);
+  font-size: 0.36em;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
-  align-self: center;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.num .n3 {
+  left: calc(0.39em / 0.3);
+  bottom: calc(0.223em / 0.3);
+  font-size: 0.3em;
+  letter-spacing: -0.02em;
 }
 
 /* hidden: only the words recited right are written; the rest keep their place */

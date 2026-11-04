@@ -168,7 +168,12 @@ const Line: React.FC<{ line: PageLine; short: boolean; kashida: Kashida; quran: 
         k === words.length - 1 ? (
           <span key={key} className="wend">
             {word}
-            <span className="num">{x.a}</span>
+            <span className="num" role="img" aria-label={String(x.a)}>
+              {'۝'}
+              <span className="d">
+                <span className={x.a > 99 ? 'n n3' : 'n'}>{x.a}</span>
+              </span>
+            </span>
           </span>
         ) : (
           React.cloneElement(word, { key })

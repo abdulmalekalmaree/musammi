@@ -16,7 +16,7 @@ Output: {"lines": 15, "width": W, "pages": [{"l": [line, ... 15], "f": scale?}, 
   {"b": 1}                the basmala
   null                    nothing (pages 1 and 2 hold 8 lines)
   [[ayah id, k0, k1], …]  printed words k0..k1 of each ayah on it (k: tokens with letters, as the tracker and the
-                          word timings count them); the ayah's number follows its last word.
+                          word timings count them); the ayah's end (۝, its number inside) follows its last word.
 "f": the page's font is that much smaller: one of its lines is longer than W in this font.
 "k": the kashida, [ayah id, k, at, n]: n tatweels go into printed word k at character `at` (the word as printed,
      «۞ » before it if it has one).
@@ -33,7 +33,7 @@ FONT = os.path.join(BASE, 'client', 'public', 'riwayat', 'warsh', 'font.woff2')
 OUT = os.path.join(BASE, 'client', 'public', 'riwayat', 'warsh', 'mushaf.json')
 LETTERS = re.compile('[ء-يٱ-ۓ]')
 LINES = 15
-MARK_EM = {1: 1.05, 2: 1.15, 3: 1.4}  # the ayah number's disc (MushafPage.css .num), in em, by digits
+ORNAMENT = '\u06DD'  # the ayah's end, the font's own frame; its number goes inside it (mushaf.css .num)
 PERCENTILE = 0.985  # W: a full line; the few longer ones shrink their page (f)
 SHORT = 0.85  # a line kashida cannot bring this close to W is centred, unstretched
 KASHIDA = '\u0640'
@@ -79,6 +79,7 @@ def main():
     d = json.load(open(RAW))
     f, upem = font()
     space = measure(f, upem, ' ')
+    mark = measure(f, upem, ORNAMENT)
     ayat = []  # (id, words as printed, widths in em, first global line, last global line)
     for x in d:
         pages = [int(p) for p in str(x['page']).split('-')]
@@ -95,7 +96,7 @@ def main():
             else:
                 pre += t + ' '  # ۞ goes with the word after it
         widths = [measure(f, upem, w) for w in words]
-        widths[-1] += space + MARK_EM[len(num)]
+        widths[-1] += space + mark
         ayat.append((x['id'], words, widths, g0, g1))
 
     # words in mushaf order, each with the global lines it may stand on
