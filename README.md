@@ -26,7 +26,7 @@ Warsh by default, and seven other riwayat of the King Fahd Complex mushafs.**
 
 1. افتح [صفحة المفاتيح في Google AI Studio](https://aistudio.google.com/apikey)، وادخل بحساب Google، واضغط «Create API key» ثم انسخ المفتاح. **المفتاح مجاني.**
 2. افتح [التطبيق](https://musammi.benjelloun.dev) واضغط «أدخل مفتاحك»، ثم «لصق» و«حفظ». يبقى المفتاح على هاتفك، ولا يُرسَل إلا إلى Google.
-3. أضفه إلى الشاشة الرئيسية (في Chrome: ⋮ ← «تثبيت التطبيق»؛ في Safari: المشاركة ← «إضافة إلى الشاشة الرئيسية»).
+3. أضفه إلى الشاشة الرئيسية (في Chrome: ⋮ ← «تثبيت التطبيق»؛ في Safari: ⋯ ← «مشاركة» ← «إضافة إلى الشاشة الرئيسية»).
 4. اضغط الدائرة، وقل ما ستقرأ («سأقرأ سورة الملك») ثم اقرأ. قل «افتح» إذا نسيت، و«اختبرني» للأسئلة، وللصلاة كبّر واقرأ.
 
 الشرح المفصّل للمبتدئين: **[musammi.benjelloun.dev/guide](https://musammi.benjelloun.dev/guide)**.

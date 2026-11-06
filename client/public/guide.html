@@ -99,6 +99,8 @@
       content: ''; position: absolute; inset-inline-start: 0; inset-block-start: 0.8em;
       inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--ink);
     }
+    .shots { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 10px; margin-block-start: 6px; }
+    .shots img { display: block; inline-size: 100%; block-size: auto; border-radius: 12px; border: 1px solid var(--rule); }
     .notes li { color: var(--parchment-dim); }
     .notes strong { color: var(--parchment); font-weight: 700; }
     footer {
@@ -142,9 +144,13 @@
       <div>
         <ul>
           <li><strong>أندرويد (Chrome):</strong> زر القائمة <bdi>⋮</bdi> ثم «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».</li>
-          <li><strong>آيفون (Safari):</strong> زر المشاركة ثم «إضافة إلى الشاشة الرئيسية».</li>
+          <li><strong>آيفون (Safari):</strong> زر <bdi>⋯</bdi> ثم «مشاركة» (أو زر المشاركة إن ظهر في الشريط)، ثم «إضافة إلى الشاشة الرئيسية».</li>
         </ul>
         <p>وعند أول جلسة اسمح له باستعمال الميكروفون.</p>
+      </div>
+      <div class="shots">
+        <a href="/install/android.webp"><img src="/install/android.webp" width="720" height="640" loading="lazy" alt="أندرويد، Chrome: اضغط زر القائمة ⋮ أعلى الشاشة، ثم «تثبيت التطبيق»"></a>
+        <a href="/install/iphone.webp"><img src="/install/iphone.webp" width="720" height="640" loading="lazy" alt="آيفون، Safari: اضغط زر ⋯ أسفل الشاشة، ثم «مشاركة»، ثم «إضافة إلى الشاشة الرئيسية»"></a>
       </div>
     </li>
   </ol>
