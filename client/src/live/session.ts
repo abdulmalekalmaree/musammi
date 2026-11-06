@@ -153,6 +153,7 @@ const SOFT_GAIN = 0.45; // «أعِد»، «أحسنت»: a quiet word over the 
 const WORD_GAIN = 0.6; // the recorded correction word (client/public/voice/)
 const REPEAT_MS = 30000; // the same remark again within this, with nothing new heard: not played (user 2026-11-06)
 const AFTER_CLIP_MS = 4000; // after the recorded fath the model may still whisper it: not played
+const ASKED_MS = 12000; // a tool's answer or an app note may be answered a generation later: a remark this soon after one is not «on nothing»
 // The correction word is a recording played by the client, not the model's voice: always the same calm word, and the
 // model's addition after it (the reason, the right words) is never heard: «أعد» stays bare (user 2026-11-06).
 const WORDS = { aad: { file: 'aad', text: 'أعِد' }, subhan: { file: 'subhan', text: 'سبحان الله' } } as const;
@@ -260,7 +261,8 @@ export class RecitationSession {
   private stretchFrom: ReturnType<PositionTracker['mark']> | null = null; // where the stretch just closed began
   private lastTeacherAt = 0;
   private lastSaid = { text: '', at: 0, word: '' as Word | '' }; // the last remark played (repeat guard)
-  private noteSinceGen = false; // an app note went to the model since its last generation: it may speak on nothing heard
+  private noteAt = 0; // when an app note last went to the model: it may answer it with nothing heard
+  private toolAt = 0; // when a tool's answer last went to the model (its spoken answer can come a generation later)
   private heardWords = 0; // the reciter's words since the last generation
   private mutedWhy = '';
   private recitedLast = false; // his last finished stretch read at the tracker's place (not talk)
@@ -690,7 +692,7 @@ export class RecitationSession {
     // ے is how the KFGQPC Warsh/Qaloon fonts write a final ya (فِے = فِي, ~3000 words): the model does not read it as
     // one, and spoke «شُرَكَآءِے» (41:46) as «شركاؤو». The screen keeps the mushaf's own letter.
     const s = JSON.stringify(obj);
-    if ((obj as { realtimeInput?: { text?: string } })?.realtimeInput?.text) this.noteSinceGen = true;
+    if ((obj as { realtimeInput?: { text?: string } })?.realtimeInput?.text) this.noteAt = Date.now();
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(s.includes('ے') ? s.replaceAll('ے', 'ي') : s);
   }
 
@@ -810,7 +812,8 @@ export class RecitationSession {
     if (this.fathClip || Date.now() - this.fathClipEnd < AFTER_CLIP_MS) return 'fath played';
     // nothing came in since its last generation and the app asked it nothing: a remark on nothing (greetings on
     // silence, «أعد» again on a breath; sessions 2026-11-05 01:38, 2026-11-06 09:27)
-    if (this.heardWords === 0 && !this.afterTool && !this.toolPending && !this.fathPending && !this.noteSinceGen) return 'nothing heard';
+    const asked = this.afterTool || this.toolPending || this.fathPending || Date.now() - this.toolAt < ASKED_MS || Date.now() - this.noteAt < ASKED_MS || (!!this.exam && !redo);
+    if (this.heardWords === 0 && !asked) return 'nothing heard';
     // the same remark again, with hardly anything new heard
     const recent = Date.now() - this.lastSaid.at < REPEAT_MS;
     if (recent && redo && this.lastSaid.word === redo && this.heardWords < 2) return 'repeat';
@@ -1119,7 +1122,6 @@ export class RecitationSession {
       this.ev.onEvent(`gen heard=${this.heard} said=${said.length}${this.afterTool ? ' afterTool' : ''}`);
       this.heard = 0;
       this.heardText = '';
-      this.noteSinceGen = false;
       const redo = this.redoWord(normalizeTranscript(said));
       if (this.muted) this.ev.onEvent(`muted${this.mutedWhy ? ' (' + this.mutedWhy + ')' : ''}: ` + said);
       else if (this.wordPlayed) this.teacherSaid(WORDS[this.wordPlayed].text); // the word alone: what was played
@@ -1494,6 +1496,7 @@ export class RecitationSession {
       return;
     }
     this.send({ toolResponse: { functionResponses: responses } });
+    this.toolAt = Date.now();
     this.toolPending = false;
     if (this.praying) {
       // in salat the teacher does not answer a lookup: give the turn back now, or the recitation is held
