@@ -138,15 +138,29 @@ def pause_between(db: np.ndarray, lo_ms: float, hi_ms: float, near_ms: float, th
 
 
 def reference_timings(read: int, surah: int) -> dict[int, tuple[int, int]]:
-    """mp3quran's ayah → (start ms, end ms) for this recording."""
+    """mp3quran's ayah → (start ms, end ms) for this recording.
+    The body may start with PHP warnings (read 31 surah 33): the JSON is parsed from its first '['."""
     with urllib.request.urlopen(f'{TIMING}?surah={surah}&read={read}', timeout=60) as r:
-        return {x['ayah']: (x['start_time'], x['end_time']) for x in json.load(r) if x['ayah'] >= 1}
+        body = r.read()
+    k = body.find(b'[')
+    if k < 0:
+        raise ValueError(f'no JSON in the timing reply for surah {surah} read {read}: {body[:80]!r}')
+    return {x['ayah']: (x['start_time'], x['end_time']) for x in json.loads(body[k:]) if x['ayah'] >= 1}
 
 
 def groups_of(ayat: list[dict], ref: dict[int, tuple[int, int]] | None, total_ms: float) -> list[tuple[int, int, float, float]]:
     """(first ayah index, last + 1, from ms, to ms) of each piece aligned on its own."""
-    if not ref or total_ms <= GROUP_S * 1000 or any(a['a'] not in ref for a in ayat):
+    if not ref or total_ms <= GROUP_S * 1000:
         return [(0, len(ayat), 0, total_ms)]
+    missing = [a['a'] for a in ayat if a['a'] not in ref]
+    if missing:  # mp3quran lacks an ayah (read 31 and 112, surah 9: no 129): it shares its neighbour's range, so the
+        ref = dict(ref)  # surah is still cut into pieces instead of one piece the model cannot hold (a 36 min surah segfaults)
+        print(f'reference timings miss ayat {missing}: joined to a neighbour', flush=True)
+        for a in missing:
+            near = ref.get(a - 1) or ref.get(a + 1) or next((ref[b] for b in sorted(ref) if b > a), None)
+            if near is None:
+                return [(0, len(ayat), 0, total_ms)]
+            ref[a] = near
     out, i0 = [], 0
     for i in range(1, len(ayat) + 1):
         if i == len(ayat) or ref[ayat[i]['a']][1] - ref[ayat[i0]['a']][0] > GROUP_S * 1000:  # ayah i would overflow
