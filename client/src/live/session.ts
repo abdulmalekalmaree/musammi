@@ -469,6 +469,10 @@ export class RecitationSession {
     this.praying = on;
     this.ev.onPrayer(on);
     this.ev.onEvent(on ? 'prayer-on' : 'prayer-off');
+    // leaving salat starts the 3 min idle clock afresh: the quiet recitation of a prayer often brings no transcript, so
+    // the last recitation may be far behind, and the session ended the moment the model called prayer_mode off
+    // (2026-11-04 06:08, 419 s, while he prayed 13 more minutes)
+    this.lastActiveAt = Date.now();
     if (note) this.send({ realtimeInput: { text: note } });
   }
 
