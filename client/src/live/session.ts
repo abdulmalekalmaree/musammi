@@ -37,8 +37,9 @@ export interface MushafData {
 }
 
 export type SessionState = 'connecting' | 'listening' | 'reconnecting' | 'closed';
-// sending: his voice is leaving the phone; stalled: it is queuing on a connection that has stopped carrying it
-export type VoiceLink = 'quiet' | 'sending' | 'stalled';
+// sending: his voice is leaving the phone; stalled: it is queuing on a connection that has stopped carrying it;
+// unheard: stretches go out and no word comes back (a mic too quiet for Google, 2026-11-03 05:07 and 07:29)
+export type VoiceLink = 'quiet' | 'sending' | 'stalled' | 'unheard';
 
 export interface ShownCard {
   title: string;
@@ -151,6 +152,19 @@ const HELD_FRAMES = (RECONNECT_MS + CONNECT_MS) / 100;
 const LINK_HOLD_MS = 1200; // «sending» outlasts a breath, so the status does not flicker with every one
 const STALLED_BYTES = 90_000; // ~2 s of audio in the socket's queue...
 const STALLED_MS = 1000; // ...for this long (a burst of held audio passes through the queue in a moment)
+// A socket that stays stalled is dead: 2026-11-02 20:11 one sat 150 s (every cut on the hard timer, no word back) until
+// Google's 1006, and the handle was refused by then. The audio queued on it is lost either way.
+const STALL_RECONNECT_MS = 15000;
+const UNHEARD_CUTS = 4; // stretches cut and sent with no word back since: the mic is not reaching Google
+// His speech that Google wrote nothing of (a question, 2026-11-03 «لماذا أعيد؟», «هل من خطأ؟»): this much voice since
+// the last generation means the reply answers him, not nothing. A breath or the echo of «أعد» stays well under it.
+const UNHEARD_VOICE_MS = 2000;
+const UNWRITTEN = '(كلامٌ لم يُكتب)'; // his line on the screen when he spoke and Google wrote nothing
+const REDO_HOLD_MS = 20000; // after «أعد» he repeats from his place: an unannounced open_mushaf elsewhere is the slip itself
+// In salat the voice is low. The phone's recording of 2026-11-04 06:08 (mic max 0.01–0.11) gave Gemini nothing in 6 of 6
+// replays; the same audio normalised to −20 dBFS (×8) was heard in 5 of 6 (archive/scratch-2026-11-06/replay/README.md).
+const SALAT_TARGET_RMS = 0.1; // −20 dBFS, on his voiced frames
+const SALAT_MAX_GAIN = 8;
 const VOICE_GAIN = 0.8;
 const SOFT_GAIN = 0.45; // «أعِد»، «أحسنت»: a quiet word over the recitation
 const WORD_GAIN = 0.6; // the recorded correction word (client/public/voice/)
@@ -267,6 +281,10 @@ export class RecitationSession {
   private noteAt = 0; // when an app note last went to the model: it may answer it with nothing heard
   private toolAt = 0; // when a tool's answer last went to the model (its spoken answer can come a generation later)
   private heardWords = 0; // the reciter's words since the last generation
+  private voiceSinceGen = 0; // ms of his voice since the last generation (what Google wrote nothing of still counts)
+  private cutsUnheard = 0; // stretches sent since a word last came back
+  private salatGain = 1;
+  private salatRms = 0; // running RMS of his voiced frames in salat
   private mutedWhy = '';
   private recitedLast = false; // his last finished stretch read at the tracker's place (not talk)
   private talkedLast = false; // his last finished stretch had a word of talk and hardly read at his place
@@ -705,7 +723,32 @@ export class RecitationSession {
   }
 
   // ── mic & turns ────────────────────────────────────────────────────────
+  /** In salat the stream to Gemini is raised to the replay's level: a gain that brings his voiced frames to −20 dBFS,
+   *  at most ×8, lowered at once on a loud frame so nothing clips. The recording (recorder.ts) keeps what the mic heard. */
+  private raise(f32: Float32Array): number {
+    if (!this.praying) {
+      this.salatGain = 1;
+      this.salatRms = 0;
+      return 1;
+    }
+    let sum = 0;
+    let peak = 0;
+    for (let i = 0; i < f32.length; i++) {
+      const v = Math.abs(f32[i]);
+      sum += v * v;
+      if (v > peak) peak = v;
+    }
+    const rms = Math.sqrt(sum / Math.max(1, f32.length));
+    if (rms > 0.006) this.salatRms = this.salatRms ? this.salatRms * 0.9 + rms * 0.1 : rms; // his voice, not the room
+    const want = this.salatRms ? Math.min(SALAT_MAX_GAIN, Math.max(1, SALAT_TARGET_RMS / this.salatRms)) : 1;
+    this.salatGain = want < this.salatGain ? want : this.salatGain * 0.8 + want * 0.2; // down at once, up slowly
+    const g = Math.min(this.salatGain, peak > 0 ? 0.95 / peak : this.salatGain);
+    if (g !== 1) for (let i = 0; i < f32.length; i++) f32[i] *= g;
+    return g;
+  }
+
   private onMic(f32: Float32Array) {
+    const gain = this.raise(f32);
     const pcm = new Int16Array(f32.length);
     for (let i = 0; i < f32.length; i++) pcm[i] = Math.max(-1, Math.min(1, f32[i])) * 0x7fff;
     const data = toBase64(new Uint8Array(pcm.buffer));
@@ -725,9 +768,10 @@ export class RecitationSession {
     this.reportLink(now);
     this.micMax = Math.max(this.micMax, this.seg.level);
     if (++this.micFrames % 300 === 0) {
-      this.ev.onEvent(`mic max=${this.micMax.toFixed(3)} ${this.ready ? '' : 'not-ready '}${this.closing ? 'held' : 'open'}`);
+      this.ev.onEvent(`mic max=${this.micMax.toFixed(3)} ${gain > 1 ? `gain=×${gain.toFixed(1)} ` : ''}${this.ready ? '' : 'not-ready '}${this.closing ? 'held' : 'open'}`);
       this.micMax = 0;
     }
+    if (this.seg.speaking && !deaf) this.voiceSinceGen += 100;
 
     // Client-side barge-in for long answers only: a one-word «أعد» must play over the recitation.
     this.voicedRunMs = this.seg.speaking ? this.voicedRunMs + 100 : 0;
@@ -783,6 +827,7 @@ export class RecitationSession {
       this.stretchFrom = this.lastCut;
       this.lastCut = this.tracker.mark();
       this.ev.onEvent(`cut lvl=${this.seg.level.toFixed(3)}`);
+      if (++this.cutsUnheard === UNHEARD_CUTS) this.ev.onEvent(`unheard: ${UNHEARD_CUTS} cuts, no word back (mic max=${this.micMax.toFixed(3)})`);
       this.send({ realtimeInput: { activityEnd: {} } });
       this.closing = true;
       this.answered = false;
@@ -798,8 +843,17 @@ export class RecitationSession {
     if (this.seg.speaking) this.voicedAt = now;
     this.queuedMs = this.ready && (this.ws?.bufferedAmount ?? 0) > STALLED_BYTES ? this.queuedMs + 100 : 0;
     const link: VoiceLink = this.queuedMs >= STALLED_MS ? 'stalled'
+      : this.ready && this.cutsUnheard >= UNHEARD_CUTS ? 'unheard'
       : this.ready && !this.mushafAudio && now - this.voicedAt < LINK_HOLD_MS ? 'sending'
       : 'quiet';
+    if (link === 'stalled' && this.queuedMs >= STALL_RECONNECT_MS && this.ws && !this.reconnecting && !this.switching) {
+      const old = this.ws;
+      this.ws = null;
+      this.ready = false;
+      detach(old);
+      this.queuedMs = 0;
+      this.reconnect(`link stalled ${STALL_RECONNECT_MS / 1000}s, queued=${old.bufferedAmount}`);
+    }
     if (link === this.link) return;
     if (link === 'stalled' || this.link === 'stalled') this.ev.onEvent(`link ${link} queued=${this.ws?.bufferedAmount ?? 0}`);
     this.link = link;
@@ -821,7 +875,8 @@ export class RecitationSession {
     // nothing came in since its last generation and the app asked it nothing: a remark on nothing (greetings on
     // silence, «أعد» again on a breath; sessions 2026-11-05 01:38, 2026-11-06 09:27)
     const asked = this.afterTool || this.toolPending || this.fathPending || Date.now() - this.toolAt < ASKED_MS || Date.now() - this.noteAt < ASKED_MS || (!!this.exam && !redo);
-    if (this.heardWords === 0 && !asked) return 'nothing heard';
+    // His own voice that Google wrote nothing of (a question) is answered; a bare «أعد» on words the app never saw is not.
+    if (this.heardWords === 0 && !asked && (redo || this.voiceSinceGen < UNHEARD_VOICE_MS)) return 'nothing heard';
     // the same remark again, with hardly anything new heard
     const recent = Date.now() - this.lastSaid.at < REPEAT_MS;
     if (recent && redo && this.lastSaid.word === redo && this.heardWords < 2) return 'repeat';
@@ -1040,6 +1095,7 @@ export class RecitationSession {
       const t: string = sc.inputTranscription.text;
       if (ARABIC.test(t)) {
         this.ev.onHeard();
+        this.cutsUnheard = 0;
         if (!this.you) {
           this.youFrom = this.tracker.at();
           this.youMatched = this.tracker.matched;
@@ -1072,7 +1128,10 @@ export class RecitationSession {
         // ended «after 3 minutes without recitation» while he recited 23:52–62 from a place opened at 23:81)
         if (plain(this.you).trim().split(/\s+/).length >= 3) this.lastActiveAt = Date.now();
         // «افتح»: the exact words come from the app, so the teacher never says them from memory
-        if (!this.noFath && FATH_ASKED.test(plain(this.you).trim()) && plain(this.you).trim().split(/\s+/).length <= 4 && (this.tracker.at() > 0 || this.exam)) {
+        // up to 4 words, or up to 8 when none of them is recitation («لا لا، افتح بعد ذلك» was missed, 2026-11-02 21:10)
+        const youWords = plain(this.you).trim().split(/\s+/).length;
+        if (!this.noFath && FATH_ASKED.test(plain(this.you).trim()) && (youWords <= 4 || (youWords <= 8 && this.tracker.matched === this.youMatched)) &&
+            (this.tracker.at() > 0 || this.exam)) {
           this.lapseSent = false;
           this.askFath('طلب القارئ الفتح');
         }
@@ -1133,12 +1192,18 @@ export class RecitationSession {
       this.heard = 0;
       this.heardText = '';
       const redo = this.redoWord(normalizeTranscript(said));
+      // he spoke and Google wrote nothing: the screen and the saved session show that something was said
+      if (!this.muted && said && this.heardWords === 0 && this.voiceSinceGen >= UNHEARD_VOICE_MS) {
+        this.ev.onEvent(`unheard voice ${(this.voiceSinceGen / 1000).toFixed(1)}s before the reply`);
+        this.ev.onYou(UNWRITTEN, true);
+      }
       if (this.muted) this.ev.onEvent(`muted${this.mutedWhy ? ' (' + this.mutedWhy + ')' : ''}: ` + said);
       else if (this.wordPlayed) this.teacherSaid(WORDS[this.wordPlayed].text); // the word alone: what was played
       else if (said) this.teacherSaid(said);
       if (!this.muted && said) this.lastSaid = { text: normalizeTranscript(said), at: Date.now(), word: redo };
       if (!this.muted && redo) this.missed();
       this.heardWords = 0;
+      this.voiceSinceGen = 0;
       this.mutedWhy = '';
       this.wordPlayed = '';
       this.muted = false;
@@ -1418,7 +1483,20 @@ export class RecitationSession {
           if (args.numbering === 'hafs') at = (await this.deps.fromHafs(at.s, at.a)) ?? at;
           const range = rangeFrom(m.quran, at.s, at.a);
           const anchor = this.anchor;
-          if (range.length && anchor && this.slipFromAnchor(range[0], args.announced === true || String(args.announced) === 'true')) {
+          const announced = args.announced === true || String(args.announced) === 'true';
+          const cur = this.tracker.current();
+          const redoWord = this.lastSaid.word;
+          const sinceRedo = Date.now() - this.lastSaid.at;
+          if (range.length && !announced && cur && redoWord && sinceRedo < REDO_HOLD_MS && Math.abs(range[0].id - cur.id) > 3) {
+            // He repeats after «أعد»: the place the model now hears is the slip itself (2026-11-02 19:52: six open_mushaf
+            // to 16:79 after a right «أعد» at 24:40, then a fath from 16:79 and the next sessions resumed there).
+            const name = m.surahs.find((x) => x.no === cur.s)?.name_ar ?? '';
+            const other = m.surahs.find((x) => x.no === range[0].s)?.name_ar ?? '';
+            this.ev.onEvent(`slip ${range[0].s}:${range[0].a} (${Math.round(sinceRedo / 1000)}s after «${WORDS[redoWord].text}» at ${cur.s}:${cur.a}): not opened`);
+            response = {
+              result: `لم يُفتح: قيل له «${WORDS[redoWord].text}» قبل ${Math.round(sinceRedo / 1000)} ثوانٍ وهو يعيد من موضعه في سورة ${name}، الآية ${cur.a}؛ وما سمعتَه يشبه سورة ${other}، الآية ${range[0].a} (متشابه) فهو الزلة نفسها. احكم بنص سورة ${name} الذي معك ولا تقل شيئاً. وإن قال صراحة إنه يريد سورة ${other} فاستدعِ open_mushaf مرة أخرى مع announced=true.`,
+            };
+          } else if (range.length && anchor && this.slipFromAnchor(range[0], announced)) {
             const name = m.surahs.find((x) => x.no === anchor.s)?.name_ar ?? '';
             const other = m.surahs.find((x) => x.no === range[0].s)?.name_ar ?? '';
             this.ev.onEvent(`slip ${range[0].s}:${range[0].a} (stopped in ${anchor.s}:${anchor.a}): not opened`);

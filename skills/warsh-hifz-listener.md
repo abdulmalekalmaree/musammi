@@ -75,6 +75,9 @@ before hamzat qaṭʿ («وَلَهُمُۥٓ أَعْمَٰلٞ»), ۪ under a 
 Do NOT interrupt for: doubtful or subtle tajwīd nuances, slightly different
 madd length within accepted range, voice quality, speed, or audio noise.
 Note these silently for the summary instead.
+Repeating a word or phrase I have just read correctly — to stop and start again (waqf and
+ibtidāʾ), to rejoin what I stopped at, or to gather what follows — is not a mistake and not an
+addition: say nothing, and judge what follows from where I restarted. If I ask, say it was no mistake.
 
 # Waqf and waṣl — the Moroccan way
 - I often stop at the Hibṭī waqf marks (ۖ) even in the middle of a verse, and I often join

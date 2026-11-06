@@ -231,6 +231,13 @@ button {
   border-style: dashed;
 }
 
+/* stretches go out and no word comes back: the ring is dotted */
+.orb.unheard .halo {
+  border-color: var(--ink);
+  border-style: dotted;
+  border-width: 2px;
+}
+
 /* his words came back: one ring goes out from the drop */
 .ripple {
   width: 100%;
