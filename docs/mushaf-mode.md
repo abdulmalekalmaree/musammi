@@ -40,8 +40,8 @@ detection, exams, recordings and the stop word «حسبك». What differs:
 |---|---|---|
 | Screen | the conversation: what you recited (as printed, when right) and the teacher's replies | the mushaf page; the teacher's last remark floats over it for 7 s |
 | Riwayat | eight | Warsh only |
-| Fath | after 5 s of silence mid-ayah (3.5 s in prayer), on «افتح», on istiṭʿām in prayer | **never**; on «افتح» the teacher whispers «أظهِر الصفحة» |
-| In prayer | «أعِد» and the fath | «أعِد» only (any other reply is muted by the app, not only by the prompt) |
+| Fath | on «افتح» (in the reciter's recorded voice); in prayer also after 3.5 s of silence mid-ayah and on istiṭʿām | **never**; on «افتح» the teacher whispers «أظهِر الصفحة» |
+| In prayer | «سبحان الله» on a mistake, and the fath | «أعِد» only (any other reply is muted by the app, not only by the prompt) |
 | Tafsir | Ibn Juzay, and the owner's Shamela tafsirs | none (the tool is not declared) |
 | «أرني الآية» | a card with the ayah | the page of that ayah, shown |
 | A recording | plays | plays, turns to its page, shows it, follows al-Kushi word by word |
