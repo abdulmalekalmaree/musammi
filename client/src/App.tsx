@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { RecitationSession, type MushafData, type OptionName, type Options, type Place, type SessionState, type ShownCard, type VoiceLink, type WordAt } from './live/session';
+import { RecitationSession, type MushafData, type OptionName, type Options, type Place, type SessionState, type ShownCard, type VoiceLink, type WordAt, type YouWord, type Verdict } from './live/session';
 import { RIWAYAT, riwayaOf, type RiwayaKey } from './live/riwayat';
 import { recordMic } from './live/recorder';
 import { loadRiwaya, setRiwaya, type SurahMeta } from './services/quranData';
@@ -14,9 +14,9 @@ import type { CompactAyah } from './services/quranData';
 
 // m: the stretch as printed in the mushaf (read right): shown instead of the transcript, which is still saved
 // gone: taken off the screen, still saved
-type Line = { id: number; who: 'you' | 'teacher'; text: string; live?: boolean; m?: string; gone?: boolean };
+type Line = { id: number; who: 'you' | 'teacher'; text: string; live?: boolean; m?: string; words?: YouWord[]; gone?: boolean };
 // at: when the session started (its id: every save of it goes under it); end: when this copy of it was taken
-type Past = { at: number; end?: number; riwaya?: RiwayaKey; where?: { s: number; a: number }[]; lines: { who: 'you' | 'teacher'; text: string; m?: string }[]; events?: string[] };
+type Past = { at: number; end?: number; riwaya?: RiwayaKey; where?: { s: number; a: number }[]; lines: { who: 'you' | 'teacher'; text: string; m?: string; words?: YouWord[] }[]; events?: string[] };
 
 const ACCESS_KEY = 'hifz_warsh_access_key';
 const HISTORY_KEY = 'hifz_warsh_history';
@@ -179,6 +179,8 @@ export const App: React.FC = () => {
   const [lines, setLines] = useState<Line[]>([]);
   const [speaking, setSpeaking] = useState(false);
   const [link, setLink] = useState<VoiceLink>('quiet');
+  const [verdict, setVerdict] = useState<Verdict | ''>(''); // the tracker's word on the last stretch: the orb's colour
+  const verdictTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [heard, setHeard] = useState(0); // each new value is one ripple of the orb
   const [position, setPosition] = useState('');
   const [praying, setPraying] = useState(false);
@@ -384,20 +386,28 @@ export const App: React.FC = () => {
     };
   }
 
-  function upsertYou(text: string, done: boolean, m?: string) {
+  function upsertYou(text: string, done: boolean, m?: string, words?: YouWord[]) {
+    const ws = words?.length ? words : undefined;
     setLines((prev) => {
       const last = prev[prev.length - 1];
       if (last?.who === 'you' && last.live) {
         const before = prev[prev.length - 2];
         // a stretch read right after another one read right: one running text, as in the mushaf
         if (done && m && before?.who === 'you' && before.m)
-          return [...prev.slice(0, -2), { ...before, text: before.text + ' ' + text, m: before.m + ' ' + m }];
-        return [...prev.slice(0, -1), { ...last, text, live: !done, m }];
+          return [...prev.slice(0, -2), { ...before, text: before.text + ' ' + text, m: before.m + ' ' + m, words: before.words && ws ? [...before.words, ...ws] : undefined }];
+        return [...prev.slice(0, -1), { ...last, text, live: !done, m, words: ws }];
       }
       // the stretch's final text arrives after the teacher's reply already closed its line
       if (done && prev.slice(-3).some((l) => l.who === 'you' && (l.text === text || l.text.endsWith(' ' + text)))) return prev;
-      return [...prev, { id: ++lineId.current, who: 'you' as const, text, live: !done, m }];
+      return [...prev, { id: ++lineId.current, who: 'you' as const, text, live: !done, m, words: ws }];
     });
+  }
+
+  /** The orb's colour: right and doubt hold until the next stretch, the «أعد» flashes and clears. */
+  function onVerdict(v: Verdict) {
+    clearTimeout(verdictTimer.current);
+    setVerdict(v);
+    if (v === 'redo') verdictTimer.current = setTimeout(() => setVerdict(''), 1500);
   }
 
   function addTeacher(text: string, m?: string) {
@@ -527,6 +537,7 @@ export const App: React.FC = () => {
           onSpeaking: setSpeaking,
           onLevel: (lvl) => orb.current?.style.setProperty('--level', String(Math.min(1, lvl * 12))),
           onLink: setLink,
+          onVerdict,
           onHeard: () => setHeard((n) => n + 1),
           onPosition: setPosition,
           onCard: setCard,
@@ -575,7 +586,7 @@ export const App: React.FC = () => {
 
   /** Saves the session so far under its start time: each save replaces the one before, on this phone and the server. */
   function save(run: Run, rows: Line[], final = false) {
-    const kept = rows.filter((l) => l.text.trim()).map(({ who, text, m }) => (m ? { who, text, m } : { who, text }));
+    const kept = rows.filter((l) => l.text.trim()).map(({ who, text, m, words }) => ({ who, text, ...(m && { m }), ...(words && { words }) }));
     if (!run.at || !kept.length) return;
     const sig = `${run.at}|${kept.length}|${kept[kept.length - 1].text.length}|${run.events.length}|${run.where.length}|${run.riwaya}`;
     if (sig === savedSig.current && !final) return; // the last save is sent anyway: one before it may yet fail
@@ -619,6 +630,7 @@ export const App: React.FC = () => {
     setState('idle');
     setSpeaking(false);
     setLink('quiet');
+    setVerdict('');
     setPraying(false);
     if (MUSHAF) onMushafAudio(null);
     else setMushaf(null);
@@ -630,7 +642,7 @@ export const App: React.FC = () => {
   const status =
     state === 'connecting' ? 'جارٍ الاتصال…'
     : state === 'reconnecting' ? 'لحظة، أستأنف الجلسة…'
-    : state === 'listening' ? (mushaf ? `يُتلى: ${mushaf} — المس للإيقاف` : link === 'stalled' ? 'الشبكة بطيئة، صوتك لم يصل بعد' : speaking ? 'الشيخ يتكلّم' : praying ? 'معك في صلاتك' : link === 'unheard' ? 'لا تصلني كلماتك: قرّب الهاتف أو ارفع صوتك' : link === 'sending' ? 'صوتك يصلني' : 'أستمع إليك')
+    : state === 'listening' ? (mushaf ? `يُتلى: ${mushaf} — المس للإيقاف` : link === 'stalled' ? 'الشبكة بطيئة، صوتك لم يصل بعد' : speaking ? 'الشيخ يتكلّم' : praying ? 'معك في صلاتك' : link === 'unheard' ? 'لا تصلني كلماتك: قرّب الهاتف أو ارفع صوتك' : verdict === 'doubt' ? 'كلمة لم أتابعها في المصحف' : link === 'sending' ? 'صوتك يصلني' : 'أستمع إليك')
     : 'اضغط وتكلّم';
 
   if (MUSHAF) {
@@ -703,7 +715,7 @@ export const App: React.FC = () => {
       <main className={`stage ${lines.length || card ? 'has-content' : ''}`}>
         <button
           ref={orb}
-          className={`orb ${active ? 'on' : ''} ${speaking || mushaf ? 'speaking' : ''} ${state === 'connecting' || state === 'reconnecting' ? 'busy' : ''} ${state === 'listening' && link !== 'quiet' ? link : ''}`}
+          className={`orb ${active ? 'on' : ''} ${speaking || mushaf ? 'speaking' : ''} ${state === 'connecting' || state === 'reconnecting' ? 'busy' : ''} ${state === 'listening' && verdict ? verdict : ''} ${state === 'listening' && link !== 'quiet' ? link : ''}`}
           onClick={mushaf ? () => session.current?.stopMushaf() : active ? stop : () => start()}
           aria-label={mushaf ? 'إيقاف التلاوة' : active ? 'إنهاء الجلسة' : 'ابدأ'}
         >
@@ -733,7 +745,13 @@ export const App: React.FC = () => {
           <div className="captions" ref={captions} aria-live="polite">
             {shownLines(lines).slice(-SHOWN_LINES).map((l) => (
               <p key={l.id} className={`line ${l.who} ${l.live ? 'live' : ''} ${!l.parts && l.m ? 'mushaf' : ''} ${l.who === 'teacher' && isRedo(l.text) ? 'redo' : ''}`}>
-                {l.parts ? l.parts.map((p) => <span key={p.id} className={p.m || p.live ? 'bright' : ''}>{(p.m ?? p.text).trim()} </span>) : (l.m ?? l.text)}
+                {l.parts
+                  ? l.parts.map((p) =>
+                      p.words
+                        ? p.words.map((w, i) => <span key={`${p.id}-${i}`} className={w.ok ? 'bright' : 'dim'}>{w.t} </span>)
+                        : <span key={p.id} className={p.m || p.live ? 'bright' : ''}>{(p.m ?? p.text).trim()} </span>,
+                    )
+                  : (l.m ?? l.text)}
               </p>
             ))}
           </div>

@@ -486,6 +486,12 @@ export class PositionTracker {
   }
 
   /** Word index k as the mushaf prints it: the ayah's id and its printed word (0-based). */
+  /** The mushaf's word k as printed, and the ayah's number when it is the ayah's last word (as printed() writes them). */
+  wordAt(k: number): { text: string; num?: string } | undefined {
+    const x = this.words[k];
+    if (!x) return undefined;
+    return { text: x.t ?? x.w, num: this.words[k + 1]?.idx !== x.idx ? this.ayat[x.idx].a.toLocaleString('ar-EG') : undefined };
+  }
   printedAt(k: number): { id: number; k: number } | undefined {
     const w = this.words[k];
     return w && { id: this.ayat[w.idx].id, k: w.pk };
