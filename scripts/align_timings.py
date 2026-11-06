@@ -212,9 +212,18 @@ def align_surah(ayat: list[dict], wav: np.ndarray, words: bool = False, ref: dic
     thr = float(np.percentile(db, 10)) + 8
     ms = lambda f: f * frame_s * 1000
     bounds, pauses = [], []
+    spans_of = lambda i: [word_span[k] for k in sorted(k for k in word_span if k[0] == i)]  # the ayah's words in order
     for i in range(len(ayat)):
         prev_end = ms(last[i - 1]) if i else ms(first[i]) - 2500  # before ayah 1: the basmala / isti'adha
         b, p = pause_between(db, min(prev_end, ms(first[i])) - 300, ms(first[i]) + 400, ms(first[i]), thr)
+        # The boundary stays between the words it separates, since the first word is snapped to it: after the previous
+        # ayah's last word starts (aligned late, after a long pause before it: Minshawi 2:259, Doori 53:27) and before
+        # this ayah's second word (a soft first word like «ما» read as the pause: Shuraim 101:2, 35:21, 96:12).
+        if i:
+            b = max(b, ms(spans_of(i - 1)[-1][0]) + 20)
+        sp = spans_of(i)
+        if len(sp) > 1:
+            b = min(b, ms(sp[1][0]) - 20)
         bounds.append(b)
         pauses.append(p)
     out = []
