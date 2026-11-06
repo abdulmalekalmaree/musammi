@@ -114,7 +114,10 @@ const TAKBIR = /الله ?اكبر/;
 const TASLIM = /السلام عليكم/;
 const plain = (t: string) =>
   t.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
-const STANDING = /كل مره|دائما|وهكذا/; // a request that holds for the requests after it («…تضيف ثلاث آيات أخرى… وهكذا», 2026-11-03 16:04)
+const STANDING = /كل مره|دائما|وهكذا/;
+// Words of talk, not of the mushaf, in his stretch («هل أخطأت؟», «ماذا أعيد؟», «صحيح»: each got «أعد» on 2026-11-05/06).
+// Only with a stretch that hardly reads at his place: «لا» and «أنا» are in the Quran too.
+const TALK = /(^| )(هل|ماذا|لماذا|كيف|صحيح|طيب|يا شيخ|اعيد|الخطا|انا|قلت|نعم|اسف|عفوا|شكرا)( |$)/; // a request that holds for the requests after it («…تضيف ثلاث آيات أخرى… وهكذا», 2026-11-03 16:04)
 const QUICK_TOOLS = new Set(['open_mushaf', 'show_ayah', 'set_riwaya', 'prayer_mode', 'play_recitation', 'set_option']);
 // Settings the reciter changes by voice (set_option): kept here for the session, by the app when saved.
 export type OptionName = 'reciter' | 'text' | 'voice' | 'ayat_per_play';
@@ -266,6 +269,7 @@ export class RecitationSession {
   private heardWords = 0; // the reciter's words since the last generation
   private mutedWhy = '';
   private recitedLast = false; // his last finished stretch read at the tracker's place (not talk)
+  private talkedLast = false; // his last finished stretch had a word of talk and hardly read at his place
   private wordPlayed: Word | '' = ''; // this turn's reply is the recorded word: the model's audio is dropped
   private words = new Map<Word, Promise<AudioBuffer | null>>();
   private wordBufs = new Map<Word, AudioBuffer>(); // the decoded ones, for a synchronous play
@@ -819,7 +823,7 @@ export class RecitationSession {
     if (recent && redo && this.lastSaid.word === redo && this.heardWords < 2) return 'repeat';
     if (recent && !redo && norm === this.lastSaid.text && this.heardWords < 3) return 'repeat';
     if (this.praying) return redo ? (this.stretchWasRight() ? 'breath' : '') : this.noFath || !this.tracker.isNear(first) ? 'not a fath' : '';
-    if (redo) return this.breathNotSlip() ? 'breath' : '';
+    if (redo) return this.breathNotSlip() ? 'breath' : this.talkedLast ? 'talk' : '';
     // mushaf words at his place, unasked, while he recites: a fath he did not ask for (user 2026-11-06)
     if (this.recitedLast && !this.fathPending && !this.afterTool && !this.exam && this.isQuoting(norm)) return 'unasked fath';
     return '';
@@ -965,7 +969,9 @@ export class RecitationSession {
   private finishYou() {
     if (this.you) {
       const heard = plain(this.you).split(/\s+/).filter((w) => w.length >= 2).length;
-      this.recitedLast = heard >= 2 && this.tracker.matched - this.youMatched >= heard * 0.6;
+      const matched = this.tracker.matched - this.youMatched;
+      this.recitedLast = heard >= 2 && matched >= heard * 0.6;
+      this.talkedLast = heard >= 1 && TALK.test(plain(this.you)) && matched < heard * 0.5;
       this.ev.onYou(this.you.trim(), true, this.youInMushaf()); // untrimmed, App's already-shown check missed it: lines twice
       this.lastAsked = this.you;
       if (STANDING.test(plain(this.you)) && namesAnEnd(this.you)) this.standing = this.you; // «في كل مرة آيتين»

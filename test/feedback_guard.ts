@@ -94,5 +94,11 @@ r = run([{ heard: ['فيقول ااتم اضلل '], said: 'تقبّل الله.
 check('in salat another remark: muted (not a fath)', r.muted.join() === 'not a fath', r);
 r = run([{ heard: [w.slice(8, 11).join(' ') + ' ', 'ضلوا '], said: 'أعِد.' }], { word: false });
 check('the word not loaded yet: the model audio plays', r.teacher.length === 1 && r.played.join() === 'audio,audio', r);
+r = run([{ heard: ['ماذا اعيد؟ '], said: 'أعِد.' }]);
+check('«أعد» answering «ماذا أعيد؟»: muted (talk)', r.muted.join() === 'talk', r);
+r = run([{ heard: ['هل اخطات '], said: 'أعِد.' }]);
+check('«أعد» answering «هل أخطأت»: muted (talk)', r.muted.join() === 'talk', r);
+r = run([{ heard: [w.slice(8, 10).join(' ') + ' لا ' + w.slice(10, 12).join(' ') + ' '], said: 'أعِد.' }]);
+check('a stretch at his place with «لا» inside: not talk, «أعد» played', r.teacher.length === 1 && !r.muted.length, r);
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);
