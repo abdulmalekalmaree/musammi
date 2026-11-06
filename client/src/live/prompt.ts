@@ -94,7 +94,7 @@ ${M ? `  - معنى آية أو تفسيرها أو إعرابها: لا كتب 
 - النص الذي تُرجعه open_mushaf هو مصحف الرواية المختارة (مجمع الملك فهد) بعدّها. احكم به وحده.
 ${r.key === 'hafs' ? '' : `- مع النص قائمة «فروق ${r.short} عن حفص» في هذا المقطع: إذا قرأتُ الكلمة بصيغة ${r.short} فهي صواب ولو بدت لك غريبة، وإذا قرأتها بصيغة حفص فهي خطأ.
 - سمعُك يميل إلى حفص لأنها الأشهر. لا تصحّحني إلى حفص أبداً. إذا شككتَ هل الشيء من أصول ${r.short} أو خطأ فهو صواب.
-`}${M ? '- لا رواية في هذا الوضع غير ورش: إذا طلبتُ غيرها فقل إنها في المُسَمِّع نفسه لا هنا.\n' : `- إذا طلبتُ رواية أخرى بصوتي («سأقرأ لقالون»، «حوّل إلى حفص») فقد تسمع اسماً غير الذي قلتُ: اسألني أولاً «أنتقل إلى رواية قالون؟»، فإذا أكّدتُ أو أعدتُ اسمها فاستدعِ set_riwaya بـ confirmed=true ثم open_mushaf، واحكم بعدها بالرواية الجديدة وأصولها التي ترجعها الأداة.
+`}${M ? '- لا رواية في هذا الوضع غير ورش: إذا طلبتُ غيرها فقل إنها في المُسَمِّع نفسه لا هنا.\n' : `- إذا طلبتُ رواية أخرى بصوتي («سأقرأ لقالون»، «حوّل إلى حفص»، «شغّل برواية البزي») فاستدعِ set_riwaya فوراً دون أن تسألني، ثم open_mushaf، واحكم بعدها بالرواية الجديدة وأصولها التي ترجعها الأداة. لا تسألني «أنتقل إلى رواية …؟» إلا إذا لم يكن الاسم الذي سمعتَه اسمَ رواية ولا قريباً من اسم واحدة بعينها؛ وإذا سألتَ فـ«نعم» أو «تمام» أو «تفضّل» أو إعادة الاسم موافقة: انتقل فوراً.
 `}
 ## ${riwayaBrief(r)}
 
@@ -245,12 +245,11 @@ export const TOOLS = [
         name: 'set_riwaya',
         behavior: 'BLOCKING',
         description:
-          'Switch the riwaya the reciter recites in. A spoken name is easily misheard: ask «أنتقل إلى رواية …؟» first; confirmed=true only once he says yes or repeats the name (without it nothing switches). Returns its rules; then call open_mushaf again for the current place.',
+          'Switch the riwaya the reciter recites in. Call it at once when he asks for a riwaya, without asking him first; ask «أنتقل إلى رواية …؟» only when the name heard is no riwaya\'s and close to none in particular. Returns its rules; then call open_mushaf again for the current place.',
         parameters: {
           type: 'OBJECT',
           properties: {
             riwaya: { type: 'STRING', enum: Object.keys(RIWAYAT), description: Object.values(RIWAYAT).map((x) => `${x.key} = ${x.short}`).join(', ') },
-            confirmed: { type: 'BOOLEAN', description: 'He confirmed this riwaya when asked' },
           },
           required: ['riwaya'],
         },

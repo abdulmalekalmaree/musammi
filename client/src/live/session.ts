@@ -112,7 +112,7 @@ const TAKBIR = /الله ?اكبر/;
 const TASLIM = /السلام عليكم/;
 const plain = (t: string) =>
   t.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
-const STANDING = /كل مره|دائما/; // a request that holds for the requests after it
+const STANDING = /كل مره|دائما|وهكذا/; // a request that holds for the requests after it («…تضيف ثلاث آيات أخرى… وهكذا», 2026-11-03 16:04)
 const QUICK_TOOLS = new Set(['open_mushaf', 'show_ayah', 'set_riwaya', 'prayer_mode', 'play_recitation']);
 // Reconnecting: nothing may hang the session or loop for ever.
 const CONNECT_MS = 15000; // one attempt (token, socket, setup) gets this long
@@ -274,6 +274,7 @@ export class RecitationSession {
   private heardText = ''; // the transcript since the last generation, and the tracker when it began
   private heardFrom = 0;
   private muted = false; // in salat: this turn is not a fath (a stray remark), so it is not played
+  private holding = false; // the riwaya sheet is open: the mic goes nowhere, the teacher is not played
   private current: { s: number; a: number } | null = null;
   // A quick restart goes on from the ayah the last session stopped in: until he moves on from it, opening a similar
   // ayah elsewhere that he did not announce is a slip into a mutashabih (session 12:55: Yunus 75 for al-Muʾminun 45).
@@ -666,6 +667,7 @@ export class RecitationSession {
     for (let i = 0; i < f32.length; i++) pcm[i] = Math.max(-1, Math.min(1, f32[i])) * 0x7fff;
     const data = toBase64(new Uint8Array(pcm.buffer));
     const now = Date.now();
+    if (this.holding) return;
     if (this.ready && now - Math.max(this.lastActiveAt, this.lastRecitedAt) > (this.praying ? PRAYER_IDLE_MS : IDLE_MS)) {
       this.stop();
       this.ev.onState('closed', IDLE_MSG);
@@ -1082,6 +1084,43 @@ export class RecitationSession {
     this.ev.onMiss?.(t.printedAt(at) ?? null);
   }
 
+  private async applyRiwaya(key: string): Promise<MushafData> {
+    const next = await this.deps.switchRiwaya(riwayaOf(key).key);
+    this.deps.mushaf = next;
+    this.locator = null;
+    this.exam = null;
+    this.anchor = null;
+    this.tracker.setRange([]);
+    this.current = null;
+    return next;
+  }
+
+  /** The riwaya badge was tapped: the teacher and the recorded mushaf stop, and nothing he says reaches the teacher
+   *  until he picks one or closes the sheet. */
+  hold(on: boolean) {
+    if (this.holding === on) return;
+    this.holding = on;
+    this.ev.onEvent(on ? 'hold' : 'hold off');
+    if (on) {
+      this.stopMushaf();
+      this.stopPlayback();
+      this.muted = true;
+      this.pending = [];
+    }
+    this.lastActiveAt = Date.now();
+  }
+
+  /** He picked a riwaya on the screen: switched as set_riwaya does, and the teacher is told. */
+  async pickRiwaya(key: RiwayaKey) {
+    const at = this.tracker.current();
+    const next = await this.applyRiwaya(key);
+    this.ev.onEvent(`riwaya ${next.key} (badge)`);
+    const where = at ? ` كان يقرأ في سورة ${next.surahs.find((x) => x.no === at.s)?.name_ar ?? at.s}: استدعِ open_mushaf لموضعه إذا قرأ.` : '';
+    const note = `(ملاحظة آلية من التطبيق: اختار القارئ من الشاشة رواية ${riwayaOf(next.key).name}. احكم بها من الآن، ولا تقل شيئاً بسبب هذه الملاحظة.${where})\n${riwayaBrief(riwayaOf(next.key))}`;
+    if (this.ready && !this.closing) this.send({ realtimeInput: { text: note } });
+    else this.noteOnReopen = note;
+  }
+
   /** He turned the mushaf to a page: he will recite from there. The tracker opens it (the place is not confirmed, so
    *  it is found anywhere in the next pages) and the teacher gets its text. */
   openAt(ayahId: number, page: number) {
@@ -1249,17 +1288,9 @@ export class RecitationSession {
           this.ev.onEvent(`library ${args.book} «${args.query}» → ${pages || 'none'}`);
         } else if (c.name === 'set_riwaya' && riwayaOf(args.riwaya).key === m.key) {
           response = { result: `رواية ${riwayaOf(m.key).short} هي المختارة الآن.` };
-        } else if (c.name === 'set_riwaya' && String(args.confirmed) !== 'true') {
-          // a spoken name is easily misheard («قنبل» → «شعبة»): the reciter confirms it first
-          response = { result: `لم تتغيّر الرواية. اسأله أولاً بكلمات قليلة: «أنتقل إلى رواية ${riwayaOf(args.riwaya).short}؟»، فإذا أكّد أو أعاد اسمها فاستدعِ set_riwaya بـ confirmed=true.` };
         } else if (c.name === 'set_riwaya') {
-          const next = await this.deps.switchRiwaya(args.riwaya);
-          this.deps.mushaf = next;
-          this.locator = null;
-          this.exam = null;
-          this.anchor = null;
-          this.tracker.setRange([]);
-          this.current = null;
+          // no confirmation asked (user 2026-11-04): a misheard name is undone with the badge
+          const next = await this.applyRiwaya(args.riwaya);
           response = { result: `صارت الرواية المختارة: ${riwayaOf(next.key).name}. احكم بها من الآن، واستدعِ open_mushaf للموضع.\n${riwayaBrief(riwayaOf(next.key))}` };
         } else if (c.name === 'prayer_mode') {
           this.setPraying(Boolean(args.on));
@@ -1393,7 +1424,7 @@ export class RecitationSession {
 
   private play(b64: string) {
     const ctx = this.outCtx;
-    if (!ctx || this.mushafAudio) return; // the teacher keeps quiet while the mushaf plays
+    if (!ctx || this.mushafAudio || this.holding) return; // the teacher keeps quiet while the mushaf plays, or the riwaya sheet is open
     const bin = atob(b64);
     const n = bin.length >> 1;
     const buf = ctx.createBuffer(1, n, 24000);

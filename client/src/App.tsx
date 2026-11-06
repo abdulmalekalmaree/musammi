@@ -662,9 +662,11 @@ export const App: React.FC = () => {
         <h1 className="brand">المُسَمِّع</h1>
         <button
           className="riwaya"
-          onClick={() => !active && setShowRiwayat(true)}
-          aria-label={`الرواية: ${r.name}${active ? '' : '، اضغط للتغيير'}`}
-          disabled={active}
+          onClick={() => {
+            session.current?.hold(true);
+            setShowRiwayat(true);
+          }}
+          aria-label={`الرواية: ${r.name}، اضغط للتغيير`}
         >
           <span className="ink" aria-hidden="true" />
           <span className="riwaya-name">{r.short}</span>
@@ -754,10 +756,16 @@ export const App: React.FC = () => {
         <RiwayaSheet
           current={riwaya}
           onPick={(k) => {
-            setRiwayaState(k);
+            const s = session.current;
+            if (s && k !== riwaya) s.pickRiwaya(k).catch(() => {});
+            else setRiwayaState(k);
+            s?.hold(false);
             setShowRiwayat(false);
           }}
-          onClose={() => setShowRiwayat(false)}
+          onClose={() => {
+            session.current?.hold(false);
+            setShowRiwayat(false);
+          }}
         />
       )}
     </div>
@@ -786,7 +794,7 @@ const RiwayaSheet: React.FC<{ current: RiwayaKey; onPick: (k: RiwayaKey) => void
             <span className="riwaya-row-sample" style={{ fontFamily: `'Mushaf-${x.key}', serif` }}>{x.sample}</span>
           </button>
         ))}
-        <p className="faint">ويمكنك أن تطلبها من شيخك بصوتك في أثناء الجلسة: «سأقرأ برواية قالون».</p>
+        <p className="faint">ويمكنك أن تطلبها من شيخك بصوتك في أثناء الجلسة: «سأقرأ برواية قالون»، فينتقل إليها دون أن يسألك.</p>
       </div>
     </div>
   );

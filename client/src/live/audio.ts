@@ -205,11 +205,11 @@ export interface RecitationArgs {
   reciter?: string;
 }
 
-/** Did he name an end? If not, one ayah is played, whatever range the model chose (the mic is shut while it plays). A surah or a portion of it, «إلى آخر…», «إلى قوله…», or a number of ayat. The range the model
+/** Did he name an end? If not, one ayah is played, whatever range the model chose (the mic is shut while it plays). A surah or a portion of it, «إلى آخر…», «إلى قوله…», «إلى الثالثة», or a number of ayat («ثلاثة آيات», «الآيات الثلاث»; 2026-11-03 16:04 played one). The range the model
  *  fills in by itself otherwise runs to the surah's end (2026-10-30: «شغل الآية التي وقفت عندها» → 23:72–119). */
 export function namesAnEnd(said: string): boolean {
   return /[\d\u0660-\u0669]/.test(said)
-    || /سوره|كامل|حزب|جزء|ثمن|ربع|صفحه|(الي|حتي) (اخر|نهايه|الايه|ايه|قوله|اثن|ثلاث|اربع|خمس|ست|سبع|ثمان|تسع|عشر|مئه|مائه)|ايتين|(ثلاث|اربع|خمس|ست|سبع|ثمان|ثماني|تسع|عشر|عشرين|ثلاثين) (ايات|ايه)/.test(normalizeArabic(said));
+    || /سوره|كامل|حزب|جزء|ثمن|ربع|صفحه|(الي|حتي) (ال)?(اخر|نهايه|الايه|ايه|قوله|اثن|ثاني|ثلاث|ثالث|اربع|رابع|خمس|ست|سادس|سبع|سابع|ثمان|تسع|تاسع|عشر|عاشر|مئه|مائه)|ايتين|(ثلاث|اربع|خمس|ست|سبع|ثمان|ثماني|تسع|عشر|عشرين|ثلاثين)ه? (ايات|ايه)|ايات (ال)?(ثلاث|اربع|خمس|ست|سبع|ثمان|تسع|عشر)/.test(normalizeArabic(said));
 }
 
 const LETTERS = /[ء-يٱ-ۓ]/;
