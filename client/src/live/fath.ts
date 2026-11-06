@@ -21,7 +21,7 @@ interface Piece {
 }
 
 /** The first MPEG frame header in the bytes (a header followed by another a frame later), or -1. */
-function firstFrame(b: Uint8Array): number {
+export function firstFrame(b: Uint8Array): number {
   for (let i = 0; i + 4 < b.length; i++) {
     if (b[i] !== 0xff || (b[i + 1] & 0xe6) !== 0xe2) continue; // sync, MPEG-1, layer III
     const br = b[i + 2] >> 4, sr = (b[i + 2] >> 2) & 3, pad = (b[i + 2] >> 1) & 1;
