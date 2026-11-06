@@ -453,6 +453,21 @@ export class PositionTracker {
     return out.join(' ');
   }
 
+  /** Where a fath starts and how many printed words it covers (the words of nextPhrase): the recorded fath (fath.ts)
+   *  plays exactly those words of the reciter's recording. */
+  fathPlace(max = 6): { ayah: Ayah; word: number; count: number } | undefined {
+    const k0 = this.fathAt();
+    const w0 = this.words[k0];
+    if (!w0) return undefined;
+    let count = 1;
+    for (let k = k0, n = 0; k < this.words.length && n < max; k++, n++) {
+      const { t, idx, pk } = this.words[k];
+      count = pk - w0.pk + 1;
+      if (/[\u06D6-\u06DB]/.test(t ?? '') || this.words[k + 1]?.idx !== idx) break;
+    }
+    return { ayah: this.ayat[w0.idx], word: w0.pk, count };
+  }
+
   /** The mushaf's own words from index `from` to `to` (exclusive), as printed in this riwaya, with the number after
    *  each ayah that ends inside: what a stretch read right is shown as. */
   printed(from: number, to: number): string {

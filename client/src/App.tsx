@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { RecitationSession, type MushafData, type Place, type SessionState, type ShownCard, type VoiceLink, type WordAt } from './live/session';
+import { RecitationSession, type MushafData, type OptionName, type Options, type Place, type SessionState, type ShownCard, type VoiceLink, type WordAt } from './live/session';
 import { RIWAYAT, riwayaOf, type RiwayaKey } from './live/riwayat';
 import { recordMic } from './live/recorder';
 import { loadRiwaya, setRiwaya, type SurahMeta } from './services/quranData';
@@ -31,6 +31,9 @@ const KEEPALIVE_MAX = 60_000; // a keepalive request body must stay under 64 KB
 const SAVE_EVERY = 60_000; // a running session is saved this often (when something changed), so a killed app loses little
 const PAGE_KEY = 'hifz_warsh_page';
 const HIDDEN_KEY = 'hifz_warsh_hidden';
+const OPTIONS_KEY = 'hifz_warsh_options'; // the settings saved by voice (set_option, save=true)
+const TEXT_SIZE_KEY = 'hifz_warsh_text_size'; // the writing's size, 0.8–1.5
+const TEXT_SIZES = [0.8, 0.9, 1, 1.15, 1.3, 1.5];
 const OPEN_PAGE_MS = 1200; // a page he turned to and stayed on is where he will recite (not each page swiped past)
 const MISS_MS = 4000;
 const FRESH_MS = 1200; // a word just written keeps the ink colour this long
@@ -100,7 +103,19 @@ function withoutMistake(lines: Line[], id: number): Line[] {
   return lines.map((l, i) => (i >= first && i <= at ? { ...l, gone: true } : l));
 }
 
-const isRedo = (text: string) => normalizeTranscript(text).split(' ').every((w) => w === 'اعد');
+// the correction word («أعد»; «سبحان الله» in salat): a short mark on the screen, and the mistake before it leaves with it
+const isRedo = (text: string) => {
+  const n = normalizeTranscript(text);
+  return n.split(' ').every((w) => w === 'اعد') || n === 'سبحان الله';
+};
+
+function loadOptions(): Options {
+  try {
+    return JSON.parse(store.get(OPTIONS_KEY) || '{}');
+  } catch {
+    return {};
+  }
+}
 
 let surahNames: SurahMeta[] = [];
 const nameOf = (s: number) => surahNames.find((x) => x.no === s)?.name_ar ?? String(s);
@@ -170,6 +185,8 @@ export const App: React.FC = () => {
   const [card, setCard] = useState<ShownCard | null>(null);
   const [history, setHistory] = useState<Past[]>(loadHistory);
   const [showHistory, setShowHistory] = useState(false);
+  const [hideText, setHideText] = useState(false); // the writing hidden, this session only (user 2026-11-06)
+  const [textSize, setTextSize] = useState(() => (TEXT_SIZES.includes(Number(store.get(TEXT_SIZE_KEY))) ? Number(store.get(TEXT_SIZE_KEY)) : 1));
   const [riwaya, setRiwayaState] = useState<RiwayaKey>(() => (MUSHAF ? 'warsh' : riwayaOf(store.get(RIWAYA_KEY)).key));
   const [showRiwayat, setShowRiwayat] = useState(false);
   const [mushaf, setMushaf] = useState<string | null>(null); // the recorded mushaf is playing
@@ -228,6 +245,10 @@ export const App: React.FC = () => {
   const now = useRef({ pageOf, wordsOn, hidden });
   now.current = { pageOf, wordsOn, hidden };
   useEffect(() => store.set(PAGE_KEY, String(page)), [page]);
+  useEffect(() => {
+    store.set(TEXT_SIZE_KEY, String(textSize));
+    document.documentElement.style.setProperty('--text-scale', String(textSize));
+  }, [textSize]);
   useEffect(() => store.set(HIDDEN_KEY, hidden ? '1' : null), [hidden]);
 
   // The phone may kill the app (swiped away, screen off, out of memory) without «إنهاء»: save as it goes,
@@ -458,6 +479,7 @@ export const App: React.FC = () => {
     }
     setNote('');
     setLines([]);
+    setHideText(false);
     setCard(null);
     setPosition('');
     setWritten(new Set());
@@ -482,8 +504,13 @@ export const App: React.FC = () => {
       const back = lastPlace();
       const backId = back && book ? [...book.quran.values()].find((x) => x.s === back.s && x.a === back.a)?.id : undefined;
       const resume = !MUSHAF || (backId && pageOf?.get(wordKey(backId, 0)) === page) ? back : undefined;
+      // a setting changed by voice: the screen follows, and a saved one is kept for the next sessions
+      const setOption = (name: OptionName, value: string, save: boolean) => {
+        if (name === 'text') setHideText(value === 'hidden');
+        if (save) store.set(OPTIONS_KEY, JSON.stringify({ ...loadOptions(), [name]: value }));
+      };
       s = new RecitationSession(
-        { getToken, getListenToken, mushaf, switchRiwaya, fromHafs, pastSessions: () => pastSessionsText(loadHistory().filter((p) => p.at !== startedAt.current)), tafsir, library, nextExamQuestion, resume, record, mode: MODE },
+        { getToken, getListenToken, mushaf, switchRiwaya, fromHafs, pastSessions: () => pastSessionsText(loadHistory().filter((p) => p.at !== startedAt.current)), tafsir, library, nextExamQuestion, resume, record, mode: MODE, options: loadOptions(), setOption },
         {
           onState: (st, detail) => {
             if (session.current !== s) return; // replaced by a newer start(), or already stopped
@@ -700,10 +727,12 @@ export const App: React.FC = () => {
           </button>
         )}
 
-        {lines.length > 0 ? (
+        {lines.length > 0 && hideText ? (
+          <p className="faint hidden-note">الكتابة مخفية في هذه الجلسة</p>
+        ) : lines.length > 0 ? (
           <div className="captions" ref={captions} aria-live="polite">
             {shownLines(lines).slice(-SHOWN_LINES).map((l) => (
-              <p key={l.id} className={`line ${l.who} ${l.live ? 'live' : ''} ${!l.parts && l.m ? 'mushaf' : ''}`}>
+              <p key={l.id} className={`line ${l.who} ${l.live ? 'live' : ''} ${!l.parts && l.m ? 'mushaf' : ''} ${l.who === 'teacher' && isRedo(l.text) ? 'redo' : ''}`}>
                 {l.parts ? l.parts.map((p) => <span key={p.id} className={p.m || p.live ? 'bright' : ''}>{(p.m ?? p.text).trim()} </span>) : (l.m ?? l.text)}
               </p>
             ))}
@@ -730,6 +759,13 @@ export const App: React.FC = () => {
 
       {active && (
         <footer className="bottom">
+          <button className="small" onClick={() => setTextSize((x) => TEXT_SIZES[Math.max(0, TEXT_SIZES.indexOf(x) - 1)])} aria-label="تصغير الخط" disabled={textSize === TEXT_SIZES[0]}>
+            أ−
+          </button>
+          <button className="small" onClick={() => setHideText((h) => !h)}>{hideText ? 'إظهار الكتابة' : 'إخفاء الكتابة'}</button>
+          <button className="small" onClick={() => setTextSize((x) => TEXT_SIZES[Math.min(TEXT_SIZES.length - 1, TEXT_SIZES.indexOf(x) + 1)])} aria-label="تكبير الخط" disabled={textSize === TEXT_SIZES[TEXT_SIZES.length - 1]}>
+            أ+
+          </button>
           <button className="end" onClick={stop}>إنهاء</button>
         </footer>
       )}

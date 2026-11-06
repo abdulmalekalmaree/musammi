@@ -12,7 +12,8 @@ export interface Reciter {
   name: string;
   folder: string;
   read?: number; // mp3quran timing id; none: whole surahs only
-  words?: string; // word timings: client/public/riwayat/<riwaya>/words/<words>/NNN.json (scripts/build_word_timings.py)
+  words?: string; // word timings: client/public/riwayat/<riwaya>/words/<words>/NNN.json (scripts/build_word_timings.py; a surah
+  // without a file plays from the ayah start). Every reciter with timings is being aligned on crop-vm (2026-11-06).
 }
 
 // Murattal only (no mujawwad). The first is the default: the shortest recording among the best-known reciters
@@ -20,20 +21,20 @@ export interface Reciter {
 export const RECITERS: Record<RiwayaKey, Reciter[]> = {
   warsh: [
     { name: 'العيون الكوشي', folder: CDN + 'laayoun-kouchi/r1/', read: 16, words: 'laayoun-kouchi' },
-    { name: 'محمود خليل الحصري', folder: CDN + 'mahmoud-husary/r3/', read: 120 },
+    { name: 'محمود خليل الحصري', folder: CDN + 'mahmoud-husary/r3/', read: 120, words: 'mahmoud-husary' },
     { name: 'عبد الباسط عبد الصمد', folder: CDN + 'abdulbasit-abdulsamad/r2/' },
-    { name: 'عمر القزابري', folder: CDN + 'omar-kazabri/r1/', read: 80 }, // user, 2026-10-29
-    { name: 'ياسين الجزائري', folder: CDN + 'yassen-jazairi/r1/', read: 14 },
+    { name: 'عمر القزابري', folder: CDN + 'omar-kazabri/r1/', read: 80, words: 'omar-kazabri' }, // user, 2026-10-29
+    { name: 'ياسين الجزائري', folder: CDN + 'yassen-jazairi/r1/', read: 14, words: 'yassen-jazairi' },
   ],
-  qaloon: [{ name: 'علي الحذيفي', folder: CDN + 'ali-hudhaifi/r2/', read: 75 }],
+  qaloon: [{ name: 'علي الحذيفي', folder: CDN + 'ali-hudhaifi/r2/', read: 75, words: 'ali-hudhaifi' }],
   hafs: [
-    { name: 'سعود الشريم', folder: CDN + 'saud-shuraim/r1/', read: 31 },
-    { name: 'محمد صديق المنشاوي', folder: CDN + 'muhammad-minshawi/r1/', read: 112 },
+    { name: 'سعود الشريم', folder: CDN + 'saud-shuraim/r1/', read: 31, words: 'saud-shuraim' },
+    { name: 'محمد صديق المنشاوي', folder: CDN + 'muhammad-minshawi/r1/', read: 112, words: 'muhammad-minshawi' },
   ],
-  shouba: [{ name: 'علي الحذيفي', folder: CDN + 'ali-hudhaifi/r3/', read: 305 }],
-  doori: [{ name: 'محمود خليل الحصري', folder: CDN + 'mahmoud-husary/r4/', read: 269 }],
-  soosi: [{ name: 'عبد الرشيد صوفي', folder: CDN + 'abdulrasheed-sufi/r2/', read: 65 }],
-  bazzi: [{ name: 'عكاشة كميني', folder: CDN + 'okasha-kameny/r2/', read: 296 }],
+  shouba: [{ name: 'علي الحذيفي', folder: CDN + 'ali-hudhaifi/r3/', read: 305, words: 'ali-hudhaifi' }],
+  doori: [{ name: 'محمود خليل الحصري', folder: CDN + 'mahmoud-husary/r4/', read: 269, words: 'mahmoud-husary' }],
+  soosi: [{ name: 'عبد الرشيد صوفي', folder: CDN + 'abdulrasheed-sufi/r2/', read: 65, words: 'abdulrasheed-sufi' }],
+  bazzi: [{ name: 'عكاشة كميني', folder: CDN + 'okasha-kameny/r2/', read: 296, words: 'okasha-kameny' }],
   qumbul: [{ name: 'أحمد ديبان', folder: CDN + 'ahmad-deeban/r3/' }],
 };
 
