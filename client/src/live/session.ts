@@ -194,6 +194,10 @@ const WHY_REDO = /(^| )((لماذا|ليش|علاش|لم|لمذا) ?(قلت |ق�
 const SKIP_S_PER_WORD = 0.35;
 const SKIP_UNMATCHED = 3;
 const HIDDEN_MAX_MS = 10 * 60 * 1000; // a page hidden this long while reconnecting ends the session
+// An invitation to start («تفضل، أنا معك»، «بسم الله، أسمعك»، «خذ وقتك») is said once: 2026-11-06 23:38 «سورة الغاشية»
+// got three in 12 s, 22:30 four greetings on nothing. Judged on the reply's first words, like every mute.
+const INVITE_WORDS = new Set(['بسم', 'باسم', 'الله', 'الرحمن', 'الرحيم', 'تفضل', 'تفضلي', 'انا', 'معك', 'اسمعك', 'اسمع', 'خذ', 'وقتك', 'ابدا', 'بالراحه', 'هيا', 'يلا', 'متى', 'شئت', 'في', 'انتظارك', 'لك']);
+const INVITE_MS = 60000;
 const VOICE_GAIN = 0.8;
 const SOFT_GAIN = 0.45; // «أعِد»، «أحسنت»: a quiet word over the recitation
 const WORD_GAIN = 0.6; // the recorded correction word (client/public/voice/)
@@ -222,6 +226,12 @@ export function cleanSpoken(text: string): string {
 
 const echoWords = (text: string) =>
   normalizeTranscript(cleanSpoken(text).replace(/["«»()﴿﴾]/g, ' ')).split(' ').filter((w) => w.length >= 2);
+
+/** Nothing but an invitation to start, so far («تفضل، أنا معك», «بسم الله، أسمعك»). */
+const isInvite = (norm: string) => {
+  const ws = norm.split(' ').filter(Boolean);
+  return ws.length > 0 && ws.every((w) => INVITE_WORDS.has(w));
+};
 
 /** `heard` is `said` coming back: three words or more (fewer tell nothing), nearly all of them the teacher's. */
 export function isOwnEcho(heard: string, said: string): boolean {
@@ -331,6 +341,7 @@ export class RecitationSession {
   private startedAt = 0;
   private skipGapMs = 0; // time since the last matched chunk when the chunk that showed a skip arrived
   private skipUnmatched = 0; // heard words before that chunk (since the last generation) that matched nothing
+  private lastInviteAt = 0; // when an invitation to start last played
   private mutedWhy = '';
   private recitedLast = false; // his last finished stretch read at the tracker's place (not talk)
   private talkedLast = false; // his last finished stretch had a word of talk and hardly read at his place
@@ -1024,6 +1035,10 @@ export class RecitationSession {
     const recent = Date.now() - this.lastSaid.at < REPEAT_MS;
     if (recent && redo && this.lastSaid.word === redo && this.heardWords < 2) return 'repeat';
     if (recent && !redo && norm === this.lastSaid.text && this.heardWords < 3) return 'repeat';
+    if (!redo && isInvite(norm)) {
+      if (Date.now() - this.lastInviteAt < INVITE_MS) return 'invite again';
+      this.lastInviteAt = Date.now();
+    }
     if (this.praying) return redo ? (this.stretchWasRight() ? 'breath' : '') : this.noFath || !this.tracker.isNear(first) ? 'not a fath' : '';
     if (redo) return this.breathNotSlip() ? 'breath' : this.talkedLast ? 'talk' : '';
     // mushaf words at his place, unasked, while he recites: a fath he did not ask for (user 2026-11-06)
