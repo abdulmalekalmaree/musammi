@@ -106,6 +106,28 @@ button {
   opacity: 0.9;
 }
 
+/* the header's tools: the mushaf button (the page instead of the conversation; by voice «افتح المصحف») and the badge */
+.top-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--rule);
+  color: var(--parchment-dim);
+}
+
+.mode-btn:active {
+  background: var(--night-2);
+}
+
 .ink {
   width: 9px;
   height: 9px;

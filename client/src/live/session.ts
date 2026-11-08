@@ -121,6 +121,8 @@ const IDLE_MS = 3 * 60 * 1000; // no recitation and no reply from the teacher fo
 const PRAYER_IDLE_MS = 20 * 60 * 1000; // sujud, tashahhud and du'a are long silences
 const LAPSE_MS = 3500; // in salat: silence inside an ayah this long → the fath (outside salat only when asked, user 2026-11-06)
 const FATH_ASKED = /(^| )(ا?فتح|تفتح|ما بعدها|ما بعده)( |$)/; // «افتح» / «افتح عليّ» / «ما بعدها؟»
+// «افتح المصحف», «أرني الصفحة»: the mushaf page on the screen (set_option screen), not a fath
+const SCREEN_ASKED = /(^| )(المصحف|الصفحه|وضع المصحف|شاشه الكلام)( |$)/;
 const IDLE_MSG = 'انتهت الجلسة تلقائياً بعد 3 دقائق دون تلاوة أو حوار، توفيراً للحصة.';
 // Takbir starts the salat and taslim ends it: the reciter does not have to announce the prayer.
 const TAKBIR = /الله ?اكبر/;
@@ -133,9 +135,14 @@ const STANDING = /كل مره|دائما|وهكذا/;
 const TALK = /(^| )(هل|ماذا|لماذا|كيف|صحيح|طيب|يا شيخ|اعيد|الخطا|انا|قلت|نعم|اسف|عفوا|شكرا)( |$)/; // a request that holds for the requests after it («…تضيف ثلاث آيات أخرى… وهكذا», 2026-11-03 16:04)
 const QUICK_TOOLS = new Set(['open_mushaf', 'show_ayah', 'set_riwaya', 'prayer_mode', 'play_recitation', 'set_option', 'play_reciter', 'session_review']);
 // Settings the reciter changes by voice (set_option): kept here for the session, by the app when saved.
-export type OptionName = 'reciter' | 'text' | 'voice' | 'ayat_per_play';
+export type OptionName = 'reciter' | 'text' | 'voice' | 'ayat_per_play' | 'screen';
 export type Options = Partial<Record<OptionName, string>>;
 const VOICE_SCALE: Record<string, number> = { low: 0.6, normal: 1, loud: 1.35 };
+// The screen switched mid-session (setMode): what holds from now on, until the handover brings the mode's own prompt.
+const NOTE_MUSHAF =
+  '(ملاحظة آلية من التطبيق: انتقلت الشاشة إلى وضع المصحف: صفحة مصحف المدينة برواية ورش أمام القارئ، يقلّبها بإصبعه، ويُظهر كتابتها أو يخفيها بزرّ العين، فإذا أخفاها كتب التطبيق ما يقرؤه صواباً في موضعه. من الآن: لا تفتح عليه أبداً، لا بعد خطأ ولا عند سكوت ولا في الصلاة ولا إذا طلب؛ إذا قال «افتح» فقل همساً «أظهِر الصفحة» ثم اسكت. في الصلاة لا تقل غير «أعِد». لا تفسير في هذا الوضع، ولا رواية غير ورش. show_ayah تفتح صفحة الآية ظاهرة. وإذا طلب العودة إلى شاشة الكلام («ارجع إلى الكلام») فاستدعِ set_option بـ screen=talk. لا تقل شيئاً بسبب هذه الملاحظة.)';
+const NOTE_TALK =
+  '(ملاحظة آلية من التطبيق: عادت شاشة الكلام بدل صفحة المصحف: يُكتب عليها ما يقرأ وما تقول. من الآن قواعد المُسَمِّع: لا فتح من تلقاء نفسك خارج الصلاة، وإذا قال «افتح» شغّله التطبيق من التسجيل وتصلك ملاحظة بذلك فاسكت؛ وفي الصلاة «سبحان الله» على الخطأ، والفتح عند الاستطعام يشغّله التطبيق. التفسير والروايات الأخرى تعود بعد لحظة. وإذا طلب المصحف («افتح المصحف») فاستدعِ set_option بـ screen=mushaf. لا تقل شيئاً بسبب هذه الملاحظة.)';
 // Reconnecting: nothing may hang the session or loop for ever.
 const CONNECT_MS = 15000; // one attempt (token, socket, setup) gets this long
 const RECONNECT_MS = 60000; // after a drop, keep trying this long (a phone switching networks)
@@ -209,6 +216,10 @@ const ASKED_MS = 12000; // a tool's answer or an app note may be answered a gene
 const WORDS = { aad: { file: 'aad', text: 'أعِد' }, subhan: { file: 'subhan', text: 'سبحان الله' } } as const;
 type Word = keyof typeof WORDS;
 const ECHO_AFTER_S = 5; // his transcript comes when the stretch closes, so its reply can start this long after the audio ended
+// ...and later still for a long answer: 11 s on 2026-11-07 15:52 (90 s: a 5 s answer; 107 s: its echo as his line,
+// and the model answered it «نعم، تفضل أنا معك»). Past ECHO_AFTER_S only a long echo counts: 8 words or more, most
+// of the answer's (his short courtesy in its words, «بارك الله فيك», is his).
+const LATE_ECHO_S = 15, LATE_ECHO_WORDS = 8, LATE_ECHO_COVER = 0.7;
 const ECHO_SHARE = 0.85; // of the words heard, so many are the teacher's own (not 4 of 5: «جزاك الله خيرا يا شيخ» was his)
 
 // The model sometimes "says" placeholders instead of staying silent: <no speech>, {pause}, *صمت تام*, <!-- … -->, ___
@@ -406,8 +417,13 @@ export class RecitationSession {
     for (const [k, v] of Object.entries(deps.options ?? {})) if (v) this.applyOption(k as OptionName, v);
   }
 
-  private get noFath() {
+  /** The mushaf mode: the page is the screen (client/src/mushaf/); set at the start, or switched to and back (setMode). */
+  private get onPage() {
     return this.deps.mode === 'mushaf';
+  }
+
+  private get noFath() {
+    return this.onPage;
   }
 
   /** Call from a user gesture (tap): audio contexts must be created/resumed inside it. */
@@ -1329,7 +1345,7 @@ export class RecitationSession {
         // «افتح»: the exact words come from the app, so the teacher never says them from memory
         // up to 4 words, or up to 8 when none of them is recitation («لا لا، افتح بعد ذلك» was missed, 2026-11-02 21:10)
         const youWords = plain(this.you).trim().split(/\s+/).length;
-        if (!this.noFath && FATH_ASKED.test(plain(this.you).trim()) && (youWords <= 4 || (youWords <= 8 && this.tracker.matched === this.youMatched)) &&
+        if (!this.noFath && FATH_ASKED.test(plain(this.you).trim()) && !SCREEN_ASKED.test(plain(this.you).trim()) && (youWords <= 4 || (youWords <= 8 && this.tracker.matched === this.youMatched)) &&
             (this.tracker.at() > 0 || this.exam)) {
           this.lapseSent = false;
           this.askFath('طلب القارئ الفتح');
@@ -1562,7 +1578,12 @@ export class RecitationSession {
       this.stopMushaf();
       this.stopPlayback();
       this.fath.stop();
-      this.muted = true;
+      // only a reply under way: with none, the flag stayed up and muted the next real answer (2026-11-07 15:52: hold
+      // at 171 s, then the answer at 185 s about the mushaf button was swallowed)
+      if (this.voiced || this.teacher || this.pending.length) {
+        this.muted = true;
+        this.mutedWhy = 'hold';
+      }
       this.pending = [];
     }
     this.lastActiveAt = Date.now();
@@ -1577,6 +1598,24 @@ export class RecitationSession {
     const note = `(ملاحظة آلية من التطبيق: اختار القارئ من الشاشة رواية ${riwayaOf(next.key).name}. احكم بها من الآن، ولا تقل شيئاً بسبب هذه الملاحظة.${where})\n${riwayaBrief(riwayaOf(next.key))}`;
     if (this.ready && !this.closing) this.send({ realtimeInput: { text: note } });
     else this.noteOnReopen = note;
+  }
+
+  /** The screen changed between the conversation and the mushaf page (set_option screen, or the buttons): the mode's
+   *  own rules hold here at once (never a fath, «أعِد» alone in salat), the teacher is told, and the mode's prompt and
+   *  tools come with the next handover, due at the next quiet moment. The page's writing needs no catching up: the app
+   *  keeps it in both modes. Returns the note: sent here for a button, carried in the tool's answer for the voice. */
+  setMode(mode: 'mushaf' | undefined, how: 'voice' | 'button'): string {
+    const note = mode === 'mushaf' ? NOTE_MUSHAF : NOTE_TALK;
+    if (this.onPage === (mode === 'mushaf')) return note;
+    this.deps.mode = mode;
+    this.ev.onEvent(`screen ${mode ?? 'talk'} (${how})`);
+    if (mode === 'mushaf') this.fath.stop(); // a fath under way has no place on the page
+    if (this.connectedAt) this.connectedAt = Math.min(this.connectedAt, Date.now() - HANDOVER_MS); // handoverDue at the next quiet moment
+    if (how === 'button') {
+      if (this.ready && !this.closing) this.send({ realtimeInput: { text: note } });
+      else this.noteOnReopen = note;
+    }
+    return note;
   }
 
   /** He turned the mushaf to a page: he will recite from there. The tracker opens it (the place is not confirmed, so
@@ -1786,7 +1825,7 @@ export class RecitationSession {
           const s = Number(args.surah) || this.current?.s;
           const a = Number(args.ayah) || this.current?.a;
           const ayah = m.quran.find((x) => x.s === s && x.a === a);
-          if (ayah && this.ev.onShow) {
+          if (ayah && this.ev.onShow && this.onPage) {
             this.ev.onShow(ayah.id, false);
             response = { result: 'فُتحت صفحتها وظهرت الكتابة على الشاشة.' };
           } else if (ayah) {
@@ -1830,7 +1869,7 @@ export class RecitationSession {
             response = { result: `${missing}${r.note}يُتلى الآن بصوت ${r.span.reciter} برواية ${riwayaOf(m.key).short}. اسكت حتى ينتهي.` };
           }
         } else if (c.name === 'set_option') {
-          response = this.setOption(String(args.name), String(args.value ?? ''), args.save === true || String(args.save) === 'true');
+          response = await this.setOption(String(args.name), String(args.value ?? ''), args.save === true || String(args.save) === 'true');
         } else if (c.name === 'past_sessions') {
           response = { result: this.deps.pastSessions() || 'لا توجد جلسات سابقة على هذا الجهاز.' };
         }
@@ -1868,12 +1907,14 @@ export class RecitationSession {
 
   // ── settings (set_option) ──────────────────────────────────────────────
   /** A setting changed by voice: applied here, and handed to the app (the screen, and storage when saved). */
-  private setOption(name: string, value: string, save: boolean): Record<string, unknown> {
+  private async setOption(name: string, value: string, save: boolean): Promise<Record<string, unknown>> {
     const m = this.deps.mushaf;
-    const names: OptionName[] = ['reciter', 'text', 'voice', 'ayat_per_play'];
+    const names: OptionName[] = ['reciter', 'text', 'voice', 'ayat_per_play', 'screen'];
     if (!names.includes(name as OptionName)) return { error: `لا إعداد بهذا الاسم. الإعدادات: ${names.join('، ')}` };
     const n = name as OptionName;
     let set = value.trim();
+    let switched: MushafData | null = null; // the page is Warsh only: another riwaya is switched first
+    let note = ''; // the screen changed: what holds from now on
     if (n === 'reciter') {
       const r = reciterOf(m.key, set);
       if (!r) return { error: `لا تسجيل لهذا الاسم برواية ${riwayaOf(m.key).short}. المصاحف المسجّلة: ${recitersText(m.key)}` };
@@ -1885,6 +1926,12 @@ export class RecitationSession {
     } else if (n === 'voice') {
       set = /low|منخفض|خافت|اخفض/.test(set) ? 'low' : /loud|high|مرتفع|عال|ارفع/.test(set) ? 'loud' : /normal|عادي|وسط/.test(set) ? 'normal' : '';
       if (!set) return { error: 'القيمة: low أو normal أو loud' };
+    } else if (n === 'screen') {
+      set = /mushaf|مصحف|صفح|page/.test(set) ? 'mushaf' : /talk|كلام|حوار|محادث|conversation|chat/.test(set) ? 'talk' : '';
+      if (!set) return { error: 'القيمة: mushaf أو talk' };
+      save = false; // this session: the address the app was opened or installed from decides the next time
+      if (set === 'mushaf' && m.key !== 'warsh') switched = await this.applyRiwaya('warsh');
+      note = this.setMode(set === 'mushaf' ? 'mushaf' : undefined, 'voice');
     } else {
       const k = Number(set.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))));
       if (!(k >= 1 && k <= 10)) return { error: 'عدد من 1 إلى 10' };
@@ -1897,8 +1944,9 @@ export class RecitationSession {
       return { error: String(e) };
     }
     this.ev.onEvent(`option ${n}=${set}${save ? ' (saved)' : ''}`);
-    const said = n === 'reciter' ? `القارئ الافتراضي الآن: ${set}` : n === 'text' ? (set === 'hidden' ? 'أُخفيت الكتابة' : 'أُظهرت الكتابة') : n === 'voice' ? `مستوى الصوت: ${set === 'low' ? 'منخفض' : set === 'loud' ? 'مرتفع' : 'عادي'}` : `في كل تشغيل ${set} آيات: مرّر to_ayah = from_ayah + ${Number(set) - 1} في كل play_recitation ما لم يذكر نهاية أخرى`;
-    return { result: `${said}${save ? '، محفوظ للجلسات القادمة' : n === 'text' ? ' (لهذه الجلسة)' : '، لهذه الجلسة'}.` };
+    const said = n === 'reciter' ? `القارئ الافتراضي الآن: ${set}` : n === 'text' ? (set === 'hidden' ? 'أُخفيت الكتابة' : 'أُظهرت الكتابة') : n === 'voice' ? `مستوى الصوت: ${set === 'low' ? 'منخفض' : set === 'loud' ? 'مرتفع' : 'عادي'}` : n === 'screen' ? (set === 'mushaf' ? 'صار المصحف على الشاشة' : 'عادت شاشة الكلام') : `في كل تشغيل ${set} آيات: مرّر to_ayah = from_ayah + ${Number(set) - 1} في كل play_recitation ما لم يذكر نهاية أخرى`;
+    const warsh = switched ? ` وصارت الرواية ${riwayaOf(switched.key).name}: احكم بها من الآن، واستدعِ open_mushaf للموضع إذا قرأ.\n${riwayaBrief(riwayaOf(switched.key))}` : '';
+    return { result: `${said}${save ? '، محفوظ للجلسات القادمة' : n === 'text' ? ' (لهذه الجلسة)' : n === 'screen' ? '' : '، لهذه الجلسة'}.${warsh}${note ? `\n${note}` : ''}` };
   }
 
   private applyOption(n: OptionName, v: string) {
@@ -2027,7 +2075,11 @@ export class RecitationSession {
   private ownEcho(): boolean {
     const ctx = this.outCtx;
     const s = this.spoken;
-    if (!ctx || !s || ctx.currentTime > this.playEnd + ECHO_AFTER_S || !isOwnEcho(this.heardText, s.text)) return false;
+    if (!ctx || !s || ctx.currentTime > this.playEnd + LATE_ECHO_S || !isOwnEcho(this.heardText, s.text)) return false;
+    if (ctx.currentTime > this.playEnd + ECHO_AFTER_S) {
+      const heard = new Set(echoWords(this.heardText)), own = echoWords(s.text);
+      if (heard.size < LATE_ECHO_WORDS || own.filter((w) => heard.has(w)).length < own.length * LATE_ECHO_COVER) return false;
+    }
     return (this.tracker.matched - this.heardFrom) * 2 < echoWords(this.heardText).length;
   }
 
