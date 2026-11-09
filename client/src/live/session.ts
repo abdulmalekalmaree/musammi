@@ -19,7 +19,7 @@
 //   a second connection is refused while the first is open («session is already connected to an existing client»).
 
 import { DEFAULT_PAUSES, PauseSegmenter } from './pauses';
-import { readRunAfter, type ReadRun, formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, sim, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
+import { readRunAfter, type ReadRun, type FarshHeard, formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, sim, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
 import { normalizeTranscript } from '../utils/arabic';
 import { libraryNote, riwayaBrief } from './prompt';
 import { namesAnEnd, pausedCount, phraseSpan, recitationSpan, reciterOf, RECITERS, recitersText, surahWords, type AyahWords, type Span } from './audio';
@@ -435,6 +435,11 @@ export class RecitationSession {
   private stretchHits: number[] = [];
   private lastJudged = -1; // the last word of the last stretch that passed
   private standing = ''; // what he asked for every time, this session
+  // Rung 0 of the riwaya check (campaign 2026-11-09): the robust farsh words he read in Hafs's form, one per place, and
+  // how many in this riwaya's own. Two in Hafs's and none in the own: the teacher asks once «أتقرأ لحفص؟».
+  private farshHafs = new Map<string, FarshHeard>();
+  private farshOwn = 0;
+  private riwayaAsked = false;
   private prefReciter = ''; // the default reciter for playback and the fath (set_option)
   private voiceScale = 1; // the teacher's volume (set_option voice)
 
@@ -1399,6 +1404,7 @@ export class RecitationSession {
         this.skipUnmatched = this.heardWords - (this.tracker.matched - this.heardFrom);
         const m0 = this.tracker.matched;
         const moved = this.tracker.feed(t + ' ');
+        this.countFarsh();
         this.reveal(moved);
         const chunkWords = plain(t).split(/\s+/).filter((w) => w.length >= 2).length;
         this.heardWords += chunkWords;
@@ -1553,6 +1559,7 @@ export class RecitationSession {
         this.afterTool = false;
         this.reopen();
         if (!said && !toolAsked) this.unanswered(heardNow, recitedNow);
+        this.askRiwaya();
         // the stretch went back over what was already recited, up to where it stopped, and the teacher
         // stayed silent: that is asking for what follows (istiṭʿām), not a correction after «أعد»
         const mark = this.stretchMark;
@@ -1651,9 +1658,44 @@ export class RecitationSession {
     this.ev.onMiss?.(t.printedAt(at) ?? null);
   }
 
+  /** The robust farsh words the tracker just heard: in Hafs's form, or in this riwaya's own. */
+  private countFarsh() {
+    for (const f of this.tracker.takeFarsh()) {
+      this.ev.onEvent(`farsh ${f.hafs ? 'hafs' : 'own'} ${f.ayah.s}:${f.ayah.a} ${f.heard}`);
+      if (!f.hafs) this.farshOwn++;
+      else this.farshHafs.set(`${f.ayah.id} ${f.own}`, f);
+    }
+  }
+
+  /** After a judgement: two robust farsh words read Hafs's way and none his riwaya's way (each already a mistake, so
+   *  already «أعِد»): the teacher asks once, «أتقرأ لحفص؟» (user 2026-11-09: aloud, once, short; the «أعد» stays). Not in
+   *  salat (asked after it), nor while he repeats a lesson's step. One Hafs form stays what it was: a mistake. */
+  private askRiwaya() {
+    if (this.riwayaAsked || this.praying || this.lesson?.waiting || this.farshOwn > 0 || this.farshHafs.size < 2) return;
+    const m = this.deps.mushaf;
+    if (m.key === 'hafs' || !this.ready || this.closing) return;
+    this.riwayaAsked = true;
+    const short = riwayaOf(m.key).short;
+    const seen = [...this.farshHafs.values()];
+    const name = (s: number) => m.surahs.find((x) => x.no === s)?.name_ar ?? String(s);
+    const list = seen.slice(0, 3).map((f) => `«${f.heard}» مكان «${f.own}» (${name(f.ayah.s)} ${f.ayah.a})`).join('، ');
+    this.ev.onEvent(`riwaya? hafs ×${seen.length}: ${seen.map((f) => `${f.heard} ${f.ayah.s}:${f.ayah.a}`).join(', ')}`);
+    const yes = this.onPage
+      ? 'فإن قال نعم فقل له إن رواية حفص في شاشة الكلام («ارجع إلى الكلام» ثم يطلبها)'
+      : 'فإن قال نعم فاستدعِ set_riwaya بـ hafs ثم open_mushaf لموضعه';
+    this.send({
+      realtimeInput: {
+        text: `(ملاحظة آلية من التطبيق: قرأ القارئ كلمات بصيغة حفص حيث تختلف ${short}، ولم يقرأ شيئاً منها بصيغة ${short}: ${list}. ` +
+          `اسأله الآن مرة واحدة بهذه الكلمات وحدها: «أتقرأ لحفص؟». ${yes}، وإن قال لا فلا تعد إلى السؤال، وصيغ حفص عنده أخطاء كما كانت.)`,
+      },
+    });
+  }
+
   private async applyRiwaya(key: string): Promise<MushafData> {
     const next = await this.deps.switchRiwaya(riwayaOf(key).key);
     this.deps.mushaf = next;
+    this.farshHafs.clear(); // the farsh are the new riwaya's now
+    this.farshOwn = 0;
     this.endLesson('riwaya');
     this.lastPlayed = null;
     this.locator = null;

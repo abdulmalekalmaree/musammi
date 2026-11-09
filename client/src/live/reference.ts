@@ -185,6 +185,37 @@ export function spokenForm(printed: string): string | undefined {
 }
 const simWord = (w: string, x: { w: string; h?: string; v?: string }) => Math.max(sim(w, x.w), x.h ? sim(w, x.h) : 0, x.v ? sim(w, x.v) : 0);
 
+/**
+ * A farsh word whose Hafs form the live transcript writes only when he reads it so (campaign 2026-11-09, agent A):
+ * a consonant or the word's make-up differs («يخادعون»/«يخدعون», «نغفر»/«يغفر», «تعملون»/«يعملون»). Not the hamza
+ * («يومنون»/«يؤمنون»: every transcriber writes the Hafs hamza for Warsh's ibdal, 13/13 on the user's sessions), not a
+ * spelling («اامن»/«ءامن», «جزاؤا»/«جزاء», «بلقاء»/«بلقاي», «كلمه»/«كلمت», «وجنا»/«وجني»), not a long vowel alone
+ * («ملك»/«مالك»: Gemini wrote «مالك» for Husary's «ملك»). Both words as normalizeTranscript writes them.
+ */
+export function robustFarsh(own: string, hafs: string): boolean {
+  const ortho = (w: string) => w.replace(/^(و|ف|ب|ل|ك|و?ل|و?ب|و?ف)?اا/, (_m, p?: string) => (p ?? '') + 'ءا');
+  if (ortho(own) === hafs || ortho(hafs) === own) return false;
+  if (SAME_SOUND.has(`${own} ${hafs}`)) return false;
+  // the hamza on its seat or none, the seat itself (ؤا / ء), the rasm's ya after a long alif, the end's ta, the alif maqsura
+  const spelling = [hamzaFold, (w: string) => w.replace(/[ؤئء]/g, '').replace(/اي$/, 'ا').replace(/ا+/g, 'ا').replace(/[ته]$/, 'ه').replace(/ي$/, 'ا')];
+  return spelling.every((f) => {
+    const [a, b] = [f(own), f(hafs)];
+    return a !== b && a.replace(/ا/g, '') !== b.replace(/ا/g, '');
+  });
+}
+/** The hamza as its seat's letter, or none (the transcript writes «يؤمنون» and «يومنون» alike). */
+const hamzaFold = (w: string) => w.replace(/ؤ/g, 'و').replace(/ئ/g, 'ي').replace(/ء/g, '').replace(/ا+/g, 'ا');
+/** Spelt apart, read alike: «إِيلَٰفِهِمْ» / «إِۦلَٰفِهِمْ» (106:2: both read the ya). */
+const SAME_SOUND = new Set(['ايلافهم الافهم', 'ايلفهم الافهم']);
+
+/** A robust farsh word as heard: in Hafs's form (`hafs`) or in the riwaya's own; `own` as the mushaf prints it. */
+export interface FarshHeard {
+  hafs: boolean;
+  heard: string;
+  own: string;
+  ayah: { id: number; s: number; a: number };
+}
+
 /** The ayat he read last in one run (play_recitation's last_read). */
 export interface ReadRun {
   s: number;
@@ -199,8 +230,9 @@ export function readRunAfter(run: ReadRun | null, s: number, from: number, to: n
 
 /** Follows the reciter through the reference range using the live input transcription. */
 export class PositionTracker {
-  // idx → index in ayat; t: the word as printed; h: the word as Hafs reads it, where this riwaya differs (farsh)
-  private words: { w: string; idx: number; t?: string; h?: string; v?: string; pk: number }[] = [];
+  // idx → index in ayat; t: the word as printed; h: the word as Hafs reads it, where this riwaya differs (farsh); r: a
+  // farsh the transcript keeps (robustFarsh)
+  private words: { w: string; idx: number; t?: string; h?: string; r?: boolean; v?: string; pk: number }[] = [];
   private ptr = 0;
   private pending = '';
   ayat: Ayah[] = [];
@@ -220,6 +252,9 @@ export class PositionTracker {
   /** Every word matched, in order (index into the range's words; setRange starts it again): the words the mushaf mode
    *  writes on a hidden page. */
   hits: number[] = [];
+  /** The robust farsh words heard, each in Hafs's form or in this riwaya's own (rung 0 of the riwaya check, campaign
+   *  2026-11-09): the session takes them (takeFarsh) and asks once when he reads Hafs's. */
+  private farsh: FarshHeard[] = [];
 
   /**
    * A whole stretch (the transcript arrives per stretch): where in the range does it fit best? If clearly
@@ -230,24 +265,28 @@ export class PositionTracker {
     // start: the first word that fits (the search from k looks up to 6 words ahead for it)
     const fits = (k: number) => {
       let hit = 0, j = k, start = k;
-      const at: number[] = [];
+      const at: number[] = [], said: string[] = [];
       for (const w of ws) {
         for (let t = j; t < Math.min(j + (hit ? 3 : 6), this.words.length); t++) {
-          if (simWord(w, this.words[t]) >= 0.8) { if (!hit) start = t; hit++; j = t + 1; at.push(t); break; }
+          if (simWord(w, this.words[t]) >= 0.8) { if (!hit) start = t; hit++; j = t + 1; at.push(t); said.push(w); break; }
         }
       }
-      return { hit, start, end: j, at };
+      return { hit, start, end: j, at, said };
+    };
+    const took = (f: { at: number[]; said: string[] }) => {
+      this.hits.push(...f.at);
+      f.at.forEach((k, i) => this.heardFarsh(f.said[i], k));
     };
     const here = fits(Math.max(0, this.ptr - 3));
     if (here.hit >= ws.length * 0.5) return; // continues where it was
     const enough = (f: { hit: number; start: number }) => f.start >= 0 && f.hit >= Math.max(4, ws.length * 0.7);
-    const none = { hit: 0, start: -1, end: 0, at: [] as number[] };
+    const none = { hit: 0, start: -1, end: 0, at: [] as number[], said: [] as string[] };
     if (this.matched < 6) {
       // The starting place is not confirmed yet (a range opened at the surah's start, or a quick restart where the
       // last session stopped, while he reads elsewhere in it): go where the stretch clearly fits, ahead or behind,
       // unless it fits as well somewhere else (a refrain). Not a skip: he had not started here.
       let best = none;
-      const all: { hit: number; start: number; end: number; at: number[] }[] = [];
+      const all: ReturnType<typeof fits>[] = [];
       for (let k = 0; k < this.words.length; k++) {
         const f = fits(k);
         all.push(f);
@@ -256,7 +295,7 @@ export class PositionTracker {
       if (!enough(best) || all.some((f) => f.hit >= best.hit && Math.abs(f.start - best.start) > 8)) return;
       this.ptr = this.reached = best.end;
       this.matched += best.hit;
-      this.hits.push(...best.at);
+      took(best);
       return;
     }
     let best = none;
@@ -281,7 +320,7 @@ export class PositionTracker {
       if (enough(back) && back.hit >= best.hit) {
         this.ptr = this.reached = back.end; // what he read in the similar ayah was never reached
         this.slipFrom = -1;
-        this.hits.push(...back.at);
+        took(back);
         return;
       }
     }
@@ -289,14 +328,14 @@ export class PositionTracker {
       // Further back (a deliberate return, or a repetition that starts more than feed's 8 words behind): follow
       // only a place the words cannot also be read at elsewhere (a refrain, a repeated phrase), here and ahead
       // included: a noisy stretch at his place may read better at the same phrase behind.
-      const behind: { hit: number; start: number; end: number; at: number[] }[] = [];
+      const behind: ReturnType<typeof fits>[] = [];
       for (let k = this.ptr - 9; k >= 0; k--) behind.push(fits(k)); // nearest first
       const back = behind.reduce((b, f) => (f.hit > b.hit ? f : b), none);
       if (!enough(back) || back.hit <= best.hit) return;
       if (behind.some((f) => f.hit >= back.hit && Math.abs(f.start - back.start) > 8)) return;
       for (let k = Math.max(0, this.ptr - 8); k < this.ptr + 8 && k < this.words.length; k++) if (fits(k).hit >= back.hit) return;
       this.ptr = back.end;
-      this.hits.push(...back.at);
+      took(back);
       return;
     }
     const from = this.ayat[this.words[Math.max(0, Math.min(this.ptr, this.words.length) - 1)].idx]; // last ayah reached
@@ -320,7 +359,7 @@ export class PositionTracker {
     }
     // in the same ayah or the next, words the transcript dropped (or a short skip feed's window cannot reach): follow
     this.ptr = best.end;
-    this.hits.push(...best.at);
+    took(best);
   }
 
   setRange(ayat: Ayah[], keepPosition = false, diffs: HafsDiffs = {}) {
@@ -349,7 +388,8 @@ export class PositionTracker {
       ws.forEach((w, k) => {
         const t = printed.length === ws.length ? printed[k] : undefined;
         const v = t ? spokenForm(t) : undefined;
-        this.words.push({ w, idx, t, h: hafs.get(k), v: v !== w ? v : undefined, pk: at(k) });
+        const h = hafs.get(k);
+        this.words.push({ w, idx, t, h, r: !!h && robustFarsh(w, h), v: v !== w ? v : undefined, pk: at(k) });
       });
     });
     this.ptr = 0;
@@ -444,6 +484,7 @@ export class PositionTracker {
         if (Math.max(sim(w, W.w.replace(/ءا/g, 'ا')), W.v ? sim(w, W.v) : 0) - Math.abs(best - this.ptr) * 0.004 >= 0.88) this.exact++;
         if (best >= this.ptr && best <= this.ptr + 2) inOrder++;
         this.hits.push(best);
+        this.heardFarsh(w, best);
         if (best > this.ptr) this.jumps++;
         this.ptr = best + 1;
         this.matched++;
@@ -455,6 +496,24 @@ export class PositionTracker {
     this.reached = Math.max(this.reached, this.ptr);
     this.wentOn();
     return this.ptr !== before;
+  }
+
+  /** A robust farsh word matched: in which form was it heard? Each form scored with and without the hamza (the
+   *  transcript writes «نؤتيهم» for Warsh's «نوتيهم»); only a clear lead counts («تستطيعون» is 0.89 like «يستطيعون»). */
+  private heardFarsh(heard: string, k: number) {
+    const W = this.words[k];
+    if (!W.r || !W.h) return;
+    const score = (form: string) => Math.max(sim(heard, form), sim(hamzaFold(heard), hamzaFold(form)));
+    const own = Math.max(score(W.w.replace(/ءا/g, 'ا')), W.v ? score(W.v) : 0);
+    const hafs = score(W.h);
+    if (Math.max(own, hafs) < 0.88 || own === hafs) return;
+    const a = this.ayat[W.idx];
+    this.farsh.push({ hafs: hafs > own, heard, own: W.t ?? W.w, ayah: { id: a.id, s: a.s, a: a.a } });
+  }
+
+  /** The robust farsh words heard since the last call. */
+  takeFarsh(): FarshHeard[] {
+    return this.farsh.splice(0);
   }
 
   /** He read on into the ayah after the one he slipped into: he stays there now. */
