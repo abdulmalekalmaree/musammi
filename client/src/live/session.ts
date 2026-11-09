@@ -135,8 +135,8 @@ const STANDING = /كل مره|دائما|وهكذا/;
 const TALK = /(^| )(هل|ماذا|لماذا|كيف|صحيح|طيب|يا شيخ|اعيد|الخطا|انا|قلت|نعم|اسف|عفوا|شكرا)( |$)/; // a request that holds for the requests after it («…تضيف ثلاث آيات أخرى… وهكذا», 2026-11-03 16:04)
 // A request or an announcement: words to the teacher, not recitation, though «اقرأ», «سورة», «آيات», «من» are the mushaf's
 // too (11-08 23:04: «اقرأ لي ثلاث آيات من سورة الشعراء» moved the tracker to 26:3 and was written as half-red recitation)
-const REQUEST = /(^| )(اقرا|اتل|اتلو|هات|شغل|اسمعني|سمعني|قرا لي|قرا ليا|ساقرا|سنقرا|نقرا|حفظني|اقرئني|لقني|سوره|مرات|التاليه|المواليه|فضلك)( |$)/;
-const isTalk = (said: string) => TALK.test(said) || REQUEST.test(said);
+const ASKING = /(^| )(اقرا|اتل|اتلو|هات|شغل|اسمعني|سمعني|قرا لي|قرا ليا|ساقرا|سنقرا|نقرا|حفظني|اقرئني|لقني|سوره|مرات|التاليه|المواليه|فضلك)( |$)/;
+const isTalk = (said: string) => TALK.test(said) || ASKING.test(said);
 const QUICK_TOOLS = new Set(['open_mushaf', 'show_ayah', 'set_riwaya', 'prayer_mode', 'play_recitation', 'set_option', 'play_reciter', 'session_review']);
 // Settings the reciter changes by voice (set_option): kept here for the session, by the app when saved.
 export type OptionName = 'reciter' | 'text' | 'voice' | 'ayat_per_play' | 'screen';
