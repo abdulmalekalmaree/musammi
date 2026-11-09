@@ -316,6 +316,16 @@ function session(quran: any[], open?: [number, number], resume?: [number, number
   check('«أعد» plays at once, never held', teacher.at(-1) === 'أعِد', { teacher });
 }
 {
+  // a quote of his next words while the stretch it follows is still open (its transcript came after its cut)
+  const { s, events, hear, reply, teacher } = session(warsh, [26, 1]);
+  s.startTurnAudio = () => {};
+  hear('بسم الله'); // a stretch of no recitation finished first: recitedLast is false
+  s.finishYou();
+  hear('تلك آيات الكتاب');
+  reply('…الكتاب', ' المبين…');
+  check('«…الكتاب المبين…» on the open stretch «تلك آيات الكتاب»: not played (unasked fath)', teacher.length === 0 && events.some((e) => e.startsWith('muted (unasked fath)')), { teacher, ev: events.filter((e) => e.startsWith('muted')) });
+}
+{
   // the model naming its silence (11-09 campaign: «<! السكوت» played on right recitation)
   const { s, hear, reply, teacher } = session(warsh, [18, 1]);
   s.startTurnAudio = () => {};

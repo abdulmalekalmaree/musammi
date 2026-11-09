@@ -1140,7 +1140,7 @@ export class RecitationSession {
     if (redo)
       return this.breathNotSlip() ? 'breath' : this.followedNotSlip() ? 'followed' : this.stretchFrom && this.tracker.shortRight(this.stretchFrom) ? 'short' : this.talkedLast ? 'talk' : '';
     // mushaf words at his place, unasked, while he recites: a fath he did not ask for (user 2026-11-06)
-    if (this.recitedLast && !this.fathPending && !this.afterTool && !this.exam && this.isQuoting(norm)) return 'unasked fath';
+    if (this.recitingNow() && !this.fathPending && !this.afterTool && !this.exam && this.isQuoting(norm)) return 'unasked fath';
     return '';
   }
 
@@ -1165,9 +1165,17 @@ export class RecitationSession {
   /** While he recites, a reply whose words so far (fewer than `upTo`) are all the mushaf's near his place could be a
    *  fath he did not ask for. */
   private mayQuote(norm: string, upTo = 3): boolean {
-    if (!this.recitedLast || this.fathPending || this.afterTool || this.exam || this.praying) return false;
+    if (!this.recitingNow() || this.fathPending || this.afterTool || this.exam || this.praying) return false;
     const ws = norm.split(' ').filter((w) => w.length >= 2);
     return ws.length > 0 && ws.length < upTo && ws.every((w) => this.tracker.isNear(w));
+  }
+
+  /** He is reciting: his last finished stretch read at his place, or the stretch whose transcript came in since (a stretch
+   *  is finished at the next cut, after the reply to it: «…الكتاب المبين…» played on «تلك آيات الكتاب», 11-09 campaign). */
+  private recitingNow(): boolean {
+    if (this.recitedLast) return true;
+    const heard = this.heardOf(this.you);
+    return heard >= 2 && this.tracker.matched - this.youMatched >= heard * 0.6;
   }
 
   /** Three or more words that read in order at a place near the reciter's. */
