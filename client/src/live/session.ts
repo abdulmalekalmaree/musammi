@@ -181,6 +181,7 @@ const STALL_RECONNECT_MS = 15000;
 // see the unheard cuts: a dead connection is reconnected. Alive = a transcript or a generation, not any message: the
 // 11-09 campaign had a session acknowledge every turn (voiceActivity) and send nothing else for 37 s of recitation.
 const DEAD_MIC = 0.05, DEAD_MS = 15_000;
+const FIRST_TALK_MS = 6000;
 const UNHEARD_CUTS = 4; // stretches cut and sent with no word back since: the mic is not reaching Google
 // His speech that Google wrote nothing of (a question, 2026-11-03 «لماذا أعيد؟», «هل من خطأ؟»): this much voice since
 // the last generation means the reply answers him, not nothing. A breath or the echo of «أعد» stays well under it.
@@ -971,6 +972,9 @@ export class RecitationSession {
       return;
     }
     this.seg.talking = !this.reciting;
+    // Before anything was heard he may talk or recite: talk pauses, but a stretch is cut at its first 500 ms dip after
+    // 6 s, not 20 (11-09 campaign: every cold start's first transcript came at ~20 s, isti'adha, basmala and ayat in one)
+    this.seg.talkMaxMs = this.lastAliveAt || this.reciting ? 0 : FIRST_TALK_MS;
     // A long answer is playing: its echo must not open or close a stretch. A short remark («أعد») is not concerned,
     // so recitation over it is judged at once.
     const deaf = this.longAnswer();

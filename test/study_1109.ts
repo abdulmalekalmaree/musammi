@@ -164,6 +164,19 @@ function session(quran: any[], open?: [number, number], resume?: [number, number
   check('junk transcripts for 8 stretches: no reconnect (alive, the «unheard» ring instead)', why.length === 0 && s.cutsUnheard >= 5, { why, cutsUnheard: s.cutsUnheard });
 }
 {
+  // a cold start: talk pauses, but the first stretch is cut at a dip after 6 s (not 20 s) while nothing has been heard
+  const { s, events } = session(warsh);
+  const loud = new Float32Array(1600).map((_, i) => 0.2 * Math.sin(i / 3));
+  let cutAt = 0;
+  for (let f = 0; f < 250 && !cutAt; f++) {
+    now += 100;
+    s.closing = false;
+    s.onMic((f % 40 >= 34 ? new Float32Array(1600) : loud).slice()); // 3.4 s of voice, 600 ms quiet (a talk pause is 1.3 s)
+    if (events.some((e) => e.startsWith('cut '))) cutAt = f;
+  }
+  check('cold start: the first stretch cut at the first dip after 6 s', cutAt >= 60 && cutAt <= 125, { cutFrame: cutAt });
+}
+{
   // resumed: the first stretch is recitation (short pauses), not talk
   const { s } = session(warsh, undefined, [36, 1]);
   check('a resume starts in recitation mode', s.reciting === true, { reciting: s.reciting });

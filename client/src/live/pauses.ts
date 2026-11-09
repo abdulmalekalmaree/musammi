@@ -23,6 +23,7 @@ export class PauseSegmenter {
   level = 0; // last frame RMS, for the UI meter
   speaking = false;
   talking = false; // set by the session: the current speech is conversation, not recitation
+  talkMaxMs = 0; // set by the session: a shorter talk stretch while nothing has been heard yet (0: the talk options')
 
   constructor(private opts: PauseOptions = DEFAULT_PAUSES, private talkOpts: PauseOptions = TALK_PAUSES) {}
 
@@ -48,7 +49,7 @@ export class PauseSegmenter {
     }
     this.silentMs += ms;
     if (this.voicedMs < 300) return false; // nothing worth judging yet
-    const o = this.talking ? this.talkOpts : this.opts;
+    const o = this.talking ? (this.talkMaxMs ? { ...this.talkOpts, maxStretchMs: this.talkMaxMs } : this.talkOpts) : this.opts;
     const limit = this.stretchMs > o.maxStretchMs ? o.dipMs : o.pauseMs;
     if (this.silentMs >= limit) {
       this.voicedMs = 0;
