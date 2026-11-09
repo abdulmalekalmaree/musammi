@@ -369,6 +369,24 @@ function session(quran: any[], open?: [number, number], resume?: [number, number
   reply('🧠[ar]<already ar>وجعلنا ', 'الليل لباسا✨');
   reply('🧠[ِا۬لَارْضَ', ']...');
   check('«🧠[ar]… وجعلنا الليل لباسا✨», «🧠[ِا۬لَارْضَ]...»: not played (thinking)', teacher.length === 0 && events.filter((e) => e.startsWith('muted (thinking)')).length === 2, { teacher, ev: events.filter((e) => e.startsWith('muted')) });
+  hear(words(warsh, 78, 10).join(' '));
+  reply('The user stopped at "ويقيمون". ', 'I will remain silent.');
+  check('its plan in English while he recites: not played (narration)', teacher.length === 0 && events.some((e) => e.startsWith('muted (narration)')), { teacher, ev: events.filter((e) => e.startsWith('muted')) });
+  hear(words(warsh, 78, 11).join(' '));
+  reply('ب');
+  hear(words(warsh, 78, 12).join(' '));
+  reply('ـ');
+  check('«ب», «ـ» (no word), each after a stretch heard: not played', teacher.length === 0, { teacher });
+}
+{
+  // the mushaf's next word behind an Urdu full stop (11-09 campaign: «۔۔۔ تَنظُرُونَ ۖ» played on «…وأنتم»)
+  const { s, events, hear, reply, teacher } = session(warsh, [2, 47]);
+  s.startTurnAudio = () => {};
+  const ay = warsh.find((x) => x.s === 2 && n(x.c).startsWith('واذ فرقنا بكم البحر'));
+  hear(n(ay.c).split(' ').slice(0, -1).join(' '));
+  s.finishYou();
+  reply('۔۔۔ تَنظُرُونَ ۖ');
+  check('«۔۔۔ تَنظُرُونَ ۖ», his next word: not played (unasked fath)', teacher.length === 0 && events.some((e) => e.startsWith('muted (unasked fath)')), { teacher, ev: events.filter((e) => e.startsWith('muted')) });
 }
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);

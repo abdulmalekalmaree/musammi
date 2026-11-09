@@ -263,12 +263,13 @@ const BACKCHANNEL = new Set(['طيب', 'نعم', 'اي', 'ايوه', 'اه', 'ه
 export function cleanSpoken(text: string): string {
   const t = text
     .replace(/<!--[\s\S]*?-->|<[^>]*>|<![^>]*$|\{[^}]*\}|\*[^*]*\*/g, ' ')
-    .replace(/[_\-—–​]+/g, ' ')
+    .replace(/[_\-—–​۔…]+/g, ' ') // (۔ the Urdu full stop: «۔۔۔ تَنظُرُونَ ۖ» hid a quote from the fath check, 11-09 campaign)
     .replace(/\s+/g, ' ')
     .trim();
   // the model naming its silence instead of keeping it («السكوت هنا», «صمت تام»)
   if (/^(ال)?(سكوت|صمت)( التام| تام| هنا)?[.!،]?$/.test(t.replace(/[\u064B-\u0652]/g, ''))) return '';
-  return ARABIC.test(t) ? t : '';
+  // a reply of no word at all: one letter, a tatweel («ب», «ـ» played as blips on right recitation, 11-09 campaign)
+  return /[ء-ي]{2}/.test(t.replace(/[\u0640\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')) ? t : '';
 }
 
 const echoWords = (text: string) =>
@@ -1140,6 +1141,9 @@ export class RecitationSession {
     // the model's own annotations, spoken: «🧠[ar]<already ar>وجعلنا الليل لباسا✨», «🧠[ِا۬لَارْضَ]...» (11-09 campaign: 17
     // in ~350 runs, 3 played, each the mushaf's next words: an unasked fath); never meant to be heard
     if (this.teacher.includes('🧠')) return 'thinking';
+    // ...and its plan in English, spoken while he recites («The user stopped at "ويقيمون". I will remain silen…»)
+    const latin = this.teacher.match(/[A-Za-z]/g)?.length ?? 0;
+    if (latin > (this.teacher.match(/[ء-ي]/g)?.length ?? 0) && (this.recitingNow() || this.lesson?.waiting)) return 'narration';
     // the recorded mushaf plays: the teacher is not heard over it, and its remark (often the tool's «اسكت حتى ينتهي» turned
     // into «إلى أن ينتهي القارئ من التلاوة», requests test 11-09) is not written either
     if (this.mushafAudio) return 'recording';
