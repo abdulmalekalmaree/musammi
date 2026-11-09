@@ -350,6 +350,17 @@ function toolsFor(mode?: Mode) {
   return [{ functionDeclarations: decl }];
 }
 
+// The input transcription's custom vocabulary: frequent words of the mushaf in plain Arabic letters. Without it Google wrote
+// 14–17 % of recitation stretches in Latin (or Devanagari, Bengali, Spanish…) letters, 30 % of the 1–2 s ones, sometimes
+// for the rest of a session; with it, 0 of 215 in the 11-09 campaign (same coverage of the words, same «أعد» rate), and his
+// quiet 11-08 audio gave silence instead of «troisième», «¿Qué?» (scripts/live-harness, variants vocab vs fix3).
+export const TRANSCRIPTION_VOCABULARY = (
+  'من الله إن في ما الذين لا إلا ولا وما على قال لهم ومن ثم لكم كان به وإن بما قل الأرض ذلك أو له الذي إلى هو هم ' +
+  'آمنوا قالوا كل فيها والله إذا أنا كانوا عن ربك يوم عليهم شيء هذا كفروا كنتم الناس السماوات لم فإن وهو إنه إذ ' +
+  'عليكم الكتاب الرحمن الرحيم العالمين المؤمنين يؤمنون ربهم عذاب الحق قوم رسول موسى إبراهيم الجنة النار الصلاة ' +
+  'الزكاة بسم أعوذ الشيطان الرجيم يا أيها ربنا عليم حكيم غفور قدير السماء الدنيا الآخرة يعلمون تعملون'
+).split(' ');
+
 export const liveConfig = (riwaya?: string | null, mode?: Mode) => ({
   responseModalities: ['AUDIO'],
   speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Charon' } } },
@@ -359,7 +370,7 @@ export const liveConfig = (riwaya?: string | null, mode?: Mode) => ({
     automaticActivityDetection: { disabled: true },
     activityHandling: 'START_OF_ACTIVITY_INTERRUPTS',
   },
-  inputAudioTranscription: {},
+  inputAudioTranscription: { customVocabulary: TRANSCRIPTION_VOCABULARY },
   outputAudioTranscription: {},
   contextWindowCompression: { slidingWindow: {} },
 });
