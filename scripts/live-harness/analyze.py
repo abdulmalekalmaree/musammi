@@ -74,6 +74,9 @@ def analyze(tag, path):
     lat_t = [x for x in lat_t if x is not None and x < 30]
     r['lat_teacher'] = round(statistics.median(lat_t), 2) if lat_t else None
     r['transcript'] = ''.join(e['text'] for e in ins).strip()
+    # transcripts that came back in another script (Latin, Devanagari...): no Arabic letter in the chunk
+    r['latin'] = sum(1 for e in ins if e['text'].strip() and not re.search('[\u0621-\u064a]', e['text']))
+    r['chunks'] = sum(1 for e in ins if e['text'].strip())
     # ── tracking against the ground truth ──
     gt = [g for g in sp.get('gt', []) if g.get('a') and not g.get('err')]
     hits = set()
@@ -218,13 +221,14 @@ if len(TAGS) > 1:
                 continue
             cs = [c for r in rs for c in r['errors']]
             caught = f" {sum(c['caught'] for c in cs)}/{len(cs)} ({med([c['delay'] for c in cs if c['caught']])})" if cs else ''
-            cells.append(f"{len(rs)}, {sum(r['false_aad'] for r in rs)}, {sum(len(r['other_remarks']) for r in rs)}, {med([r['first_in'] for r in rs])}, {med([r['max_gap'] for r in rs])},{caught}")
+            lat = f" latin {sum(r.get('latin', 0) for r in rs)}/{sum(r.get('chunks', 0) for r in rs)}"
+            cells.append(f"{len(rs)}, {sum(r['false_aad'] for r in rs)}, {sum(len(r['other_remarks']) for r in rs)}, {med([r['first_in'] for r in rs])}, {med([r['max_gap'] for r in rs])},{caught}{lat}")
         print(f"| {sid} | {next(iter(by[sid].values()))[0]['kind']} | " + ' | '.join(cells) + ' |')
-    print('\n| build | runs | audio min | false «أعد» (clean, cross, user) | per 10 min | other remarks | median 1st in | median max gap | errors caught | median delay |')
-    print('|---|---|---|---|---|---|---|---|---|---|')
+    print('\n| build | runs | audio min | false «أعد» (clean, cross, user) | per 10 min | other remarks | median 1st in | median max gap | errors caught | median delay | latin chunks |')
+    print('|---|---|---|---|---|---|---|---|---|---|---|')
     for t in TAGS:
         rs = [r for r in done if r['tag'] == t]
         cl = [r for r in rs if r['kind'] != 'error']
         mins = sum(r['audio_s'] for r in cl) / 60 or 1
         cs = [c for r in rs for c in r['errors']]
-        print(f"| {t} | {len(rs)} | {mins:.1f} | {sum(r['false_aad'] for r in cl)} | {sum(r['false_aad'] for r in cl) / mins * 10:.1f} | {sum(len(r['other_remarks']) for r in cl)} | {med([r['first_in'] for r in rs])} | {med([r['max_gap'] for r in rs])} | {sum(c['caught'] for c in cs)}/{len(cs)} | {med([c['delay'] for c in cs if c['caught']])} |")
+        print(f"| {t} | {len(rs)} | {mins:.1f} | {sum(r['false_aad'] for r in cl)} | {sum(r['false_aad'] for r in cl) / mins * 10:.1f} | {sum(len(r['other_remarks']) for r in cl)} | {med([r['first_in'] for r in rs])} | {med([r['max_gap'] for r in rs])} | {sum(c['caught'] for c in cs)}/{len(cs)} | {med([c['delay'] for c in cs if c['caught']])} | {sum(r.get('latin', 0) for r in rs)}/{sum(r.get('chunks', 0) for r in rs)} |")
