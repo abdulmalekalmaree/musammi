@@ -225,6 +225,9 @@ const SKIP_UNMATCHED = 3;
 const PACE_S = 0.8; // seconds per word, pauses included, before his own is known (murattal 0.9–2, ḥadr ~0.6)
 const VOICED_PACE_S = 0.6; // voiced seconds per word, likewise
 const SKIP_SHARE = 0.6; // the unexplained time must hold this share of the words left out at his pace
+// A connection lost (deaf, dropped) shortly before: what he recited into it may never come back as words, so a jump
+// over it is doubted (11-09 campaign: al-Rahman, 23 s deaf then a reconnect; 55:4 «left out» → a false «أعد»).
+const LOSS_DOUBT_MS = 45_000;
 const OPENING = /^(?:(?:اعوذ بالله(?: السميع العليم)? من الشيطان الرجيم|بسم الله الرحمن الرحيم)(?: |$))+/;
 const ISTIADHA = 'أعوذ بالله من الشيطان الرجيم';
 // the same in Latin letters, by their consonant skeletons («Bismillahirrahmanirrahim»)
@@ -349,6 +352,7 @@ export class RecitationSession {
   private connectSeq = 0; // each connection attempt: one cancelled meanwhile must not touch the session
   private connEpoch = 0; // each lost connection: a tool still running then belongs to the old one
   private connectedAt = 0; // when the current connection's setup completed
+  private lostAt = 0; // when a connection was last lost (reconnect)
   private switching = false; // a handover is under way
   private answered = false; // the model finished a generation since the last cut
   private drops: number[] = []; // when the connection dropped lately
@@ -827,6 +831,7 @@ export class RecitationSession {
   /** The connection is gone, and with it whatever the model was in the middle of: nothing of that turn may leak
    *  into the next connection (a muted remark would mute its first answer, a tool's wait would keep it closed). */
   private connectionLost() {
+    this.lostAt = Date.now();
     this.connEpoch++; // a tool still running answers the old connection (see onTools)
     clearTimeout(this.idleTimer);
     clearTimeout(this.hardTimer);
@@ -2105,15 +2110,16 @@ export class RecitationSession {
     const { spare, need } = this.spareTime(leftWords);
     // The tracker takes one short ayah left out for a move (the transcription loses 2–4 words whole). His voice tells: if
     // none of it is unexplained, he did not say it (11-09 campaign: al-Kouchi skipping 18:3 «ماكثين فيه أبدا»).
-    const short = moved && to.s === from.s && left.length === 1 && this.micFrames > 0 && spare < need;
+    const lost = this.lostAt > 0 && Date.now() - this.lostAt < LOSS_DOUBT_MS;
+    const short = moved && to.s === from.s && left.length === 1 && this.micFrames > 0 && spare < need && !lost;
     this.ev.onEvent(`${moved && !short ? 'moved' : 'skip'} ${from.s}:${from.a}→${to.s}:${to.a}${short ? ' (a short ayah, no voice for it)' : ''}`);
     if (moved && !short) return; // he went there on purpose: follow him
     const name = this.deps.mushaf.surahs.find((x) => x.no === to.s)?.name_ar ?? '';
     // Could he have read what was left out? Time his words do not explain, or heard words that matched nothing.
     const unmatched = this.skipUnmatched;
     const timeEnough = leftWords > 0 && spare >= need;
-    if (timeEnough || unmatched >= SKIP_UNMATCHED) {
-      this.ev.onEvent(`skip doubted: ${leftWords} words left out, ${spare.toFixed(1)}s unexplained (${need.toFixed(1)}s would hold them), ${unmatched} heard words unmatched`);
+    if (timeEnough || unmatched >= SKIP_UNMATCHED || lost) {
+      this.ev.onEvent(`skip doubted: ${leftWords} words left out, ${spare.toFixed(1)}s unexplained (${need.toFixed(1)}s would hold them), ${unmatched} heard words unmatched${lost ? `, the connection lost ${Math.round((Date.now() - this.lostAt) / 1000)}s ago` : ''}`);
       this.send({
         realtimeInput: {
           text: `(ملاحظة آلية من التطبيق: وصل القارئ في سورة ${name} إلى نحو الآية ${to.a}، وما كُتب مما قبلها لا يطابق الآية ${from.a + 1}؛ لكنه قضى ${Math.max(1, Math.round(spare))} ثانية لم يُكتب فيها ما قال فلعله قرأها. لا تقل «أعِد» لهذا وحده: إن سمعتَ أنت أنه تركها فنبّهه، وإلا فاسكت واتبعه.)`,

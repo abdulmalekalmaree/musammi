@@ -90,6 +90,18 @@ function session(quran: any[], open?: [number, number], resume?: [number, number
   check('…and the stretch placed further on is recitation: the short pauses stay (it was «weak»: talk pauses)', s.reciting === true, { reciting: s.reciting });
 }
 {
+  // the same jump just after a lost connection (11-09 campaign: al-Rahman, 23 s deaf, a reconnect, then 55:4 «left out»
+  // and a false «أعد»): what he said into the dead link never came back as words, so the skip is only doubted
+  const { s, events, notes, voice, hear } = session(warsh, undefined, [36, 1]);
+  voice(18);
+  hear([1, 2, 3, 4].flatMap((a) => words(warsh, 36, a)).join(' '));
+  s.lostAt = now; // reconnect() → connectionLost()
+  voice(4.5);
+  hear(words(warsh, 36, 6).slice(0, 4).join(' '));
+  const doubted = events.find((e) => e.startsWith('skip doubted'));
+  check('36:5 «left out» right after a lost connection: doubted, no «أعد» asked', !!doubted && /connection lost/.test(doubted) && !notes().some((x) => /قل له «أعِد» الآن/.test(x)), { doubted });
+}
+{
   // 25:17 to its end; 25:18 said for 8 s and written as garbage; 25:19: the skip is doubted (his voice there is unexplained)
   const { events, notes, voice, hear } = session(warsh, undefined, [25, 17]);
   voice(6);
