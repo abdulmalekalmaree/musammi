@@ -201,6 +201,14 @@ await reads(67, 7, 9);
 await sleep(2500);
 check('…and nothing plays after it', plays.length === 0);
 
+// 3b. a tap (or «حسبك») during a step: his turn to repeat it
+r = await call('play_recitation', { surah: 78, from_ayah: 1, to_ayah: 1 }, 'حفظني سورة النبأ آية آية');
+await sleep(150);
+S.stopMushaf(true);
+await sleep(50);
+check('a tap during a step: his turn', S.lesson?.waiting === true && S.lesson.size === 1 && !S.mushafAudio, JSON.stringify(S.lesson));
+S.endLesson('test');
+
 // 4. a lesson to the surah's end: 67 has 31 ayat in Warsh, steps of 3 from 29
 r = await call('play_recitation', { surah: 67, from_ayah: 29, to_ayah: 31, talqin: true }, 'حفظني آخر السورة');
 await played();

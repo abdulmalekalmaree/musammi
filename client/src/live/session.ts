@@ -1434,7 +1434,8 @@ export class RecitationSession {
           }
         }
         const said = plain(this.you);
-        if (this.lesson && asked(said).stop) this.endLesson(`«${said.trim().slice(0, 30)}»`);
+        // «يكفي», «صافي»: talk, not an ayah that has «حسبك» in it (8:64) or the like
+        if (this.lesson && asked(said).stop && this.tracker.matched - this.youMatched <= 1) this.endLesson(`«${said.trim().slice(0, 30)}»`);
         if (!this.praying && TAKBIR.test(said))
           this.setPraying(true, '(ملاحظة آلية من التطبيق: كبّر تكبيرة الإحرام، فهو الآن في الصلاة. طبّق قواعد الصلاة، ولا تقل شيئاً الآن.)');
         else if (this.praying && TASLIM.test(said))
@@ -2143,13 +2144,15 @@ export class RecitationSession {
 
   private stoppedByWord() {
     this.ev.onEvent('stopped by «حسبك»');
-    this.stopMushaf();
+    this.stopMushaf(true);
   }
 
-  stopMushaf() {
+  /** byHim: a tap or «حسبك»; in a lesson that is his turn to repeat the step (he has heard enough of it). */
+  stopMushaf(byHim = false) {
     this.stopMyVoice();
     const el = this.mushafAudio;
     if (!el) return;
+    if (byHim && this.lesson && !this.lesson.waiting) queueMicrotask(() => this.playedOut());
     this.mushafAudio = null;
     this.stopListener?.close();
     this.stopListener = null;
