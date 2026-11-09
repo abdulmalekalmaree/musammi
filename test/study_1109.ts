@@ -132,6 +132,12 @@ function session(quran: any[], open?: [number, number], resume?: [number, number
   check('a short ayah the transcript lost (voice with no words): a move, no «أعد»', events.some((e) => e.startsWith('moved 18:2')) && !notes().some((x) => /قل له «أعِد» الآن/.test(x)), { ev: events.filter((e) => /skip|moved/.test(e)) });
 }
 {
+  // resumed at 26:2, he reads 26:1 again: the tracker comes back where it was, and it is still recitation
+  const { s, hear } = session(warsh, undefined, [26, 2]);
+  hear(words(warsh, 26, 1).join(' '));
+  check('26:1 re-read after a resume at 26:2: recitation pauses kept', s.reciting === true && s.tracker.position()?.ayah.a === 2, { reciting: s.reciting });
+}
+{
   // resumed: the first stretch is recitation (short pauses), not talk
   const { s } = session(warsh, undefined, [36, 1]);
   check('a resume starts in recitation mode', s.reciting === true, { reciting: s.reciting });

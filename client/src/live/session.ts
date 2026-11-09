@@ -1474,10 +1474,12 @@ export class RecitationSession {
         const got = chunkHits();
         this.skipWords = got;
         this.cutWords += got;
-        // one common word of four or more matched near the opened page is no place (2026-11-08 02:44: «من» inside 25:12
-        // while he read 19:49, so the app never looked for him)
-        const weak = moved && got <= 1 && chunkWords >= 4;
-        if (moved && !weak) {
+        // Recitation is words followed, not a place moved: re-reading the ayah just before his place brings the tracker
+        // back where it was (11-09 campaign: 26:1 again after a resume at 26:2 read as talk, the next stretches 16–20 s).
+        // One common word of four or more matched near the opened page is no place (2026-11-08 02:44: «من» inside 25:12
+        // while he read 19:49, so the app never looked for him).
+        const recited = got >= 2 || (got === 1 && chunkWords < 4);
+        if (recited) {
           this.prefetchFath();
           this.lastRecitedAt = Date.now();
           this.reciting = true;
@@ -1492,7 +1494,7 @@ export class RecitationSession {
         }
         if (this.exam && ayahWords.trim()) this.examElsewhere(ayahWords); // common words may move the tracker a little: judge the stretch
         if (this.tracker.skipped) this.reportSkip(this.tracker.skipped);
-        if (moved && !weak) {
+        if (recited) {
           // this stretch's voice is explained; his pace (pauses included, and voiced) from the chunks followed lately
           this.cutMatched = true;
           this.voiceUnmatched = 0;
