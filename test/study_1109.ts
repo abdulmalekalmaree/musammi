@@ -1,0 +1,140 @@
+// Fixes of the 2026-11-09 recitation campaign (archive/campaign-2026-11-09/B-recitation-tests.md), through the real
+// RecitationSession: its mic path (onMic: the segmenter's cuts, his voice counted) and handle() (the transcript).
+// - a skipped ayah is trusted when his voice is all explained by the words followed (al-Kouchi skipping 36:5 was
+//   «doubted» on the 4.9 s that 36:6's own words took), and doubted when a stretch of voice matched nothing (25:18
+//   garbled, 11-05 17:51);
+// - the isti'adha and the basmala are no ayah words: off the tracker, shown as said (the basmala as the riwaya prints
+//   it), and the recitation they open keeps the short pauses (11-08 23:00 / 23:02);
+// - a resume starts in recitation mode (the first stretch was cut as talk: 20–28 s).
+// Build: client/node_modules/.bin/esbuild test/study_1109.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/s1109.mjs
+// Run:   node /tmp/hw/s1109.mjs   (from the repo root; exit 1 on a failure)
+import { readFileSync } from 'node:fs';
+import { RecitationSession } from '../client/src/live/session';
+import { PositionTracker, rangeFrom } from '../client/src/live/reference';
+import { normalizeTranscript as n } from '../client/src/utils/arabic';
+(globalThis as any).WebSocket = { OPEN: 1 };
+const load = (r: string) => JSON.parse(readFileSync(`client/public/riwayat/${r}/quran.json`, 'utf8'));
+const warsh: any[] = load('warsh');
+const hafs: any[] = load('hafs');
+const words = (q: any[], s: number, a: number) => n(q.find((x) => x.s === s && x.a === a).c).split(' ').filter(Boolean);
+
+let now = 1_000_000;
+Date.now = () => now;
+let fails = 0;
+const check = (label: string, ok: boolean, info: unknown) => {
+  console.log(`${ok ? 'OK  ' : 'FAIL'} ${label} ${JSON.stringify(info)}`);
+  fails += +!ok;
+};
+
+/** A session with the mic: `voice(s)` streams that many seconds of voice then a pause (the segmenter cuts there),
+ *  `hear` brings the stretch's transcript as Google does after a cut. */
+function session(quran: any[], open?: [number, number], resume?: [number, number]) {
+  const events: string[] = [], sent: any[] = [], lines: any[] = [];
+  const ev: any = new Proxy({}, {
+    get: (_t, k) => (k === 'onEvent' ? (e: string) => events.push(e) : k === 'onYou' ? (text: string, done: boolean, _m: string, w: any[]) => done && lines.push({ text, w }) : () => {}),
+  });
+  const s: any = new RecitationSession({ mushaf: { key: quran === warsh ? 'warsh' : 'hafs', quran, surahs: [], diffs: {} }, resume: resume && { riwaya: quran === warsh ? 'warsh' : 'hafs', s: resume[0], a: resume[1], w: 0, ago: 1 } } as any, ev);
+  s.ws = { readyState: 1, bufferedAmount: 0, send: (x: string) => sent.push(JSON.parse(x)), close() {} };
+  s.ready = true;
+  s.lastActiveAt = Date.now();
+  s.startTurnAudio = () => {};
+  s.extendReference = () => {};
+  s.prefetchFath = () => {};
+  s.play = () => {};
+  s.outCtx = { currentTime: 100 };
+  s.ev.onPosition = () => {};
+  if (resume) s.resume();
+  else if (open) {
+    const t = new PositionTracker();
+    t.setRange(rangeFrom(quran, open[0], open[1]), false, {});
+    s.tracker = t;
+  }
+  s.closing = false;
+  const loud = new Float32Array(1600).map((_, i) => 0.2 * Math.sin(i / 3));
+  const frame = (f: Float32Array) => {
+    now += 100;
+    s.closing = false; // the model answered at once: the turn is open again (no reopen timer in a test)
+    s.onMic(f.slice());
+  };
+  const voice = (sec: number) => {
+    for (let i = 0; i < sec * 10; i++) frame(loud);
+    for (let i = 0; i < 6; i++) frame(new Float32Array(1600));
+  };
+  const hear = (text: string) => {
+    now += 250;
+    s.handle({ serverContent: { inputTranscription: { text } } });
+  };
+  const notes = () => sent.filter((m) => m.realtimeInput?.text).map((m) => m.realtimeInput.text as string);
+  return { s, events, notes, voice, hear, lines };
+}
+
+{
+  // al-Kouchi from 36:1, 36:5 left out: 36:1–4 in one stretch, then 36:6's first words in a 4.9 s stretch
+  const { events, notes, voice, hear } = session(warsh, undefined, [36, 1]);
+  voice(18);
+  hear([1, 2, 3, 4].flatMap((a) => words(warsh, 36, a)).join(' '));
+  voice(4.5);
+  hear(words(warsh, 36, 6).slice(0, 4).join(' '));
+  const skip = events.find((e) => e.startsWith('skip 36:4'));
+  const doubted = events.find((e) => e.startsWith('skip doubted'));
+  check('36:5 left out, his voice all explained by his words: the skip asks for «أعد»', !!skip && !doubted && notes().some((x) => /قل له «أعِد» الآن/.test(x)), { skip, doubted });
+}
+{
+  // 25:17 to its end; 25:18 said for 8 s and written as garbage; 25:19: the skip is doubted (his voice there is unexplained)
+  const { events, notes, voice, hear } = session(warsh, undefined, [25, 17]);
+  voice(6);
+  hear(words(warsh, 25, 17).join(' '));
+  voice(8);
+  hear('تحتهم واباؤهم');
+  voice(4);
+  hear(words(warsh, 25, 19).slice(0, 6).join(' '));
+  const doubted = events.find((e) => e.startsWith('skip doubted'));
+  check('8 s of voice that matched nothing before the jump: a doubt, no «أعد» asked', !!doubted && !notes().some((x) => /قل له «أعِد» الآن/.test(x)), { doubted });
+}
+{
+  // a stretch whose transcript holds only its end: the voice beyond its words could hold what was left out
+  const { events, voice, hear } = session(warsh, undefined, [25, 17]);
+  voice(6);
+  hear(words(warsh, 25, 17).join(' '));
+  voice(14);
+  hear(words(warsh, 25, 19).slice(0, 6).join(' '));
+  const doubted = events.find((e) => e.startsWith('skip doubted'));
+  check('a 14 s stretch written as its last six words: a doubt', !!doubted, { doubted, ev: events.filter((e) => e.startsWith('skip')) });
+}
+{
+  // resumed: the first stretch is recitation (short pauses), not talk
+  const { s } = session(warsh, undefined, [36, 1]);
+  check('a resume starts in recitation mode', s.reciting === true, { reciting: s.reciting });
+}
+{
+  // the isti'adha and the basmala before 36:1 (resumed there): followed from 36:1, written as said, not «الرحمن» elsewhere
+  const { s, events, voice, hear, lines } = session(warsh, undefined, [36, 1]);
+  voice(10);
+  hear('أعوذ بالله من الشيطان الرجيم بسم الله الرحمن الرحيم ' + words(warsh, 36, 1).join(' '));
+  voice(2);
+  const p = s.tracker.position();
+  check('after the opening, the tracker is past 36:1', p?.ayah.s === 36 && p.ayah.a === 2, { pos: p && `${p.ayah.s}:${p.ayah.a}:${p.word}`, ev: events.filter((e) => /skip|placed|moved/.test(e)) });
+  const line = lines[0]?.w?.map((w: any) => w.t + (w.ok ? '' : '~')).join(' ') ?? '';
+  check('his line: the isti\'adha, the basmala as Warsh prints it, then 36:1', line.startsWith('أعوذ بالله') && line.includes('بِسْمِ') && line.includes(warsh.find((x) => x.s === 36 && x.a === 1).t.split(' ')[0]) && !line.includes('~'), { line });
+}
+{
+  // the basmala alone (11-08 23:02), with no place open: shown as the basmala, not placed at 27:30, reciting kept
+  const { s, events, voice, hear, lines } = session(warsh);
+  s.reciting = true;
+  voice(4);
+  hear('بسم الله الرحمن الرحيم.');
+  voice(1);
+  check('the basmala alone is not placed at 27:30', !events.some((e) => e.startsWith('placed')), { ev: events.filter((e) => e.startsWith('placed')) });
+  check('the basmala alone keeps recitation pauses', s.reciting === true, { reciting: s.reciting });
+  const line = lines[0]?.w?.map((w: any) => w.t + (w.ok ? '' : '~')).join(' ') ?? '';
+  check('his line is the basmala, not «(تلاوة لم أتابعها)» nor 27:30', /بِسْمِ/.test(line) && !/٣٠|~/.test(line), { line });
+}
+{
+  // Hafs counts the basmala as al-Fatiha's first ayah: there it is the mushaf's own words
+  const { s, hear } = session(hafs, [1, 1]);
+  hear('بسم الله الرحمن الرحيم الحمد لله رب العالمين');
+  const p = s.tracker.position();
+  check('Hafs al-Fatiha: the basmala is ayah 1 and followed', p?.ayah.a === 3 && p.word === 0 && s.tracker.hits.length === 8, { pos: p && `${p.ayah.a}:${p.word}`, hits: s.tracker.hits.length });
+}
+console.log(fails ? `${fails} failing` : 'all ok');
+process.exit(fails ? 1 : 0);

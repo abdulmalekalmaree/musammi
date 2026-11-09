@@ -201,8 +201,17 @@ const WHY_REDO = /(^| )((لماذا|ليش|علاش|لم|لمذا) ?(قلت |ق�
 // A skip the tracker reports is trusted only when he could not have read what was left out: a stretch the transcription
 // garbled looks like a skip (2026-11-05 17:51: 25:18 read whole, written as «تحتهم واباؤهم», then four «أعد» for a
 // skipped ayah that was not skipped). Time enough for the words, or heard words that matched nothing, make it a doubt.
-const SKIP_S_PER_WORD = 0.35;
+// The time he could have spent on the words left out is what the chunk's own words do not explain: the gap since the
+// last followed chunk holds the stretch that brought the jump (11-09 campaign: al-Kouchi skipping 36:5 got «skip doubted:
+// 4.9 s» — the 4.9 s were 36:6's own four words, and no «أعد» came). With the mic's frames, his VOICE is counted instead
+// of the clock (a silence explains nothing): the voice of stretches that matched nothing, and what the jump's own stretch
+// held beyond its words. Per word: his own pace in this session when known.
 const SKIP_UNMATCHED = 3;
+const PACE_S = 0.8; // seconds per word, pauses included, before his own is known (murattal 0.9–2, ḥadr ~0.6)
+const VOICED_PACE_S = 0.6; // voiced seconds per word, likewise
+const SKIP_SHARE = 0.6; // the unexplained time must hold this share of the words left out at his pace
+const OPENING = /^(?:(?:اعوذ بالله(?: السميع العليم)? من الشيطان الرجيم|بسم الله الرحمن الرحيم)(?: |$))+/;
+const ISTIADHA = 'أعوذ بالله من الشيطان الرجيم';
 const HIDDEN_MAX_MS = 10 * 60 * 1000; // a page hidden this long while reconnecting ends the session
 // An invitation to start («تفضل، أنا معك»، «بسم الله، أسمعك»، «خذ وقتك») is said once: 2026-11-06 23:38 «سورة الغاشية»
 // got three in 12 s, 22:30 four greetings on nothing. Judged on the reply's first words, like every mute.
@@ -360,6 +369,16 @@ export class RecitationSession {
   private startedAt = 0;
   private skipGapMs = 0; // time since the last matched chunk when the chunk that showed a skip arrived
   private skipUnmatched = 0; // heard words before that chunk (since the last generation) that matched nothing
+  private skipWords = 0; // words of the chunk that showed the skip, matched where it landed
+  // the stretches followed in the last 90 s (cut: which one), their words and their voice: his pace
+  private paced: { at: number; cut: number; words: number; voiced: number }[] = [];
+  private cutCount = 0;
+  private stretchVoiced = 0; // ms of voice in the stretch being said, and in the one last cut
+  private cutVoiced = 0;
+  private cutMatched = false; // a chunk of the stretch last cut was followed
+  private voiceUnmatched = 0; // ms of voice in stretches since the last followed chunk whose words matched nothing
+  private youOpening = ''; // the isti'adha / basmala he opened this stretch with (not ayah words: shown as said)
+  private cutWords = 0; // words followed of the stretch last cut
   private lastInviteAt = 0; // when an invitation to start last played
   private mutedWhy = '';
   private recitedLast = false; // his last finished stretch read at the tracker's place (not talk)
@@ -485,6 +504,9 @@ export class RecitationSession {
     this.anchor = at;
     readsLike(m.quran, at, at); // counts the mushaf's words now (~0.1 s), not inside a later open_mushaf
     this.current = { s: at.s, a: at.a };
+    // he goes on reciting: the first stretch is cut at his breath like the rest, not as talk (11-09 campaign: 20–27 s
+    // first stretches after every resume, the first «أعد» or written word that late; 11-08 23:02 28 s)
+    this.reciting = true;
     // w = 0: he stopped at the end of the ayah before
     this.lastRead = r.read ? { s: at.s, ...r.read } : { s: at.s, from: r.w ? at.a : prev.a, to: r.w ? at.a : prev.a };
     const name = m.surahs.find((x) => x.no === at.s)?.name_ar ?? '';
@@ -947,6 +969,7 @@ export class RecitationSession {
     }
     if (this.seg.speaking && !deaf) {
       this.voiceSinceGen += 100;
+      this.stretchVoiced += 100;
       this.voiceFrom ??= Math.max(0, this.tapePos - pcm.length - TAPE_BEFORE);
     }
 
@@ -1006,6 +1029,14 @@ export class RecitationSession {
       this.lastCut = this.tracker.mark();
       this.ev.onEvent(`cut lvl=${this.seg.level.toFixed(3)}`);
       this.lastCutPos = this.tapePos;
+      // the stretch cut before this one: none of its words followed, its voice is unexplained (a skip there may be
+      // words the transcription lost)
+      if (!this.cutMatched) this.voiceUnmatched += this.cutVoiced;
+      this.cutVoiced = this.stretchVoiced;
+      this.stretchVoiced = 0;
+      this.cutMatched = false;
+      this.cutWords = 0;
+      this.cutCount++;
       if (++this.cutsUnheard === UNHEARD_CUTS) this.ev.onEvent(`unheard: ${UNHEARD_CUTS} cuts, no word back (mic max=${this.micMax.toFixed(3)})`);
       // a connection that answers nothing at all, with his voice clearly there: dead on Google's side (2026-11-08 00:31:
       // five stretches, 50 s, no transcript, no generation, no close; the next session heard him at once)
@@ -1235,7 +1266,7 @@ export class RecitationSession {
 
   private finishYou() {
     if (this.you) {
-      const heard = plain(this.you).split(/\s+/).filter((w) => w.length >= 2).length;
+      const heard = this.heardOf(this.you);
       const matched = this.tracker.matched - this.youMatched;
       this.recitedLast = heard >= 2 && matched >= heard * 0.6;
       this.talkedLast = heard >= 1 && TALK.test(plain(this.you)) && matched < heard * 0.5;
@@ -1259,6 +1290,13 @@ export class RecitationSession {
       }
     }
     this.you = '';
+    this.youOpening = '';
+  }
+
+  /** Words heard in a stretch, the isti'adha and basmala he opened it with left out (they are not the mushaf's). */
+  private heardOf(text: string): number {
+    const n = plain(text).split(/\s+/).filter((w) => w.length >= 2).length;
+    return Math.max(0, n - this.youOpening.split(' ').filter((w) => w.length >= 2).length);
   }
 
   private teacherSaid(said: string) {
@@ -1288,8 +1326,10 @@ export class RecitationSession {
   /** At the cut: the words followed, or, when none was and he was reciting on track before, the transcript as heard
    *  with every word in doubt. Undefined for talk: the transcript is his line. */
   private youLine(heard: number): YouWord[] | undefined {
+    const pre = this.openingWords();
     const words = this.youWords();
-    if (words.length) return words;
+    if (words.length) return [...pre, ...words];
+    if (pre.length && !heard) return pre;
     if (!heard || this.talkedLast || !this.youOnTrack) return undefined;
     return this.elsewhere(normalizeTranscript(plain(this.you)).split(' ').filter((w) => w.length >= 2)) ?? [{ t: UNFOLLOWED, ok: false }];
   }
@@ -1321,7 +1361,7 @@ export class RecitationSession {
   private youInMushaf(): string | undefined {
     const from = this.youFrom;
     const to = this.tracker.at();
-    const heard = plain(this.you).split(/\s+/).filter((w) => w.length >= 2).length;
+    const heard = this.heardOf(this.you);
     if (from < 0 || to <= from || heard < 2 || !this.tracker.onTrack) return undefined;
     const matched = this.tracker.matched - this.youMatched;
     if (matched < heard * 0.8 || to - from > heard + 3) return undefined;
@@ -1376,28 +1416,46 @@ export class RecitationSession {
         if (!this.heardText) this.heardFrom = this.tracker.matched;
         this.skipGapMs = this.lastRecitedAt ? Date.now() - this.lastRecitedAt : 0;
         this.skipUnmatched = this.heardWords - (this.tracker.matched - this.heardFrom);
+        // the isti'adha / basmala heading the chunk are no ayah words: off the tracker (whose «الله», «الرحمن» matched
+        // anywhere near, and whose locate found 27:30), and the recitation they open keeps the recitation's short pauses
+        // (11-08 23:00 and 23:02: after the basmala, 28–44 s stretches cut as talk)
+        const open = this.opening(t);
+        if (open) this.youOpening = `${this.youOpening} ${open.text}`.trim();
+        const ayahWords = open ? open.rest : t;
         const m0 = this.tracker.matched;
-        const moved = this.tracker.feed(t + ' ');
+        const moved = ayahWords.trim() ? this.tracker.feed(ayahWords + ' ') : false;
         this.reveal(moved);
         const chunkWords = plain(t).split(/\s+/).filter((w) => w.length >= 2).length;
         this.heardWords += chunkWords;
+        const got = Math.max(0, this.tracker.matched - m0);
+        this.skipWords = got;
+        this.cutWords += got;
         // one common word of four or more matched near the opened page is no place (2026-11-08 02:44: «من» inside 25:12
         // while he read 19:49, so the app never looked for him)
-        const weak = moved && this.tracker.matched - m0 <= 1 && chunkWords >= 4;
+        const weak = moved && got <= 1 && chunkWords >= 4;
         if (moved && !weak) {
           this.prefetchFath();
           this.lastRecitedAt = Date.now();
           this.reciting = true;
-          if (this.praying) this.remember(t);
+          if (this.praying) this.remember(ayahWords);
           this.extendReference();
         } else {
-          if (t.trim().split(/\s+/).length >= 2) this.reciting = false;
+          if (open) this.reciting = true;
+          else if (t.trim().split(/\s+/).length >= 2) this.reciting = false;
           // in salat, or before his place is confirmed (he reads far from where the range was opened), or with no
           // place at all (02:43: no resume, three right stretches of 19:49–50, nothing placed)
-          if (this.praying || (!this.exam && (!this.tracker.ayat.length || this.tracker.matched < 6))) this.findPlace(t);
+          if (ayahWords.trim() && (this.praying || (!this.exam && (!this.tracker.ayat.length || this.tracker.matched < 6)))) this.findPlace(ayahWords);
         }
-        if (this.exam) this.examElsewhere(t); // common words may move the tracker a little: judge the stretch
+        if (this.exam && ayahWords.trim()) this.examElsewhere(ayahWords); // common words may move the tracker a little: judge the stretch
         if (this.tracker.skipped) this.reportSkip(this.tracker.skipped);
+        if (moved && !weak) {
+          // this stretch's voice is explained; his pace (pauses included, and voiced) from the chunks followed lately
+          this.cutMatched = true;
+          this.voiceUnmatched = 0;
+          const last = this.paced.at(-1);
+          if (last && last.cut === this.cutCount) last.words += got; // another chunk of the same stretch
+          else this.paced = [...this.paced.filter((p) => Date.now() - p.at < 90_000), { at: Date.now(), cut: this.cutCount, words: got, voiced: this.cutVoiced }];
+        }
         if (this.longAnswer() && this.spokeOver(t)) {
           this.bargeIn();
           this.seg.credit(500); // his words before the stop belong to this stretch
@@ -1430,7 +1488,8 @@ export class RecitationSession {
           this.setPraying(true, '(ملاحظة آلية من التطبيق: كبّر تكبيرة الإحرام، فهو الآن في الصلاة. طبّق قواعد الصلاة، ولا تقل شيئاً الآن.)');
         else if (this.praying && TASLIM.test(said))
           this.setPraying(false, '(ملاحظة آلية من التطبيق: سلّم المصلي وانتهت صلاته. اسكت ولا تقل شيئاً، واسمعه إن كلّمك.)');
-        const words = this.youWords();
+        const followed = this.youWords();
+        const words = followed.length ? [...this.openingWords(), ...followed] : followed;
         this.ev.onYou(this.you.trim(), false, undefined, words);
         if (words.length) this.ev.onVerdict?.(words.some((w) => !w.ok) ? 'doubt' : 'right');
       }
@@ -1813,21 +1872,65 @@ export class RecitationSession {
     });
   }
 
+  /** Seconds he could have spent on the words left out (what his followed words do not explain), and the seconds those
+   *  words would need at his pace. With the mic: his voice in the stretches that matched nothing since the last followed
+   *  chunk, and in the jump's own stretch beyond its words. Without (tests): the clock since the last followed chunk,
+   *  less the chunk's own words. */
+  private spareTime(leftWords: number): { spare: number; need: number } {
+    const p = this.paced; // the stretch of this chunk is not in it yet
+    const words = p.reduce((n, x) => n + x.words, 0);
+    if (this.micFrames > 0) {
+      const voiced = p.reduce((n, x) => n + x.voiced, 0);
+      const per = words >= 6 ? Math.min(2.5, Math.max(0.25, voiced / 1000 / words)) : VOICED_PACE_S;
+      const spare = (this.voiceUnmatched + Math.max(0, this.cutVoiced - this.cutWords * per * 1000)) / 1000;
+      return { spare, need: leftWords * per * SKIP_SHARE };
+    }
+    const span = p.length >= 2 ? words - p[0].words : 0;
+    const per = span >= 6 ? Math.min(3, Math.max(0.3, (p[p.length - 1].at - p[0].at) / 1000 / span)) : PACE_S;
+    return { spare: Math.max(0, this.skipGapMs / 1000 - this.skipWords * per), need: leftWords * per * SKIP_SHARE };
+  }
+
+  /** The isti'adha and the basmala heading a chunk: what follows them is the recitation. Not when they are the mushaf's
+   *  next words (al-Fatiha's first ayah in the counts that hold it, 27:30). */
+  private opening(t: string): { rest: string; text: string } | null {
+    const n = normalizeTranscript(t);
+    const m = n.match(OPENING);
+    if (!m) return null;
+    if (m[0].includes('بسم') && this.tracker.nextWords(2) === 'بسم الله') return null;
+    return { rest: n.slice(m[0].length).trim(), text: m[0].trim() };
+  }
+
+  /** His line's head when he opened with the isti'adha or the basmala: the basmala as this riwaya's mushaf prints it
+   *  (the end of 27:30), never located in the mushaf as an ayah (11-08 23:02: written as 27:30, all in doubt). */
+  private openingWords(): YouWord[] {
+    const o = this.youOpening;
+    if (!o) return [];
+    const out: YouWord[] = [];
+    if (o.includes('اعوذ')) out.push({ t: ISTIADHA, ok: true });
+    if (o.includes('بسم')) {
+      const x = this.deps.mushaf?.quran.find((y) => y.s === 27 && normalizeTranscript(y.c || y.t).endsWith('بسم الله الرحمن الرحيم'));
+      const toks = x ? x.t.split(/\s+/).filter((w) => /[ء-يٱ-ۓ]/.test(w)) : [];
+      out.push({ t: toks.length >= 4 ? toks.slice(-4).join(' ') : 'بسم الله الرحمن الرحيم', ok: true });
+    }
+    return out;
+  }
+
   private reportSkip({ from, to, moved }: { from: Ayah; to: Ayah; moved: boolean }) {
     this.tracker.skipped = null;
     this.ev.onEvent(`${moved ? 'moved' : 'skip'} ${from.s}:${from.a}→${to.s}:${to.a}`);
     if (moved) return; // he went there on purpose: follow him
     const name = this.deps.mushaf.surahs.find((x) => x.no === to.s)?.name_ar ?? '';
-    // Could he have read what was left out? Time enough for its words, or heard words that matched nothing.
+    // Could he have read what was left out? Time his words do not explain, or heard words that matched nothing.
     const left = this.deps.mushaf.quran.filter((x) => x.id > from.id && x.id < to.id);
     const leftWords = left.reduce((n, x) => n + normalizeTranscript(x.c || x.t).split(' ').filter(Boolean).length, 0);
     const unmatched = this.skipUnmatched;
-    const timeEnough = leftWords > 0 && this.skipGapMs >= leftWords * SKIP_S_PER_WORD * 1000;
+    const { spare, need } = this.spareTime(leftWords);
+    const timeEnough = leftWords > 0 && spare >= need;
     if (timeEnough || unmatched >= SKIP_UNMATCHED) {
-      this.ev.onEvent(`skip doubted: ${leftWords} words left out, ${(this.skipGapMs / 1000).toFixed(1)}s since the last matched chunk, ${unmatched} heard words unmatched`);
+      this.ev.onEvent(`skip doubted: ${leftWords} words left out, ${spare.toFixed(1)}s unexplained (${need.toFixed(1)}s would hold them), ${unmatched} heard words unmatched`);
       this.send({
         realtimeInput: {
-          text: `(ملاحظة آلية من التطبيق: وصل القارئ في سورة ${name} إلى نحو الآية ${to.a}، وما كُتب مما قبلها لا يطابق الآية ${from.a + 1}؛ لكنه قضى ${Math.round(this.skipGapMs / 1000)} ثانية هناك فلعله قرأها ولم يُكتب ما قال. لا تقل «أعِد» لهذا وحده: إن سمعتَ أنت أنه تركها فنبّهه، وإلا فاسكت واتبعه.)`,
+          text: `(ملاحظة آلية من التطبيق: وصل القارئ في سورة ${name} إلى نحو الآية ${to.a}، وما كُتب مما قبلها لا يطابق الآية ${from.a + 1}؛ لكنه قضى ${Math.max(1, Math.round(spare))} ثانية لم يُكتب فيها ما قال فلعله قرأها. لا تقل «أعِد» لهذا وحده: إن سمعتَ أنت أنه تركها فنبّهه، وإلا فاسكت واتبعه.)`,
         },
       });
       return;
