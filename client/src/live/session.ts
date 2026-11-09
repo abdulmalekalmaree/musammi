@@ -19,7 +19,7 @@
 //   a second connection is refused while the first is open («session is already connected to an existing client»).
 
 import { DEFAULT_PAUSES, PauseSegmenter } from './pauses';
-import { readRunAfter, type ReadRun, formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
+import { readRunAfter, type ReadRun, formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, sim, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
 import { normalizeTranscript } from '../utils/arabic';
 import { libraryNote, riwayaBrief } from './prompt';
 import { namesAnEnd, pausedCount, phraseSpan, recitationSpan, reciterOf, RECITERS, recitersText, surahWords, type AyahWords, type Span } from './audio';
@@ -426,7 +426,7 @@ export class RecitationSession {
   // A lesson under way («حفّظني ثلاث آيات ثلاث آيات»): the app holds it, not the model's memory. Each step plays, he repeats
   // it, and when he has read it to its end with no «أعد» the app plays the next step itself (campaign 2026-11-09: the
   // model played one ayah and never went on). waiting: the step has played and his repetition is awaited.
-  private lesson: { s: number; size: number; end: number; from: number; to: number; times: number; reciter?: string; waiting: boolean; hitsFrom: number; redoAt: number; timer?: ReturnType<typeof setTimeout> } | null = null;
+  private lesson: { s: number; size: number; end: number; from: number; to: number; times: number; reciter?: string; waiting: boolean; hitsFrom: number; redoAt: number; heard: string; timer?: ReturnType<typeof setTimeout> } | null = null;
   // mushaf mode: the tracker's hits already written, and those of the stretch not yet judged (a «أعد» takes them back)
   private hitsSeen = 0;
   private hitsOf: Ayah[] | null = null;
@@ -1408,6 +1408,7 @@ export class RecitationSession {
           // place at all (02:43: no resume, three right stretches of 19:49–50, nothing placed)
           if (this.praying || (!this.exam && (!this.tracker.ayat.length || this.tracker.matched < 6))) this.findPlace(t);
         }
+        if (this.lesson?.waiting) this.lesson.heard += t + ' ';
         if (this.exam) this.examElsewhere(t); // common words may move the tracker a little: judge the stretch
         if (this.tracker.skipped) this.reportSkip(this.tracker.skipped);
         if (this.longAnswer() && this.spokeOver(t)) {
@@ -2188,7 +2189,7 @@ export class RecitationSession {
       if (L) clearTimeout(L.timer);
       const size = chunk ?? (L && L.s === played.s && !talqin ? L.size : played.to - played.from + 1);
       const end = this.deps.mushaf.surahs.find((x) => x.no === played.s)?.ayah_count ?? played.to;
-      this.lesson = { s: played.s, size, end, from: played.from, to: played.to, times, reciter: reciter || L?.reciter, waiting: false, hitsFrom: 0, redoAt: 0 };
+      this.lesson = { s: played.s, size, end, from: played.from, to: played.to, times, reciter: reciter || L?.reciter, waiting: false, hitsFrom: 0, redoAt: 0, heard: '' };
       if (!L || talqin) this.ev.onEvent(`lesson ${played.s}:${played.from}–${played.to}, steps of ${size}${times > 1 ? ` ×${times}` : ''}`);
       return `\nهذا درس تلقين في سورة ${name}، خطوةً خطوة (${size === 1 ? 'آية آية' : size + ' آيات في كل خطوة'}): بعد التشغيل يعيدها هو من حفظه فاحكم عليها كالتلاوة («أعِد» على الخطأ، والسكوت على الصواب). إذا أعادها كلها صواباً شغّل التطبيق الخطوة التالية بنفسه وتصلك ملاحظة: لا تستدعِ play_recitation لها، ولا تَعِده بها. وإن طلب سماع الخطوة ثانية فاستدعِه لها نفسها.`;
     }
@@ -2219,6 +2220,7 @@ export class RecitationSession {
     L.timer = undefined;
     L.waiting = true;
     L.hitsFrom = this.tracker.hits.length;
+    L.heard = '';
     if (!note) return;
     const step = range.filter((x) => x.s === L.s && x.a <= L.to + 1);
     this.refUntil = step.length - 1;
@@ -2231,11 +2233,17 @@ export class RecitationSession {
     else this.noteOnReopen = text;
   }
 
-  /** «أعد» on his repetition: he reads the step again from its start, and only a whole right reading moves on. */
+  /** «أعد» on his repetition: he goes back (to the ayah's start, or a few words before the mistake; the tracker follows
+   *  him there) and only reading on to the step's end again moves on. A tracker reset to the step's start lost him when
+   *  he went on from where he was (requests test 11-09). */
   private lessonRedo() {
-    if (!this.lesson?.waiting) return;
-    this.lesson.redoAt = Date.now();
-    this.lessonListen(false);
+    const L = this.lesson;
+    if (!L?.waiting) return;
+    clearTimeout(L.timer);
+    L.timer = undefined;
+    L.redoAt = Date.now();
+    L.hitsFrom = this.tracker.hits.length;
+    L.heard = '';
   }
 
   /** At each reopen (the stretch was judged, with or without words): has he read the step to its end, with no «أعد»
@@ -2248,7 +2256,16 @@ export class RecitationSession {
     const cur = t.current();
     const ended = (last?.s === L.s && last.a >= L.to) || (cur?.s === L.s && cur.a === L.to && t.leftInAyah() <= 1);
     const words = this.deps.mushaf.quran.filter((x) => x.s === L.s && x.a >= L.from && x.a <= L.to).reduce((n, x) => n + normalizeTranscript(x.c || x.t).split(' ').length, 0);
-    if (!ended || t.hits.length - L.hitsFrom < Math.max(2, words * 0.4)) return;
+    // what he read since his turn began (or since the last «أعد»): most of the step, or after a «أعد» on to its last ayah
+    const since = t.hits.slice(L.hitsFrom);
+    const lastHit = since.length ? t.ayahAt(since[since.length - 1]) : undefined;
+    // after a «أعد» a short last ayah read again may not move the tracker back (a stretch under 4 words is not searched
+    // behind): his words since then ending on the step's last word will do
+    const lastAyah = this.deps.mushaf.quran.find((x) => x.s === L.s && x.a === L.to);
+    const lastWord = lastAyah ? normalizeTranscript(lastAyah.c || lastAyah.t).split(' ').pop() ?? '' : '';
+    const saidLast = !!lastWord && normalizeTranscript(L.heard).split(' ').slice(-3).some((w) => sim(w, lastWord) >= 0.8);
+    const enough = L.redoAt ? saidLast || (ended && since.length >= 2 && lastHit?.s === L.s && lastHit.a >= L.to) : ended && since.length >= Math.max(2, words * 0.4);
+    if (!enough) return;
     L.timer = setTimeout(() => {
       L.timer = undefined;
       if (this.lesson !== L || !L.waiting || this.mushafAudio) return;

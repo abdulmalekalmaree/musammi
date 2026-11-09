@@ -134,7 +134,7 @@ g.Audio = FakeAudio;
 // ── audio material ──
 const RATE = 16000, FRAME = 1600;
 const wavPcm = (f: string): Int16Array => {
-  const b = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', f, '-ac', '1', '-ar', '16000', '-f', 's16le', '-']);
+  const b = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', f, '-ac', '1', '-ar', '16000', '-f', 's16le', '-'], { maxBuffer: 1 << 28 });
   return new Int16Array(b.buffer, b.byteOffset, b.length >> 1);
 };
 const clip = (id: string) => wavPcm(`${CDIR}clips/${id}.wav`);

@@ -201,6 +201,23 @@ await reads(67, 7, 9);
 await sleep(2500);
 check('…and nothing plays after it', plays.length === 0);
 
+// 3c. after a «أعد» he goes back only to the ayah's start (as the prompt says he usually does)
+plays.length = 0;
+r = await call('play_recitation', { surah: 78, from_ayah: 1, to_ayah: 3 }, 'حفظني سورة النبأ ثلاث آيات في كل مرة');
+await played();
+await reads(78, 1, 3);
+await sleep(5000); // the tool's answer is awaited 2.5 s first (afterTool), then the step's 1.8 s
+await played();
+plays.length = 0;
+await reads(78, 4, 6, 'أعِد', 1);
+await sleep(2500);
+check('78: «أعد» on 4–6, nothing plays', plays.length === 0);
+await reads(78, 6, 6);
+await sleep(2500);
+await played();
+check('…he reads 6 again from its start: 7–9 plays', plays.join() === span(78, 7, 9), plays.join(' ') + ' | ' + events.slice(-14).join(' | '));
+S.endLesson('test');
+
 // 3a. «من أول الصفحة»: the page he has open (mushaf mode), from its first ayah to its last
 {
   const p = mushaf.quran.find((x) => x.s === 67 && x.a === 13)!.p;
