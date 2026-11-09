@@ -368,6 +368,7 @@ export class RecitationSession {
   private stretchMark: { reached: number; matched: number; seen: number; exact: number } | null = null; // the tracker when the stretch closed
   private lastCut: ReturnType<PositionTracker['mark']> | null = null; // the tracker at the last cut, and at the one before it,
   private stretchFrom: ReturnType<PositionTracker['mark']> | null = null; // where the stretch just closed began
+  private judgedTo: ReturnType<PositionTracker['mark']> | null = null; // the tracker when the model's last «أعد» ended
   private lastTeacherAt = 0;
   private lastSaid = { text: '', at: 0, word: '' as Word | '' }; // the last remark played (repeat guard)
   private noteAt = 0; // when an app note last went to the model: it may answer it with nothing heard
@@ -845,7 +846,7 @@ export class RecitationSession {
     this.voiced = this.muted = this.genHadAudio = false;
     this.pending = [];
     this.fathPending = this.afterTool = this.toolPending = false;
-    this.stretchMark = this.lastCut = this.stretchFrom = null;
+    this.stretchMark = this.lastCut = this.stretchFrom = this.judgedTo = null;
     this.finishYou();
     this.closing = true; // hold the mic audio until the new connection is up
   }
@@ -1175,7 +1176,7 @@ export class RecitationSession {
     if (!redo && isInvite(norm) && Date.now() - this.lastInviteAt < INVITE_MS) return 'invite again'; // (voice() notes the time)
     if (this.praying) return redo ? (this.stretchWasRight() ? 'breath' : '') : this.noFath || !this.tracker.isNear(first) ? 'not a fath' : '';
     if (redo)
-      return this.breathNotSlip() ? 'breath' : this.followedNotSlip() ? 'followed' : this.stretchFrom && this.tracker.shortRight(this.stretchFrom) ? 'short' : this.talkedLast ? 'talk' : '';
+      return this.breathNotSlip() ? 'breath' : this.followedNotSlip() ? 'followed' : this.guardFrom() && this.tracker.shortRight(this.guardFrom()!) ? 'short' : this.talkedLast ? 'talk' : '';
     // mushaf words at his place, unasked, while he recites: a fath he did not ask for (user 2026-11-06)
     // a lesson's step he is repeating: nothing but «أعد» while he recites (it said «أحسن» and recited «أحسنُ عملاً وهو العزيز
     // الغفور» over him; the quoting check below needs 3 words, and the first streamed word decides)
@@ -1237,7 +1238,17 @@ export class RecitationSession {
   /** Out of salat: the whole stretch read right and stopped inside an ayah. A «أعد» then is the same false alarm
    *  (he stopped at «الذي» to breathe, user 2026-10-30). Words left out anywhere in the stretch keep it. */
   private breathNotSlip(): boolean {
-    return !!this.stretchFrom && this.tracker.readRight(this.stretchFrom);
+    const from = this.guardFrom();
+    return !!from && this.tracker.readRight(from);
+  }
+
+  /** Where the words the reply judges begin: the stretch before the one just closed (a reply may lag a stretch), unless
+   *  the model already said «أعد» on that one (played or muted, before the last cut): then the words since. His 11-08
+   *  23:02 audio, the branch head live: a sound written «وا» got a (muted) «أعد», then 26:1 read exact in the next stretch
+   *  got «أعد», «followed» failing on that «وا». */
+  private guardFrom(): ReturnType<PositionTracker['mark']> | null {
+    const f = this.stretchFrom, j = this.judgedTo, c = this.lastCut;
+    return f && j && c && j.seen > f.seen && j.seen <= c.seen ? j : f;
   }
 
   /** Out of salat: every word of the stretch followed at his place, in order, none left out, none in its Hafs form,
@@ -1246,7 +1257,8 @@ export class RecitationSession {
    *  (11-09 campaign: a recorded reciter's «ننزل» written «ينزل» got «أعد»); a word left out, a word that fits nowhere
    *  near, a letter changed inside a word, a jump keep it. */
   private followedNotSlip(): boolean {
-    return !!this.stretchFrom && this.tracker.followed(this.stretchFrom);
+    const from = this.guardFrom();
+    return !!from && this.tracker.followed(from);
   }
 
   /** The fath: in salat when the reciter stopped or repeated where they stopped (asking for what follows), out of it
@@ -1684,6 +1696,9 @@ export class RecitationSession {
       else if (said) this.teacherSaid(said);
       if (!this.muted && said) this.lastSaid = { text: normalizeTranscript(said), at: Date.now(), word: redo };
       this.markJudged(); // a silent generation accepted the stretch: what he asks to hear next is after it
+      // a «أعد» (played or muted) answered the stretches so far: a later one is about what comes after (a silent
+      // generation is no answer: the model may still correct that stretch after the next one, 11-09 campaign skipw)
+      if (redo) this.judgedTo = this.tracker.mark();
       if (!this.muted && redo) {
         if (this.judgedAudio?.recited) this.redoAudio = { ...this.judgedAudio, at: Date.now() };
         this.redoFacts = this.lastStretch;

@@ -405,6 +405,30 @@ function session(quran: any[], open?: [number, number], resume?: [number, number
   check('…after his words were followed, «أعد» on «الرحيم» (nothing followed in it) plays', teacher.at(-1) === 'أعِد', { teacher, ev: events.filter((e) => e.startsWith('muted')) });
 }
 {
+  // his 23:02 audio through the branch head: «قال», «وا» (answered: a muted «أعد»), then 26:1 read exact in the next
+  // stretch, and «أعد» played («followed» failed on the «وا» of the stretch before, which the model had already answered)
+  const { events, voice, hear, reply, teacher } = session(warsh, undefined, [26, 2]);
+  voice(1);
+  hear('قال');
+  voice(1);
+  hear('وا');
+  reply('أعِد');
+  voice(6);
+  hear('تلك آيات الكتاب المبين');
+  reply('أعِد');
+  check('26:1 read exact after an answered stretch of noise: not played (followed)', teacher.length === 0 && events.some((e) => e.startsWith('muted (followed)')), { teacher, ev: events.filter((e) => e.startsWith('muted')) });
+}
+{
+  // ...but a stretch not answered yet still counts: a wrong word in it keeps the «أعد» that comes after the next one
+  const { voice, hear, reply, teacher } = session(warsh, undefined, [26, 1]);
+  voice(3);
+  hear('طسم تلك آيات الكتاب الحكيم');
+  voice(4);
+  hear(words(warsh, 26, 2).join(' '));
+  reply('أعِد');
+  check('«الحكيم» for «المبين» unanswered, then 26:2 right: the «أعد» plays', teacher.at(-1) === 'أعِد', { teacher });
+}
+{
   // the mushaf's next word behind an Urdu full stop (11-09 campaign: «۔۔۔ تَنظُرُونَ ۖ» played on «…وأنتم»)
   const { s, events, hear, reply, teacher } = session(warsh, [2, 47]);
   s.startTurnAudio = () => {};
