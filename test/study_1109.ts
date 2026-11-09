@@ -136,5 +136,36 @@ function session(quran: any[], open?: [number, number], resume?: [number, number
   const p = s.tracker.position();
   check('Hafs al-Fatiha: the basmala is ayah 1 and followed', p?.ayah.a === 3 && p.word === 0 && s.tracker.hits.length === 8, { pos: p && `${p.ayah.a}:${p.word}`, hits: s.tracker.hits.length });
 }
+{
+  // 2:255 (Warsh) as Google wrote al-Kouchi's stretches in the campaign (e-kou-002-254-skipw): half of them in Latin
+  const { s, events, hear, lines } = session(warsh, undefined, [2, 255]);
+  s.lastActiveAt = Date.now();
+  for (const c of ['لا', 'ikraha fiddin', 'qad tabayyarar rusdu minal gha', 'فمن', 'بالطاغوت ويؤمن بالله فقد', 'istamsaka bil urwatil', 'wusqa lan fisama laha', "wallahu sami'un alim"]) {
+    hear(c);
+    s.finishYou();
+  }
+  const p = s.tracker.position();
+  const got = new Set(s.tracker.hits);
+  check('2:255 in Latin and Arabic chunks: followed to its end', p?.ayah.a === 256 && p.word === 0, { pos: p && `${p.ayah.a}:${p.word}`, ev: events.filter((e) => /unheard|skip/.test(e)) });
+  check('…its words nearly all written (Latin ones too)', got.size >= 20, { hits: got.size, of: words(warsh, 2, 255).length, lines: lines.map((l) => l.w?.length ?? 0) });
+  check('no «unheard» ring on Latin words', !events.some((e) => e.startsWith('unheard')), {});
+}
+{
+  // the basmala in Latin before 36:1: the opening, then 36:1 followed
+  const { s, hear, lines } = session(warsh, undefined, [36, 1]);
+  hear('Bismillahirrahmanirrahim');
+  s.finishYou();
+  hear(words(warsh, 36, 1).join(' '));
+  s.finishYou();
+  const p = s.tracker.position();
+  check('«Bismillahirrahmanirrahim» is the basmala; 36:1 followed after it', p?.ayah.a === 2 && /بِسْمِ/.test(lines[0]?.w?.map((w: any) => w.t).join(' ') ?? ''), { pos: p && `${p.ayah.a}:${p.word}`, line0: lines[0]?.w?.map((w: any) => w.t).join(' ') });
+}
+{
+  // Latin that reads nowhere near (a wrong word, a stray letter): nothing followed, as before
+  const { s, hear } = session(warsh, undefined, [36, 1]);
+  hear('posible');
+  hear('A');
+  check('«posible», «A»: nothing followed', s.tracker.hits.length === 0, { hits: s.tracker.hits.length });
+}
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);

@@ -223,6 +223,40 @@ export function noiseLike(heard: string, own: string): boolean {
   return true;
 }
 
+// Google's transcription writes some stretches of recitation in Latin letters (11-09 campaign: 24 of 180 stretches of
+// recorded reciters, 30 % of those 1–2 s long: «istamsaka bil urwatil», «fi deen», «Bismillahirrahmanirrahim»). They are
+// followed by their consonant skeleton: both scripts reduced to the consonants, the long vowels, hamza and ʿayn dropped,
+// «ال» before a sun letter dropped (it is not heard), emphatic and plain letters merged, a doubled letter as one.
+const SK_AR: Record<string, string> = { ب: 'b', ت: 't', ث: 's', ج: 'j', ح: 'h', خ: 'k', د: 'd', ذ: 'z', ر: 'r', ز: 'z', س: 's', ش: 'x', ص: 's', ض: 'd', ط: 't', ظ: 'z', غ: 'g', ف: 'f', ق: 'k', ك: 'k', ل: 'l', م: 'm', ن: 'n', ه: 'h', و: 'w', ي: 'y' };
+const SUN = new Set('تثدذرزسشصضطظلن');
+const skAdd = (s: string, c: string) => (c && s[s.length - 1] !== c ? s + c : s);
+/** An Arabic word (normalized) as its consonant skeleton. */
+export function skeletonAr(word: string): string {
+  let w = word;
+  const m = w.match(/^([وفبكل]?)ال(.)/);
+  if (m && SUN.has(m[2])) w = m[1] + w.slice(m[1].length + 2);
+  let out = '';
+  for (let i = 0; i < w.length; i++) {
+    if ((w[i] === 'و' || w[i] === 'ي') && i > 0) continue; // a long vowel (a consonant و/ي inside is lost too: tolerated)
+    out = skAdd(out, SK_AR[w[i]] ?? '');
+  }
+  return out;
+}
+/** A Latin transliteration as the same skeleton. */
+export function skeletonLatin(text: string): string {
+  const t = text.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/sh/g, 'x').replace(/kh/g, 'k').replace(/gh/g, 'G').replace(/dh/g, 'z').replace(/th/g, 's').replace(/ph/g, 'f');
+  const map: Record<string, string> = { b: 'b', p: 'b', t: 't', j: 'j', g: 'j', G: 'g', h: 'h', k: 'k', q: 'k', c: 'k', d: 'd', z: 'z', r: 'r', s: 's', x: 'x', f: 'f', v: 'f', l: 'l', m: 'm', n: 'n', w: 'w', y: 'y' };
+  let out = '';
+  for (const word of t.split(/[^a-zG]+/).filter(Boolean)) {
+    for (let i = 0; i < word.length; i++) {
+      if ((word[i] === 'w' || word[i] === 'y') && i > 0) continue;
+      out = skAdd(out, map[word[i]] ?? '');
+    }
+  }
+  return out;
+}
+
 /** The ayat he read last in one run (play_recitation's last_read). */
 export interface ReadRun {
   s: number;
@@ -498,6 +532,36 @@ export class PositionTracker {
     this.reached = Math.max(this.reached, this.ptr);
     this.wentOn();
     return this.ptr !== before;
+  }
+
+  /** A stretch the transcription wrote in Latin letters: the run of words near his place whose consonant skeleton it
+   *  reads as is followed (the place, the words written). The words count as heard and followed, but as `odd`: no guard
+   *  trusts a transliteration to mute a «أعد». Returns whether the place moved. */
+  feedLatin(text: string): boolean {
+    const S = skeletonLatin(text);
+    if (S.length < 3 || !this.words.length) return false;
+    const need = S.length <= 4 ? 0.8 : 0.7;
+    let best = -1, bestN = 0, bestScore = 0;
+    for (let k = Math.max(0, this.ptr - 4); k < Math.min(this.words.length, this.ptr + 12); k++) {
+      let W = '';
+      for (let n = 1; n <= 14 && k + n <= this.words.length; n++) {
+        for (const c of skeletonAr(this.words[k + n - 1].w)) W = skAdd(W, c);
+        if (W.length > S.length * 1.5 + 2) break;
+        const sc = sim(S, W) - Math.abs(k - this.ptr) * 0.01;
+        if (sc >= need && sc > bestScore) [best, bestN, bestScore] = [k, n, sc];
+      }
+    }
+    if (best < 0) return false;
+    for (let k = best; k < best + bestN; k++) this.hits.push(k);
+    if (best > this.ptr) this.jumps++;
+    this.seen += bestN;
+    this.matched += bestN;
+    this.odd += bestN;
+    this.ptr = best + bestN;
+    this.reached = Math.max(this.reached, this.ptr);
+    this.onTrack = true;
+    this.wentOn();
+    return true;
   }
 
   /** He read on into the ayah after the one he slipped into: he stays there now. */

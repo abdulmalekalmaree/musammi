@@ -19,7 +19,7 @@
 //   a second connection is refused while the first is open («session is already connected to an existing client»).
 
 import { DEFAULT_PAUSES, PauseSegmenter } from './pauses';
-import { readRunAfter, type ReadRun, formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
+import { readRunAfter, type ReadRun, formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, sim, skeletonAr, skeletonLatin, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
 import { normalizeTranscript } from '../utils/arabic';
 import { libraryNote, riwayaBrief } from './prompt';
 import { namesAnEnd, pausedCount, phraseSpan, recitationSpan, reciterOf, RECITERS, recitersText, surahWords, type AyahWords, type Span } from './audio';
@@ -212,6 +212,11 @@ const VOICED_PACE_S = 0.6; // voiced seconds per word, likewise
 const SKIP_SHARE = 0.6; // the unexplained time must hold this share of the words left out at his pace
 const OPENING = /^(?:(?:اعوذ بالله(?: السميع العليم)? من الشيطان الرجيم|بسم الله الرحمن الرحيم)(?: |$))+/;
 const ISTIADHA = 'أعوذ بالله من الشيطان الرجيم';
+// the same in Latin letters, by their consonant skeletons («Bismillahirrahmanirrahim»)
+const LATIN_OPENINGS = ['اعوذ بالله من الشيطان الرجيم بسم الله الرحمن الرحيم', 'اعوذ بالله من الشيطان الرجيم', 'بسم الله الرحمن الرحيم'].map((text) => ({
+  text,
+  sk: text.split(' ').map((w) => skeletonAr(w)).join('').replace(/(.)\1+/g, '$1'),
+}));
 const HIDDEN_MAX_MS = 10 * 60 * 1000; // a page hidden this long while reconnecting ends the session
 // An invitation to start («تفضل، أنا معك»، «بسم الله، أسمعك»، «خذ وقتك») is said once: 2026-11-06 23:38 «سورة الغاشية»
 // got three in 12 s, 22:30 four greetings on nothing. Judged on the reply's first words, like every mute.
@@ -1492,7 +1497,7 @@ export class RecitationSession {
         const words = followed.length ? [...this.openingWords(), ...followed] : followed;
         this.ev.onYou(this.you.trim(), false, undefined, words);
         if (words.length) this.ev.onVerdict?.(words.some((w) => !w.ok) ? 'doubt' : 'right');
-      }
+      } else if (/\p{L}{2,}/u.test(t)) this.heardLatin(t);
     }
     for (const part of sc.modelTurn?.parts ?? []) {
       if (part.inlineData?.data) {
@@ -1594,6 +1599,50 @@ export class RecitationSession {
           this.askFath('كرّر المصلي ما وقف عنده');
       }
     }
+  }
+
+  /** A stretch Google wrote in another script (Latin: «istamsaka bil urwatil», «fi deen»; once Devanagari): the words
+   *  came back, so the link is fine (it showed «لا تصلني كلماتك»), and a Latin one is followed in the mushaf by its
+   *  consonant skeleton (tracker.feedLatin): his place, his line and the page go on. The isti'adha and the basmala
+   *  in Latin are the opening, as in Arabic. Unread letters stay nothing heard, as before. */
+  private heardLatin(t: string) {
+    this.ev.onHeard();
+    this.cutsUnheard = 0;
+    if (!/[a-z]{2,}/i.test(t)) return;
+    const sk = skeletonLatin(t);
+    const opening = LATIN_OPENINGS.find((o) => sim(sk, o.sk) >= 0.8);
+    if (!opening && !this.tracker.ayat.length) return;
+    if (!this.you) {
+      this.youFrom = this.tracker.at();
+      this.youMatched = this.tracker.matched;
+      this.youHits = this.tracker.hits.length;
+      this.youOnTrack = this.tracker.onTrack;
+    }
+    if (opening) {
+      this.youOpening = `${this.youOpening} ${opening.text}`.trim();
+      this.reciting = true;
+      this.you += (this.you ? ' ' : '') + opening.text;
+      return;
+    }
+    if (!this.heardText) this.heardFrom = this.tracker.matched;
+    const m0 = this.tracker.matched;
+    const moved = this.tracker.feedLatin(t);
+    this.reveal(moved);
+    if (!moved) return;
+    const got = this.tracker.matched - m0;
+    this.heardWords += got;
+    this.cutWords += got;
+    this.skipWords = got;
+    this.lastRecitedAt = Date.now();
+    this.reciting = true;
+    this.extendReference();
+    this.you += (this.you ? ' ' : '') + t.trim();
+    this.heardText += t;
+    this.cutMatched = true;
+    this.voiceUnmatched = 0;
+    const words = [...this.openingWords(), ...this.youWords()];
+    this.ev.onYou(this.you.trim(), false, undefined, words);
+    if (words.length) this.ev.onVerdict?.(words.some((w) => !w.ok) ? 'doubt' : 'right');
   }
 
   /** In salat: the words did not follow the open range, so look for them in the whole mushaf and open it there. */
