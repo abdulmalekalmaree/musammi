@@ -422,6 +422,7 @@ export class RecitationSession {
   private lastRead: ReadRun | null = null; // the ayat he read last in one run
   private lastAsked = ''; // his last finished stretch: a request comes in it or in the one still open
   private lastAskedAt = 0;
+  private nudged = ''; // the last unanswered request the model was reminded of (once)
   private shownPage = 0; // the mushaf page he turned to last (mushaf mode): «من أول الصفحة»
   private lastPlayed: Played | null = null; // the last ayat of the recorded mushaf played for him («التالية» goes on from there)
   // A lesson under way («حفّظني ثلاث آيات ثلاث آيات»): the app holds it, not the model's memory. Each step plays, he repeats
@@ -1497,6 +1498,7 @@ export class RecitationSession {
       this.answered = true;
       const said = cleanSpoken(this.teacher);
       this.ev.onEvent(`gen heard=${this.heard} said=${said.length}${this.afterTool ? ' afterTool' : ''}`);
+      const heardNow = this.heardText, recitedNow = this.tracker.matched - this.heardFrom, toolAsked = this.afterTool;
       this.heard = 0;
       this.heardText = '';
       const redo = this.redoWord(normalizeTranscript(said));
@@ -1543,6 +1545,7 @@ export class RecitationSession {
       } else {
         this.afterTool = false;
         this.reopen();
+        if (!said && !toolAsked) this.unanswered(heardNow, recitedNow);
         // the stretch went back over what was already recited, up to where it stopped, and the teacher
         // stayed silent: that is asking for what follows (istiṭʿām), not a correction after «أعد»
         const mark = this.stretchMark;
@@ -2305,6 +2308,21 @@ export class RecitationSession {
     this.ev.onEvent(`lesson next ${L.s}:${from}–${to}`);
     tell(`(ملاحظة آلية من التطبيق: أعاد الآيات ${was} صواباً، فشغّل له التطبيق الخطوة التالية: الآيات ${from}${to > from ? '–' + to : ''}. اسكت حتى تنتهي ويعيدها، ولا تقل شيئاً بسبب هذه الملاحظة.)`);
     this.playMushaf(r.span.url, r.span.start, r.span.end, r.label, !holdsStopWord(r.ayat), r.ayat, r.span.reciter, L.times);
+  }
+
+  /** A request for a passage the model let pass with an empty generation (requests test 11-09: «احفظ لي سورة الملك
+   *  ثلاثة الآيات ثلاثة الآيات» got nothing, 2 of 6 runs): it is told once to do it now. */
+  private unanswered(heard: string, recited: number) {
+    const p = plain(heard).trim();
+    const words = p.split(/\s+/).filter((w) => w.length >= 2).length;
+    const want = asked(p);
+    if (!p || p === this.nudged || this.praying || this.exam || recited * 2 >= words || !REQUEST.test(p)) return;
+    if (!(want.talqin || want.ayat || want.times || want.next || want.page)) return;
+    this.nudged = p;
+    this.ev.onEvent(`unanswered request: «${p.slice(0, 50)}»`);
+    const text = `(ملاحظة آلية من التطبيق: طلب القارئ «${heard.trim()}» ولم تُجبه بشيء. نفّذ طلبه الآن بـ play_recitation${want.talqin ? ' مع talqin=true' : ''}، دون كلام.)`;
+    if (this.ready && !this.closing) this.send({ realtimeInput: { text } });
+    else this.noteOnReopen = text;
   }
 
   private endLesson(why: string) {

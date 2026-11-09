@@ -345,8 +345,13 @@ const talqin = (req: string, s: number, size: number, chunks = 3): Case => async
       if (PLAYS.some((x) => x.at > t)) {
         const q = PLAYS.find((x) => x.at > t)!;
         const rr = rangeOf(q.label);
-        if (rr && rr[0] > b) movedOnWrong++;
         log(`after the wrong reading: played ${q.label}`);
+        if (rr && rr[0] > b) {
+          // the app went on after the wrong reading (the teacher said no «أعد»): that step is his next one
+          movedOnWrong++;
+          since = q.at - 1;
+          continue;
+        }
       }
     }
     const t = Date.now();

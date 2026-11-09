@@ -260,5 +260,22 @@ check('the last step read: the lesson is done', !S.lesson && events.some((e) => 
   check('a request is his words, not the mushaf\'s', lines.length === 1 && !lines[0].words, JSON.stringify(lines[0]));
 }
 
+// 6. a request met with an empty generation: the model is reminded once (11-09: 2 of 6 runs)
+{
+  S.afterTool = false;
+  S.toolPending = false;
+  const nudge = () => {
+    sent.length = 0;
+    S.closing = true;
+    S.handle({ serverContent: { inputTranscription: { text: 'احفظ لي سورة الملك ثلاثة الايات ثلاثة الايات. ' } } });
+    S.handle({ serverContent: { generationComplete: true } });
+    return sent.map((m) => m.realtimeInput?.text ?? '').find((t) => /لم تُجبه/.test(t)) ?? (/لم تُجبه/.test(S.noteOnReopen) ? S.noteOnReopen : '');
+  };
+  const first = nudge();
+  check('an unanswered request: the model is told to do it', /play_recitation مع talqin=true/.test(first), first.slice(0, 100));
+  S.noteOnReopen = '';
+  check('…once', !nudge());
+}
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);
