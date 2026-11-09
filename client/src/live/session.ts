@@ -980,6 +980,9 @@ export class RecitationSession {
     // A long answer is playing: its echo must not open or close a stretch. A short remark («أعد») is not concerned,
     // so recitation over it is judged at once.
     const deaf = this.longAnswer();
+    // the tracker as the session starts: the first stretch is judged against it like every other (the guards had no
+    // mark before the first cut, so a «أعد» on the first stretch was never checked)
+    this.lastCut ??= this.tracker.mark();
     const cut = this.seg.feed(pcm, 16000, deaf);
     this.ev.onLevel(this.seg.level);
     this.reportLink(now);
@@ -1134,7 +1137,8 @@ export class RecitationSession {
     if (recent && !redo && norm === this.lastSaid.text && this.heardWords < 3) return 'repeat';
     if (!redo && isInvite(norm) && Date.now() - this.lastInviteAt < INVITE_MS) return 'invite again'; // (voice() notes the time)
     if (this.praying) return redo ? (this.stretchWasRight() ? 'breath' : '') : this.noFath || !this.tracker.isNear(first) ? 'not a fath' : '';
-    if (redo) return this.breathNotSlip() ? 'breath' : this.followedNotSlip() ? 'followed' : this.talkedLast ? 'talk' : '';
+    if (redo)
+      return this.breathNotSlip() ? 'breath' : this.followedNotSlip() ? 'followed' : this.stretchFrom && this.tracker.shortRight(this.stretchFrom) ? 'short' : this.talkedLast ? 'talk' : '';
     // mushaf words at his place, unasked, while he recites: a fath he did not ask for (user 2026-11-06)
     if (this.recitedLast && !this.fathPending && !this.afterTool && !this.exam && this.isQuoting(norm)) return 'unasked fath';
     return '';

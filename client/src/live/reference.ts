@@ -625,6 +625,14 @@ export class PositionTracker {
 
   /** Since the mark: 3+ words, each as printed, in order with nothing left out (going back over them is a restart), up
    *  to a stop inside an ayah. The stretch is right, so far: a stop there is a breath. */
+  /** Since the mark: one or two words, each exactly the mushaf's next at his place (going back to read them again is no
+   *  jump), none in its Hafs form, stopped inside an ayah: he paused after a word or two and goes on. A «أعد» on that is
+   *  the model taking an unfinished phrase for a wrong one (11-09 campaign: «طسم» alone, resumed at 26:2). */
+  shortRight(m: { seen: number; exact: number; jumps: number; hafs?: number }): boolean {
+    const seen = this.seen - m.seen;
+    return seen >= 1 && seen <= 2 && this.exact - m.exact === seen && this.jumps === m.jumps && this.hafs === (m.hafs ?? 0) && this.onTrack && this.midAyah();
+  }
+
   readRight(m: { seen: number; exact: number; jumps: number }): boolean {
     const seen = this.seen - m.seen;
     if (!(seen >= 3 && this.exact - m.exact === seen && this.jumps === m.jumps && this.onTrack && this.midAyah())) return false;

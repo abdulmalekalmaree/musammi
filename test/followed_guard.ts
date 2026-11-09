@@ -58,11 +58,23 @@ check('another answer on a followed stretch: played', r.played && !r.muted, r);
 r = reply('أعِد', 'إن نشأ ينزل عليهم من السماء ايه فظلت', { open: [26, 1], at: [26, 3, 0], praying: true });
 check('in salat: as before (only the exact breath guard)', r.played && !r.muted, r);
 r = reply('أعِد', 'تلك آيات', { open: [26, 1], at: [26, 2, 0] });
-check('two words tell nothing: played', r.played && !r.muted, r);
+check('two exact words read again before his place, stopped mid-ayah: not played (short)', !r.played && r.muted.startsWith('muted (short)'), r);
+r = reply('أعِد', 'تلك ايه', { open: [26, 1], at: [26, 2, 0] });
+check('two words, one not exact: played (two words tell nothing for «followed»)', r.played && !r.muted, r);
 r = reply('أعِد', 'وقولوا آمنا بالتي أنزل إلينا', { open: [29, 46], before: 'ولا تجادلوا اهل الكتاب الا بالتي هي احسن الا الذين ظلموا منهم' });
 check('«بالتي» for «بالذي» (a letter changed inside the word): played', r.played && !r.muted, r);
 r = reply('أعِد', 'ويوم نحشرهم وما يعبدون من دون الله قيقول', { open: [25, 17] });
 check('«قيقول» for «فيقول» (its first letter, not a prefix letter): played', r.played && !r.muted, r);
+r = reply('أعِد', 'طسم', { open: [26, 1], at: [26, 2, 0] });
+check('«طسم» alone, resumed at 26:2 (a word read again, stopped mid-ayah): not played (short)', !r.played && r.muted.startsWith('muted (short)'), r);
+r = reply('أعِد', 'تلك آيات', { open: [26, 1], at: [26, 1, 1] });
+check('two exact words, stopped mid-ayah: not played', !r.played && r.muted.startsWith('muted'), r);
+r = reply('أعِد', 'تلك الكتاب', { open: [26, 1], at: [26, 1, 1] });
+check('two words with one left out between them: played', r.played && !r.muted, r);
+r = reply('أعِد', 'ننزل', { open: [26, 1], at: [26, 3, 1] });
+check('one word that is not the next one (a word skipped before it): played', r.played && !r.muted, r);
+r = reply('أعِد', 'خاضعين', { open: [26, 1], at: [26, 3, 9] });
+check('one exact word ending the ayah: played (the stop is no breath inside it)', r.played && !r.muted, r);
 // the transcription's kind of difference, and a slip's
 const cases: [string, string, boolean][] = [
   ['ينزل', 'ننزل', true], ['اانتم', 'ءانتم', true], ['يجارون', 'يجرون', true], ['نحيي', 'لنحيي', true], ['كتاب', 'الكتاب', true],
