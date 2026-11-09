@@ -234,13 +234,14 @@ const ECHO_AFTER_S = 5; // his transcript comes when the stretch closes, so its 
 const LATE_ECHO_S = 15, LATE_ECHO_WORDS = 8, LATE_ECHO_COVER = 0.7;
 const ECHO_SHARE = 0.85; // of the words heard, so many are the teacher's own (not 4 of 5: «جزاك الله خيرا يا شيخ» was his)
 
-// The model sometimes "says" placeholders instead of staying silent: <no speech>, {pause}, *صمت تام*, <!-- … -->, ___
+// The model sometimes "says" placeholders instead of staying silent: <no speech>, {pause}, *صمت تام*, <!-- … -->, ___, and
+// an unclosed «<! السكوت» (requests test 11-09: written and spoken on the lesson's turns)
 // Said over the teacher's answer without asking it to stop.
 const BACKCHANNEL = new Set(['طيب', 'نعم', 'اي', 'ايوه', 'اه', 'ها', 'جميل', 'صحيح']);
 
 export function cleanSpoken(text: string): string {
   const t = text
-    .replace(/<!--[\s\S]*?-->|<[^>]*>|\{[^}]*\}|\*[^*]*\*/g, ' ')
+    .replace(/<!--[\s\S]*?-->|<[^>]*>|<![^>]*$|\{[^}]*\}|\*[^*]*\*/g, ' ')
     .replace(/[_\-—–​]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -2191,7 +2192,7 @@ export class RecitationSession {
       const end = this.deps.mushaf.surahs.find((x) => x.no === played.s)?.ayah_count ?? played.to;
       this.lesson = { s: played.s, size, end, from: played.from, to: played.to, times, reciter: reciter || L?.reciter, waiting: false, hitsFrom: 0, redoAt: 0, heard: '' };
       if (!L || talqin) this.ev.onEvent(`lesson ${played.s}:${played.from}–${played.to}, steps of ${size}${times > 1 ? ` ×${times}` : ''}`);
-      return `\nهذا درس تلقين في سورة ${name}، خطوةً خطوة (${size === 1 ? 'آية آية' : size + ' آيات في كل خطوة'}): بعد التشغيل يعيدها هو من حفظه فاحكم عليها كالتلاوة («أعِد» على الخطأ، والسكوت على الصواب). إذا أعادها كلها صواباً شغّل التطبيق الخطوة التالية بنفسه وتصلك ملاحظة: لا تستدعِ play_recitation لها، ولا تَعِده بها. وإن طلب سماع الخطوة ثانية فاستدعِه لها نفسها.`;
+      return `\nهذا درس تلقين في سورة ${name}، خطوةً خطوة (${size === 1 ? 'آية آية' : size + ' آيات في كل خطوة'}): بعد التشغيل يعيدها هو من حفظه فاحكم عليها كالتلاوة: «أعِد» على الخطأ، ولا كلمة إذا أصاب. إذا أعادها كلها صواباً شغّل التطبيق الخطوة التالية بنفسه وتصلك ملاحظة: لا تستدعِ play_recitation لها، ولا تَعِده بها. وإن طلب سماع الخطوة ثانية فاستدعِه لها نفسها.`;
     }
     if (L) this.endLesson('another passage');
     return '';
@@ -2227,7 +2228,7 @@ export class RecitationSession {
     const name = m.surahs.find((x) => x.no === L.s)?.name_ar ?? '';
     this.ev.onEvent(`lesson: his turn ${L.s}:${L.from}–${L.to}`);
     const text =
-      `(ملاحظة آلية من التطبيق: انتهى تشغيل الآيات ${L.from}${L.to > L.from ? '–' + L.to : ''} من سورة ${name}، وهو يعيدها الآن من حفظه. احكم على إعادته بهذا النص: «أعِد» على الخطأ، والسكوت على الصواب. ` +
+      `(ملاحظة آلية من التطبيق: انتهى تشغيل الآيات ${L.from}${L.to > L.from ? '–' + L.to : ''} من سورة ${name}، وهو يعيدها الآن من حفظه. احكم على إعادته بهذا النص كما تحكم على التلاوة: «أعِد» على الخطأ، ولا كلمة إذا أصاب. ` +
       `إذا أعادها كلها صواباً شغّل التطبيق ما بعدها بنفسه، فلا تستدعِ play_recitation له. لا تقل شيئاً بسبب هذه الملاحظة.)\n${formatReference(step, m.surahs, m.diffs, riwayaOf(m.key).short)}`;
     if (this.ready && !this.closing) this.send({ realtimeInput: { text } });
     else this.noteOnReopen = text;

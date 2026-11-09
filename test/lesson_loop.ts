@@ -8,7 +8,7 @@
 // Build: client/node_modules/.bin/esbuild test/lesson_loop.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/lesson.mjs
 // Run:   node /tmp/hw/lesson.mjs   (from the repo root; exit 1 on a failure)
 import { existsSync, readFileSync } from 'node:fs';
-import { RecitationSession, type MushafData } from '../client/src/live/session.ts';
+import { cleanSpoken, RecitationSession, type MushafData } from '../client/src/live/session.ts';
 import { askedRange, asked } from '../client/src/live/requests.ts';
 
 const R = 'client/public/riwayat/warsh/';
@@ -148,6 +148,8 @@ const span = (s: number, a: number, b: number) => {
   const r7 = askedRange({ from_words: 'ولقد زينا السماء الدنيا' }, asked('أسمعني ثلاث آيات من قوله ولقد زينا السماء الدنيا'), null, count);
   check('a phrase is left alone', !r7.fixed.length);
 }
+
+check('cleanSpoken: an unclosed «<! السكوت» is no speech', cleanSpoken('<! السكوت') === '' && cleanSpoken('أعِد <!-- x -->') === 'أعِد');
 
 // 1. «أقرئني ثلاث آيات خمس مرات»: one call, five playbacks of 1–3
 let r = await call('play_recitation', { surah: 67, from_ayah: 1, to_ayah: 3 }, 'أقرئني ثلاث آيات من أول سورة الملك خمس مرات');
