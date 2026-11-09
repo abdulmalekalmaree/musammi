@@ -1958,6 +1958,9 @@ export class RecitationSession {
           this.setPraying(Boolean(args.on));
         } else if (c.name === 'play_recitation') {
           const run = args.last_read === true || String(args.last_read) === 'true' ? this.lastRead : null;
+          // the call can come before the words of his request (requests test 11-09: «اقرأ لي من أول الصفحة» played one
+          // ayah): his voice went out and no word came back yet → wait a moment for them
+          for (let i = 0; i < 24 && !this.you.trim() && this.voiceSinceGen > 0 && this.heardWords === 0; i++) await new Promise((r) => setTimeout(r, 50));
           // the count and the range he said, not the model's: «ثلاث آيات», «التالية», «خمس مرات» (requests.ts)
           const said = this.you || (Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : '');
           const want = asked(said);
