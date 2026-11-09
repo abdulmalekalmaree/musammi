@@ -132,6 +132,30 @@ function session(quran: any[], open?: [number, number], resume?: [number, number
   check('a short ayah the transcript lost (voice with no words): a move, no «أعد»', events.some((e) => e.startsWith('moved 18:2')) && !notes().some((x) => /قل له «أعِد» الآن/.test(x)), { ev: events.filter((e) => /skip|moved/.test(e)) });
 }
 {
+  // 18:3 left out INSIDE one stretch («حسنا وينذر الذين قالوا»: 18:2's last word, then 18:4): the word loop jumped the
+  // three words silently (11-09 campaign, al-Kouchi: never corrected, 0 of 3 runs); now reported like a placed stretch
+  const at = (sec: number) => {
+    const { events, notes, voice, hear } = session(warsh, undefined, [18, 1]);
+    const two = [1, 2].flatMap((a) => words(warsh, 18, a));
+    voice(11);
+    hear(two.slice(0, -1).join(' '));
+    voice(sec);
+    hear([two.at(-1), ...words(warsh, 18, 4).slice(0, 3)].join(' '));
+    return { ev: events.filter((e) => /skip|moved/.test(e)), asked: notes().some((x) => /قل له «أعِد» الآن/.test(x)) };
+  };
+  let r = at(2); // four words at his pace (about 0.45 s each)
+  check('a short ayah left out inside a stretch, no voice for it: a skip, «أعد» asked', r.asked && r.ev.some((e) => e.startsWith('skip 18:2→18:4')), r);
+  r = at(4); // voice for three more words: Google lost them
+  check('…with voice for its words in that stretch: followed as a move, no «أعد»', !r.asked && r.ev.some((e) => e.startsWith('moved 18:2')), r);
+  // a word or two matched ahead and back again is no skip: only a new place read on in order
+  const { events, voice, hear } = session(warsh, undefined, [18, 1]);
+  voice(11);
+  hear([1, 2].flatMap((a) => words(warsh, 18, a)).slice(0, -1).join(' '));
+  voice(3);
+  hear(['حسنا', words(warsh, 18, 4)[0], ...words(warsh, 18, 3)].join(' '));
+  check('…one word of 18:4, then 18:3 itself: no skip', !events.some((e) => /^(skip|moved) /.test(e)), { ev: events.filter((e) => /skip|moved/.test(e)) });
+}
+{
   // resumed at 26:2, he reads 26:1 again: the tracker comes back where it was, and it is still recitation
   const { s, hear } = session(warsh, undefined, [26, 2]);
   hear(words(warsh, 26, 1).join(' '));

@@ -505,6 +505,7 @@ export class PositionTracker {
       return true;
     }
     let words = 0, inOrder = 0;
+    const sure = this.matched >= 6, h0 = this.hits.length; // (placeStretch's rule: no skip before the place is confirmed)
     for (const w of normalizeTranscript(done).split(' ')) {
       if (!w || w.length < 2) continue;
       this.seen++;
@@ -533,9 +534,32 @@ export class PositionTracker {
     // a word or two tell nothing; otherwise the place must explain the stretch (words matched here and there
     // around a wrong place moved it, but it does not read there)
     if (words >= 3) this.onTrack = inOrder >= words * 0.5;
+    if (sure && !this.skipped) this.skipped = this.leftOut(before, this.hits.slice(h0));
     this.reached = Math.max(this.reached, this.ptr);
     this.wentOn();
     return this.ptr !== before;
+  }
+
+  /** A whole ayah left out between two words the word loop followed one after the other (a short one: the loop looks
+   *  14 words ahead), the new place read on in order for two more words: reported like a stretch placed further on, and
+   *  the session's voice tells whether he said it and the transcript lost it (11-09 campaign: al-Kouchi's 18:3
+   *  «ماكثين فيه أبدا» left out inside the stretch «حسنا وينذر الذين قالوا» was followed silently, never corrected). */
+  private leftOut(start: number, hits: number[]): { from: Ayah; to: Ayah; moved: boolean } | null {
+    const seq = [start - 1, ...hits];
+    for (let i = 0; i + 3 < seq.length; i++) {
+      const p = seq[i], q = seq[i + 1];
+      if (p < 0 || q <= p + 1 || q >= this.words.length) continue;
+      const from = this.ayat[this.words[p].idx], to = this.ayat[this.words[q].idx];
+      if (to.id - from.id < 2) continue;
+      const after = seq.slice(i + 2);
+      if (!(after[0] > q && after[0] <= q + 2 && after[1] > after[0] && after[1] <= after[0] + 2) || after.some((x) => x < q)) continue;
+      const finished = this.words[p + 1].idx !== this.words[p].idx;
+      const fresh = this.words[q - 1].idx !== this.words[q].idx;
+      const left = to.id - from.id === 2 && to.s === from.s ? this.ayat.find((x) => x.id === from.id + 1) : undefined;
+      const dropped = !!left && normalizeTranscript(left.c || left.t).split(' ').filter(Boolean).length >= 5;
+      return { from, to, moved: finished && fresh && !dropped };
+    }
+    return null;
   }
 
   /** A stretch the transcription wrote in Latin letters: the run of words near his place whose consonant skeleton it
