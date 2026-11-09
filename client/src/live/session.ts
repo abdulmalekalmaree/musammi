@@ -251,9 +251,12 @@ const BACKCHANNEL = new Set(['طيب', 'نعم', 'اي', 'ايوه', 'اه', 'ه
 export function cleanSpoken(text: string): string {
   const t = text
     .replace(/<!--[\s\S]*?-->|<[^>]*>|\{[^}]*\}|\*[^*]*\*/g, ' ')
+    .replace(/<!?-*/g, ' ') // a tag left open («<! السكوت», 11-09 campaign: played on right recitation)
     .replace(/[_\-—–​]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+  // the model naming its silence instead of keeping it («السكوت هنا», «صمت تام»)
+  if (/^(ال)?(سكوت|صمت)( التام| تام| هنا)?[.!،]?$/.test(t.replace(/[\u064B-\u0652]/g, ''))) return '';
   return ARABIC.test(t) ? t : '';
 }
 
@@ -1111,15 +1114,38 @@ export class RecitationSession {
     const recent = Date.now() - this.lastSaid.at < REPEAT_MS;
     if (recent && redo && this.lastSaid.word === redo && this.heardWords < 3) return 'repeat'; // 2 words tell nothing either (00:34 213 s «كائن لا», 15:52 313 s «شر مكانا»: both false)
     if (recent && !redo && norm === this.lastSaid.text && this.heardWords < 3) return 'repeat';
-    if (!redo && isInvite(norm)) {
-      if (Date.now() - this.lastInviteAt < INVITE_MS) return 'invite again';
-      this.lastInviteAt = Date.now();
-    }
+    if (!redo && isInvite(norm) && Date.now() - this.lastInviteAt < INVITE_MS) return 'invite again'; // (voice() notes the time)
     if (this.praying) return redo ? (this.stretchWasRight() ? 'breath' : '') : this.noFath || !this.tracker.isNear(first) ? 'not a fath' : '';
     if (redo) return this.breathNotSlip() ? 'breath' : this.followedNotSlip() ? 'followed' : this.talkedLast ? 'talk' : '';
     // mushaf words at his place, unasked, while he recites: a fath he did not ask for (user 2026-11-06)
     if (this.recitedLast && !this.fathPending && !this.afterTool && !this.exam && this.isQuoting(norm)) return 'unasked fath';
     return '';
+  }
+
+  /** The reply is played (its held audio first), as the recorded word when it is «أعد». */
+  private voice(redo: Word | '') {
+    this.voiced = true;
+    this.lastTeacherAt = Date.now();
+    this.lastActiveAt = Date.now();
+    if (!redo && isInvite(normalizeTranscript(cleanSpoken(this.teacher)))) this.lastInviteAt = Date.now();
+    if (redo && this.sayWord(redo)) {
+      // the recorded word plays; the model's audio for this turn (the word, and anything after it) is dropped
+      this.wordPlayed = redo;
+      this.pending = [];
+    } else {
+      this.startTurnAudio(cleanSpoken(this.teacher));
+      if (this.outCtx) this.spoken = { text: this.teacher, t0: Math.max(this.outCtx.currentTime, this.playEnd) };
+      this.pending.forEach((d) => this.play(d));
+      this.pending = [];
+    }
+  }
+
+  /** While he recites, a reply whose words so far (fewer than `upTo`) are all the mushaf's near his place could be a
+   *  fath he did not ask for. */
+  private mayQuote(norm: string, upTo = 3): boolean {
+    if (!this.recitedLast || this.fathPending || this.afterTool || this.exam || this.praying) return false;
+    const ws = norm.split(' ').filter((w) => w.length >= 2);
+    return ws.length > 0 && ws.length < upTo && ws.every((w) => this.tracker.isNear(w));
   }
 
   /** Three or more words that read in order at a place near the reciter's. */
@@ -1536,25 +1562,22 @@ export class RecitationSession {
         }
       }
       if (this.voiced && this.spoken) this.spoken.text = this.teacher;
-      if (!this.voiced && !this.muted && cleanSpoken(this.teacher)) {
-        this.voiced = true;
-        this.lastTeacherAt = Date.now();
-        this.lastActiveAt = Date.now();
-        if (redo && this.sayWord(redo)) {
-          // the recorded word plays; the model's audio for this turn (the word, and anything after it) is dropped
-          this.wordPlayed = redo;
-          this.pending = [];
-        } else {
-          this.startTurnAudio(cleanSpoken(this.teacher));
-          if (this.outCtx) this.spoken = { text: this.teacher, t0: Math.max(this.outCtx.currentTime, this.playEnd) };
-          this.pending.forEach((d) => this.play(d));
-          this.pending = [];
-        }
-      }
+      // the mushaf's words at his place may be the start of an unasked fath: held until three words tell (whyMute
+      // judges a quote on three; on the first one it let «…ربهم وأولئك…» and «أن لهم أجراً حسناً» play, 11-09 campaign)
+      const held = !this.voiced && !this.muted && !redo && this.mayQuote(norm);
+      if (!this.voiced && !this.muted && !held && cleanSpoken(this.teacher)) this.voice(redo);
     }
     if (sc.generationComplete || sc.turnComplete) {
       this.answered = true;
       const said = cleanSpoken(this.teacher);
+      if (!this.voiced && !this.muted && said) {
+        // a short reply held as a possible quote: all of it the mushaf's words at his place → an unasked fath, not played
+        if (this.mayQuote(normalizeTranscript(said), Infinity)) {
+          this.muted = true;
+          this.mutedWhy = 'unasked fath';
+          this.pending = [];
+        } else this.voice(this.redoWord(normalizeTranscript(said)));
+      }
       this.ev.onEvent(`gen heard=${this.heard} said=${said.length}${this.afterTool ? ' afterTool' : ''}`);
       this.heard = 0;
       this.heardText = '';

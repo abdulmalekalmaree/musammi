@@ -31,8 +31,9 @@ const check = (label: string, ok: boolean, info: unknown) => {
 function session(quran: any[], open?: [number, number], resume?: [number, number]) {
   const events: string[] = [], sent: any[] = [], lines: any[] = [];
   const ev: any = new Proxy({}, {
-    get: (_t, k) => (k === 'onEvent' ? (e: string) => events.push(e) : k === 'onYou' ? (text: string, done: boolean, _m: string, w: any[]) => done && lines.push({ text, w }) : () => {}),
+    get: (_t, k) => (k === 'onEvent' ? (e: string) => events.push(e) : k === 'onYou' ? (text: string, done: boolean, _m: string, w: any[]) => done && lines.push({ text, w }) : k === 'onTeacher' ? (t: string) => teacher.push(t) : () => {}),
   });
+  const teacher: string[] = [];
   const s: any = new RecitationSession({ mushaf: { key: quran === warsh ? 'warsh' : 'hafs', quran, surahs: [], diffs: {} }, resume: resume && { riwaya: quran === warsh ? 'warsh' : 'hafs', s: resume[0], a: resume[1], w: 0, ago: 1 } } as any, ev);
   s.ws = { readyState: 1, bufferedAmount: 0, send: (x: string) => sent.push(JSON.parse(x)), close() {} };
   s.ready = true;
@@ -65,7 +66,15 @@ function session(quran: any[], open?: [number, number], resume?: [number, number
     s.handle({ serverContent: { inputTranscription: { text } } });
   };
   const notes = () => sent.filter((m) => m.realtimeInput?.text).map((m) => m.realtimeInput.text as string);
-  return { s, events, notes, voice, hear, lines };
+  // the model's reply in chunks, as Google sends it (audio, then its transcript), then the generation's end
+  const reply = (...chunks: string[]) => {
+    for (const c of chunks) {
+      s.handle({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'AAAA' } }] } } });
+      s.handle({ serverContent: { outputTranscription: { text: c } } });
+    }
+    s.handle({ serverContent: { generationComplete: true } });
+  };
+  return { s, events, notes, voice, hear, lines, reply, teacher };
 }
 
 {
@@ -187,6 +196,40 @@ function session(quran: any[], open?: [number, number], resume?: [number, number
   hear('اقرأ باسم ربك الذي خلق');
   const p = s.tracker.position();
   check('96:1 «اقرأ باسم ربك الذي خلق» recited: followed', p?.ayah.a === 2 && p.word === 0, { pos: p && `${p.ayah.a}:${p.word}` });
+}
+{
+  // an unasked fath whose first word arrives alone (11-09 campaign, 18:2 «أن لهم أجراً حسناً»): held, then not played
+  const { s, events, hear, reply, teacher } = session(warsh, [18, 1]);
+  s.wordBufs = new Map([['aad', {}]]);
+  s.sayWord = () => true;
+  s.startTurnAudio = () => {};
+  hear(words(warsh, 18, 1).join(' ') + ' ' + words(warsh, 18, 2).slice(0, 8).join(' '));
+  s.finishYou();
+  reply('الذين', ' يعملون', ' الصالحات');
+  check('a quote of his next words, word by word: not played (unasked fath)', teacher.length === 0 && events.some((e) => e.startsWith('muted (unasked fath)')), { teacher, ev: events.filter((e) => e.startsWith('muted')) });
+  hear(words(warsh, 18, 2).slice(8, 12).join(' '));
+  s.finishYou();
+  reply('أن', ' لهم');
+  check('a two-word quote to the generation end: not played', teacher.length === 0 && events.filter((e) => e.startsWith('muted (unasked fath)')).length === 2, { teacher });
+  hear(words(warsh, 18, 2).slice(12).join(' '));
+  s.finishYou();
+  reply('أحسنت،', ' بارك الله فيك');
+  check('«أحسنت، بارك الله فيك» after recitation: played', teacher.length === 1, { teacher });
+  hear(words(warsh, 18, 3).join(' '));
+  s.finishYou();
+  reply('أعِد');
+  check('«أعد» plays at once, never held', teacher.at(-1) === 'أعِد', { teacher });
+}
+{
+  // the model naming its silence (11-09 campaign: «<! السكوت» played on right recitation)
+  const { s, hear, reply, teacher } = session(warsh, [18, 1]);
+  s.startTurnAudio = () => {};
+  hear(words(warsh, 18, 1).join(' '));
+  s.finishYou();
+  reply('<! السكوت');
+  reply('<! السكوت هنا');
+  reply('*صمت تام*');
+  check('«<! السكوت», «<! السكوت هنا», «*صمت تام*»: none played', teacher.length === 0, { teacher });
 }
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);
