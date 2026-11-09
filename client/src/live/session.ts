@@ -1630,7 +1630,8 @@ export class RecitationSession {
     this.reveal(moved);
     if (!moved) return;
     const got = this.tracker.matched - m0;
-    this.heardWords += got;
+    // not heardWords: a reply after a stretch written only in Latin stays «on nothing heard» as before (11-09 campaign:
+    // the «أعد» muted so on al-Kouchi's «shuhada», «siratal» were false; counting them would have played them)
     this.cutWords += got;
     this.skipWords = got;
     this.lastRecitedAt = Date.now();
