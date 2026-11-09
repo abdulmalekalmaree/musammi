@@ -421,6 +421,7 @@ export class RecitationSession {
   private lastRead: ReadRun | null = null; // the ayat he read last in one run
   private lastAsked = ''; // his last finished stretch: a request comes in it or in the one still open
   private lastAskedAt = 0;
+  private shownPage = 0; // the mushaf page he turned to last (mushaf mode): «من أول الصفحة»
   private lastPlayed: Played | null = null; // the last ayat of the recorded mushaf played for him («التالية» goes on from there)
   // A lesson under way («حفّظني ثلاث آيات ثلاث آيات»): the app holds it, not the model's memory. Each step plays, he repeats
   // it, and when he has read it to its end with no «أعد» the app plays the next step itself (campaign 2026-11-09: the
@@ -1714,6 +1715,7 @@ export class RecitationSession {
     this.ev.onPosition(`سورة ${name} · الصفحة ${page}`);
     this.ev.onReciting(this.current);
     this.ev.onEvent(`page ${page} (${at.s}:${at.a})`);
+    this.shownPage = page;
     const sent = rangeFrom(m.quran, at.s, at.a, 3);
     this.refUntil = sent.length - 1;
     const note =
@@ -1947,6 +1949,16 @@ export class RecitationSession {
           // the count and the range he said, not the model's: «ثلاث آيات», «التالية», «خمس مرات» (requests.ts)
           const said = this.you || (Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : '');
           const want = asked(said);
+          // «من أول الصفحة»: the page he has open, else the page he is on; from its first ayah to its last (one surah)
+          const page = want.page && !run && !String(args.from_words ?? '').trim() ? this.shownPage || this.tracker.current()?.p || 0 : 0;
+          const onPage = page ? m.quran.filter((x) => x.p === page) : [];
+          if (onPage.length) {
+            const same = onPage.filter((x) => x.s === onPage[0].s);
+            this.ev.onEvent(`asked the page ${page}: ${same[0].s}:${same[0].a}–${same[same.length - 1].a}`);
+            args.surah = same[0].s;
+            args.from_ayah = same[0].a;
+            args.to_ayah = same[same.length - 1].a;
+          }
           const fit = askedRange(args, want, this.lastPlayed, (s) => m.surahs.find((x) => x.no === s)?.ayah_count ?? 0, this.current?.s);
           if (fit.fixed.length) this.ev.onEvent(`asked «${said.trim().slice(0, 50)}»: ${fit.fixed.join(', ')}`);
           const counted = fit.fixed.some((f) => f.startsWith('ayat'));

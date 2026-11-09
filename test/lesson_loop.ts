@@ -201,6 +201,18 @@ await reads(67, 7, 9);
 await sleep(2500);
 check('…and nothing plays after it', plays.length === 0);
 
+// 3a. «من أول الصفحة»: the page he has open (mushaf mode), from its first ayah to its last
+{
+  const p = mushaf.quran.find((x) => x.s === 67 && x.a === 13)!.p;
+  const on = mushaf.quran.filter((x) => x.p === p && x.s === 67);
+  S.shownPage = p;
+  plays.length = 0;
+  r = await call('play_recitation', { surah: 67, from_ayah: 13 }, 'اقرأ لي من أول الصفحة.');
+  await played();
+  check(`«من أول الصفحة» → page ${p}: 67:${on[0].a}–${on.at(-1)!.a}`, plays.join() === span(67, on[0].a, on.at(-1)!.a), plays.join(' '));
+  S.shownPage = 0;
+}
+
 // 3b. a tap (or «حسبك») during a step: his turn to repeat it
 r = await call('play_recitation', { surah: 78, from_ayah: 1, to_ayah: 1 }, 'حفظني سورة النبأ آية آية');
 await sleep(150);
