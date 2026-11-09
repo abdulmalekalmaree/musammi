@@ -395,6 +395,7 @@ export class RecitationSession {
   private voiceUnmatched = 0; // ms of voice in stretches since the last followed chunk whose words matched nothing
   private youOpening = ''; // the isti'adha / basmala he opened this stretch with (not ayah words: shown as said)
   private cutWords = 0; // words followed of the stretch last cut
+  private openedAt = 0; // when the last opening (isti'adha / basmala, or a part of it) was heard
   private lastInviteAt = 0; // when an invitation to start last played
   private mutedWhy = '';
   private recitedLast = false; // his last finished stretch read at the tracker's place (not talk)
@@ -1670,6 +1671,7 @@ export class RecitationSession {
     if (opening) {
       this.ev.onHeard();
       this.cutsUnheard = 0;
+      this.openedAt = Date.now();
       if (!this.youOpening.includes(opening.text)) this.youOpening = `${this.youOpening} ${opening.text}`.trim();
       this.reciting = true;
       if (!this.you.includes(opening.text)) this.you += (this.you ? ' ' : '') + opening.text;
@@ -1999,9 +2001,15 @@ export class RecitationSession {
    *  next words (al-Fatiha's first ayah in the counts that hold it, 27:30). */
   private opening(t: string): { rest: string; text: string } | null {
     const n = normalizeTranscript(t);
+    // the basmala's tail, its head just before («Bismillah» in Latin, then «الرحمن الرحیم»: 11-08 23:00, his own audio)
+    if (Date.now() - this.openedAt < 8000 && /^الرحمن الرحيم( |$)/.test(n) && this.tracker.nextWords(2) !== 'الرحمن الرحيم') {
+      this.openedAt = Date.now();
+      return { rest: n.slice('الرحمن الرحيم'.length).trim(), text: 'الرحمن الرحيم' };
+    }
     const m = n.match(OPENING);
     if (!m) return null;
     if (m[0].includes('بسم') && this.tracker.nextWords(2) === 'بسم الله') return null;
+    this.openedAt = Date.now();
     return { rest: n.slice(m[0].length).trim(), text: m[0].trim() };
   }
 
@@ -2012,10 +2020,11 @@ export class RecitationSession {
     if (!o) return [];
     const out: YouWord[] = [];
     if (o.includes('اعوذ')) out.push({ t: ISTIADHA, ok: true });
-    if (o.includes('بسم')) {
+    if (o.includes('بسم') || o.includes('الرحمن الرحيم')) {
       const x = this.deps.mushaf?.quran.find((y) => y.s === 27 && normalizeTranscript(y.c || y.t).endsWith('بسم الله الرحمن الرحيم'));
       const toks = x ? x.t.split(/\s+/).filter((w) => /[ء-يٱ-ۓ]/.test(w)) : [];
-      out.push({ t: toks.length >= 4 ? toks.slice(-4).join(' ') : 'بسم الله الرحمن الرحيم', ok: true });
+      const all = toks.length >= 4 ? toks.slice(-4) : 'بسم الله الرحمن الرحيم'.split(' ');
+      out.push({ t: (o.includes('بسم') ? all : all.slice(2)).join(' '), ok: true }); // the tail alone: its two words
     }
     return out;
   }

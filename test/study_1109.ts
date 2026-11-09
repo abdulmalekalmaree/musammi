@@ -242,6 +242,9 @@ function session(quran: any[], open?: [number, number], resume?: [number, number
   hear('Rahmanir Rahim');
   s.finishYou();
   check('«Bismillah» + «Rahmanir Rahim»: the basmala, once', (lines[0]?.w ?? []).map((w: any) => w.t).join(' ').split('بِسْمِ').length === 2, { line: lines[0] });
+  hear('الرحمن الرحیم'); // the basmala's tail in Arabic letters right after its Latin head: the opening still
+  s.finishYou();
+  check('…then «الرحمن الرحیم»: the basmala\'s tail, not «(تلاوة لم أتابعها)»', (lines[1]?.w ?? []).every((w: any) => w.ok) && s.tracker.hits.length === 0, { line: lines[1] });
   s.cutsUnheard = 3; // three stretches sent with no word back
   for (const j of ['Acha.', 'troisième', 'bilişim', 'posible']) hear(j);
   check('junk letters («troisième», «bilişim») follow nothing and leave «unheard» counting', s.tracker.hits.length === 0 && s.cutsUnheard === 3, { hits: s.tracker.hits.length, cutsUnheard: s.cutsUnheard, ev: events.filter((e) => /unheard/.test(e)) });
