@@ -185,6 +185,44 @@ export function spokenForm(printed: string): string | undefined {
 }
 const simWord = (w: string, x: { w: string; h?: string; v?: string }) => Math.max(sim(w, x.w), x.h ? sim(w, x.h) : 0, x.v ? sim(w, x.v) : 0);
 
+const VOWELISH = new Set('اويىءأإآئؤ'); // long vowels and hamza seats: the transcription writes them as it hears them
+const PREFIX = new Set('يتناأ'); // a first letter it swaps («ينزل» for «ننزل»)
+const FADED = new Set('نهاوي'); // a last letter it loses at a stop («يجأرو»)
+/** The heard word differs from the mushaf's only the way the transcription errs (11-09 campaign, the recorded reciters):
+ *  a long vowel or a hamza seat, the first letter dropped or swapped for a prefix letter, «ال» dropped or added, a faded
+ *  last letter. Not a letter changed inside the word («بالتي» for «بالذي»), nor «و» / «ف» added or dropped at its head
+ *  («وقال» for «قال»: the conjunction slips of the mutashabihat), nor a suffix letter («ربكم» for «ربك»). */
+export function noiseLike(heard: string, own: string): boolean {
+  const a = heard, b = own;
+  const m = a.length, n = b.length;
+  if (!m || !n) return false;
+  const d = Array.from({ length: m + 1 }, (_, i) => Array.from({ length: n + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
+  for (let i = 1; i <= m; i++)
+    for (let j = 1; j <= n; j++)
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  const head = (s: string, k: number) => k <= 1 && s.startsWith('ال'); // a letter of «ال» at the head
+  for (let i = m, j = n; i > 0 || j > 0; ) {
+    if (i > 0 && j > 0 && a[i - 1] === b[j - 1] && d[i][j] === d[i - 1][j - 1]) {
+      i--, j--;
+    } else if (i > 0 && j > 0 && d[i][j] === d[i - 1][j - 1] + 1) {
+      const [x, y] = [a[i - 1], b[j - 1]]; // substitution
+      if (!((VOWELISH.has(x) && VOWELISH.has(y)) || (i === 1 && j === 1 && PREFIX.has(x) && PREFIX.has(y)))) return false;
+      i--, j--;
+    } else if (j > 0 && d[i][j] === d[i][j - 1] + 1) {
+      const y = b[j - 1]; // the mushaf's letter not heard
+      if (j === 1 && (y === 'و' || y === 'ف')) return false; // the conjunction: a slip («قال» for «وقال»)
+      if (!(VOWELISH.has(y) || head(b, j - 1) || j === 1 || (j === n && FADED.has(y)))) return false;
+      j--;
+    } else {
+      const x = a[i - 1]; // a letter heard that the mushaf has not
+      if (i === 1 && (x === 'و' || x === 'ف')) return false;
+      if (!(VOWELISH.has(x) || head(a, i - 1) || i === 1)) return false;
+      i--;
+    }
+  }
+  return true;
+}
+
 /** The ayat he read last in one run (play_recitation's last_read). */
 export interface ReadRun {
   s: number;
@@ -217,6 +255,8 @@ export class PositionTracker {
   seen = 0; // words heard, and those that matched the text (nearly) exactly
   exact = 0;
   jumps = 0; // moves forward past text: words left out, or a move to another place
+  hafs = 0; // words that reached a farsh word in its Hafs form rather than this riwaya's (a possible slip)
+  odd = 0; // words matched but not exact whose difference is not the transcription's kind (noiseLike): a possible slip
   /** Every word matched, in order (index into the range's words; setRange starts it again): the words the mushaf mode
    *  writes on a hidden page. */
   hits: number[] = [];
@@ -441,7 +481,10 @@ export class PositionTracker {
       if (best >= 0) {
         // exact only in this riwaya's own form: a Hafs form reaches the word but may be a real slip
         const W = this.words[best]; // «ءامنوا» is transcribed «امنوا»; the spoken form is this riwaya's own word too
-        if (Math.max(sim(w, W.w.replace(/ءا/g, 'ا')), W.v ? sim(w, W.v) : 0) - Math.abs(best - this.ptr) * 0.004 >= 0.88) this.exact++;
+        const own = Math.max(sim(w, W.w.replace(/ءا/g, 'ا')), W.v ? sim(w, W.v) : 0);
+        if (own - Math.abs(best - this.ptr) * 0.004 >= 0.88) this.exact++;
+        else if (!noiseLike(w, W.w) && !(W.v && noiseLike(w, W.v))) this.odd++;
+        if (W.h && sim(w, W.h) > own) this.hafs++;
         if (best >= this.ptr && best <= this.ptr + 2) inOrder++;
         this.hits.push(best);
         if (best > this.ptr) this.jumps++;
@@ -483,7 +526,20 @@ export class PositionTracker {
   }
 
   mark() {
-    return { seen: this.seen, exact: this.exact, jumps: this.jumps };
+    return { seen: this.seen, exact: this.exact, jumps: this.jumps, matched: this.matched, hafs: this.hafs, odd: this.odd };
+  }
+
+  /** Since the mark: 3+ words heard and every one of them followed at the place, in order (going back over words read
+   *  is a repeat, no mistake), none left out between them, none in its Hafs form at a farsh word, none changed beyond
+   *  the transcription's own kind of error (noiseLike: «ينزل» for «ننزل» is; «بالتي» for «بالذي» is not); at an ayah end
+   *  too. On such a stretch the transcript cannot tell a slip from a mishearing. */
+  followed(m: { seen: number; jumps: number; matched?: number; hafs?: number; odd?: number }): boolean {
+    const seen = this.seen - m.seen;
+    if (m.matched === undefined || seen < 3 || this.matched - m.matched !== seen || this.jumps !== m.jumps || this.hafs !== (m.hafs ?? 0) ||
+        this.odd !== (m.odd ?? 0) || !this.onTrack)
+      return false;
+    const last = normalizeTranscript(this.pending).trim(); // a word not yet complete: it must fit too
+    return !last || this.ptr >= this.words.length || simWord(last, this.words[this.ptr]) >= 0.72;
   }
 
   /** Since the mark: 3+ words, each as printed, in order with nothing left out (going back over them is a restart), up

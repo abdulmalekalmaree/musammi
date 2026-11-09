@@ -1,0 +1,74 @@
+// The «followed» guard, through handle(): out of salat a «أعد» on a stretch whose every word the tracker followed at his
+// place (a letter changed by the transcription, a whole ayah read again after a resume) is not played; a word left out,
+// a word that fits nowhere near, a Hafs form at a farsh word, a jump into another ayah are still corrected.
+// Build: client/node_modules/.bin/esbuild test/followed_guard.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/followed.mjs
+// Run:   node /tmp/hw/followed.mjs   (from the repo root; exit 1 on a failure)
+import { readFileSync } from 'node:fs';
+import { RecitationSession } from '../client/src/live/session';
+import { noiseLike, PositionTracker, rangeFrom } from '../client/src/live/reference';
+import { normalizeTranscript as n } from '../client/src/utils/arabic';
+(globalThis as any).WebSocket = { OPEN: 1 };
+const quran: any[] = JSON.parse(readFileSync('client/public/riwayat/warsh/quran.json', 'utf8'));
+const diffs = JSON.parse(readFileSync('client/public/riwayat/warsh/diff.json', 'utf8'));
+
+/** The tracker opened at `open` (s, a), placed at (s, a, w) as a resume does, the stretch before fed and cut, then the
+ *  stretch heard; the teacher says `said`. */
+function reply(said: string, stretch: string, opts: { open: [number, number]; at?: [number, number, number]; before?: string; praying?: boolean }) {
+  const events: string[] = [], teacher: string[] = [];
+  const ev: any = new Proxy({}, { get: (_t, k) => (k === 'onEvent' ? (e: string) => events.push(e) : k === 'onTeacher' ? (t: string) => teacher.push(t) : () => {}) });
+  const s: any = new RecitationSession({ mushaf: { key: 'warsh', quran, surahs: [], diffs } } as any, ev);
+  s.ws = { readyState: 1, send: () => {} };
+  s.ready = true;
+  s.heardWords = 4;
+  s.praying = !!opts.praying;
+  s.startTurnAudio = () => {};
+  s.reopen = () => {};
+  const t = new PositionTracker();
+  t.setRange(rangeFrom(quran, opts.open[0], opts.open[1]), false, diffs);
+  if (opts.at) t.startAt(quran.find((x) => x.s === opts.at![0] && x.a === opts.at![1]), opts.at[2]);
+  s.tracker = t;
+  if (opts.before) t.feed(opts.before + ' ');
+  s.stretchFrom = t.mark();
+  s.stretchMark = { reached: t.reached, matched: t.matched, seen: t.seen, exact: t.exact };
+  t.feed(stretch + ' ');
+  s.handle({ serverContent: { outputTranscription: { text: said } } });
+  s.handle({ serverContent: { generationComplete: true } });
+  return { played: teacher.length > 0, muted: events.find((e) => e.startsWith('muted')) ?? '' };
+}
+
+let fails = 0;
+const check = (label: string, ok: boolean, info: unknown) => {
+  console.log(`${ok ? 'OK  ' : 'FAIL'} ${label} ${JSON.stringify(info)}`);
+  fails += +!ok;
+};
+let r = reply('أعِد', 'إن نشأ ينزل عليهم من السماء ايه فظلت', { open: [26, 1], at: [26, 3, 0] });
+check('«ينزل» for «ننزل», every word followed: not played', !r.played && r.muted.startsWith('muted (followed)'), r);
+r = reply('أعِد', 'طسم تلك آيات الكتاب المبين', { open: [26, 1], at: [26, 2, 0] });
+check('resumed at 26:2, 26:1 read whole (11-08 23:02): not played', !r.played && r.muted.startsWith('muted'), r);
+r = reply('أعِد', 'إن نشأ ننزل عليهم آية فظلت أعناقهم', { open: [26, 1], at: [26, 3, 0] });
+check('«من السماء» left out: played', r.played && !r.muted, r);
+r = reply('أعِد', 'تبارك الذي بيده الملك وهو على كل شيء قدير الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الرحيم', { open: [67, 1] });
+check('«العزيز الرحيم» for «العزيز الغفور» (a word from elsewhere): played', r.played && !r.muted, r);
+r = reply('أعِد', 'مالك يوم الدين', { open: [1, 1], at: [1, 3, 0], before: 'الحمد لله رب العالمين الرحمن الرحيم' });
+check('Hafs «مالك» at Warsh «ملك»: played', r.played && !r.muted, r);
+r = reply('أعِد', 'وإذ قيل لهم اسكنوا هذه القرية وكلوا منها', { open: [2, 55], at: [2, 57, 0], before: 'ثم بعثناكم من بعد موتكم لعلكم تشكرون' });
+check('7:161 read for 2:57 (mutashabih): played', r.played && !r.muted, r);
+r = reply('بارك الله فيك', 'إن نشأ ينزل عليهم من السماء ايه فظلت', { open: [26, 1], at: [26, 3, 0] });
+check('another answer on a followed stretch: played', r.played && !r.muted, r);
+r = reply('أعِد', 'إن نشأ ينزل عليهم من السماء ايه فظلت', { open: [26, 1], at: [26, 3, 0], praying: true });
+check('in salat: as before (only the exact breath guard)', r.played && !r.muted, r);
+r = reply('أعِد', 'تلك آيات', { open: [26, 1], at: [26, 2, 0] });
+check('two words tell nothing: played', r.played && !r.muted, r);
+r = reply('أعِد', 'وقولوا آمنا بالتي أنزل إلينا', { open: [29, 46], before: 'ولا تجادلوا اهل الكتاب الا بالتي هي احسن الا الذين ظلموا منهم' });
+check('«بالتي» for «بالذي» (a letter changed inside the word): played', r.played && !r.muted, r);
+r = reply('أعِد', 'ويوم نحشرهم وما يعبدون من دون الله قيقول', { open: [25, 17] });
+check('«قيقول» for «فيقول» (its first letter, not a prefix letter): played', r.played && !r.muted, r);
+// the transcription's kind of difference, and a slip's
+const cases: [string, string, boolean][] = [
+  ['ينزل', 'ننزل', true], ['اانتم', 'ءانتم', true], ['يجارون', 'يجرون', true], ['نحيي', 'لنحيي', true], ['كتاب', 'الكتاب', true],
+  ['مؤمنين', 'مومنين', true], ['يجارو', 'يجارون', true], ['السموات', 'السماوات', true],
+  ['بالتي', 'بالذي', false], ['قال', 'وقال', false], ['فقال', 'قال', false], ['ربكم', 'ربك', false], ['ربك', 'ربكم', false], ['عليما', 'حكيما', false],
+];
+for (const [h, o, want] of cases) check(`noiseLike(${h}, ${o}) = ${want}`, noiseLike(n(h), n(o)) === want, {});
+console.log(fails ? `${fails} failing` : 'all ok');
+process.exit(fails ? 1 : 0);

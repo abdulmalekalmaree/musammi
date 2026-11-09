@@ -1076,7 +1076,7 @@ export class RecitationSession {
       this.lastInviteAt = Date.now();
     }
     if (this.praying) return redo ? (this.stretchWasRight() ? 'breath' : '') : this.noFath || !this.tracker.isNear(first) ? 'not a fath' : '';
-    if (redo) return this.breathNotSlip() ? 'breath' : this.talkedLast ? 'talk' : '';
+    if (redo) return this.breathNotSlip() ? 'breath' : this.followedNotSlip() ? 'followed' : this.talkedLast ? 'talk' : '';
     // mushaf words at his place, unasked, while he recites: a fath he did not ask for (user 2026-11-06)
     if (this.recitedLast && !this.fathPending && !this.afterTool && !this.exam && this.isQuoting(norm)) return 'unasked fath';
     return '';
@@ -1100,6 +1100,15 @@ export class RecitationSession {
    *  (he stopped at «الذي» to breathe, user 2026-10-30). Words left out anywhere in the stretch keep it. */
   private breathNotSlip(): boolean {
     return !!this.stretchFrom && this.tracker.readRight(this.stretchFrom);
+  }
+
+  /** Out of salat: every word of the stretch followed at his place, in order, none left out, none in its Hafs form,
+   *  none changed beyond the transcription's own kind of error, up to a stop anywhere (an ayah end too: 11-08 23:02,
+   *  26:1 read whole after a resume at 26:2 got «أعد» twice). The transcript cannot tell a slip from a mishearing there
+   *  (11-09 campaign: a recorded reciter's «ننزل» written «ينزل» got «أعد»); a word left out, a word that fits nowhere
+   *  near, a letter changed inside a word, a jump keep it. */
+  private followedNotSlip(): boolean {
+    return !!this.stretchFrom && this.tracker.followed(this.stretchFrom);
   }
 
   /** The fath: in salat when the reciter stopped or repeated where they stopped (asking for what follows), out of it

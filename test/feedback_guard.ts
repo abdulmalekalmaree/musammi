@@ -70,7 +70,7 @@ let r = run([{ heard: [w.slice(8, 11).join(' ') + ' ', 'ضلوا '], said: 'أع
 check('a slip after new words: «أعد» played as the recorded word, the model audio dropped', r.teacher.length === 1 && r.played.join() === 'word:aad', r);
 r = run([{ heard: ['فيقول اانتم '], said: 'أعِد.' }, { said: 'أعِد.' }, { said: 'أعِد.' }]);
 check('«أعد» again on nothing heard: muted twice', r.teacher.length === 1 && r.muted.join() === 'nothing heard,nothing heard', r);
-r = run([{ heard: ['فيقول اانتم '], said: 'أعِد.' }, { heard: ['فيقول '], said: 'أعِد.' }, { heard: ['فيقول اانتم اضللتم '], said: 'أعِد.' }]);
+r = run([{ heard: ['فيقول اانتم '], said: 'أعِد.' }, { heard: ['فيقول '], said: 'أعِد.' }, { heard: ['فيقول اانتم اضللتم عبادنا '], said: 'أعِد.' }]); // (a wrong word: a stretch followed word for word would be muted by the «followed» guard)
 check('«أعد» after one word: muted (repeat); after three: played', r.teacher.length === 2 && r.muted.join() === 'repeat', r);
 r = run([{ heard: ['نعم '], said: 'تفضّل، أنا معك.' }, { said: 'تفضّل، أنا معك.' }, { said: 'خذ وقتك.' }]);
 check('greetings on nothing: muted', r.teacher.length === 1 && r.muted.length === 2, r);
