@@ -366,9 +366,15 @@ const talqin = (req: string, s: number, size: number, chunks = 3): Case => async
     }
     const t = Date.now();
     since = t;
-    await speak(ctx, recitation(s, a, b), `${s}:${a}–${b} right`);
-    await settle(ctx, 2500, 6000);
-    falseRedo += redos(ctx, t);
+    // read right; a (false) «أعد» stops him, and he reads the step again from its start (twice at most)
+    for (let k = 0; k < 3; k++) {
+      const t1 = Date.now();
+      await speak(ctx, recitation(s, a, b), `${s}:${a}–${b} right${k ? ' again' : ''}`);
+      await settle(ctx, 2500, 6000);
+      const n = redos(ctx, t1);
+      falseRedo += n;
+      if (!n || PLAYS.some((x) => x.at > t)) break;
+    }
   }
   await settle(ctx, 3000, 15000);
   await speak(ctx, clip('F8'), 'F8 يكفي');

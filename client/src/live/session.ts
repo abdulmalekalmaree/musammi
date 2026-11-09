@@ -1098,6 +1098,9 @@ export class RecitationSession {
     if (this.praying) return redo ? (this.stretchWasRight() ? 'breath' : '') : this.noFath || !this.tracker.isNear(first) ? 'not a fath' : '';
     if (redo) return this.breathNotSlip() ? 'breath' : this.talkedLast ? 'talk' : '';
     // mushaf words at his place, unasked, while he recites: a fath he did not ask for (user 2026-11-06)
+    // a lesson's step he is repeating: nothing but «أعد» while he recites (it said «أحسن» and recited «أحسنُ عملاً وهو العزيز
+    // الغفور» over him; the quoting check below needs 3 words, and the first streamed word decides)
+    if (this.lesson?.waiting && !redo && this.heardWords >= 2 && (this.tracker.matched - this.heardFrom) * 2 >= this.heardWords) return 'lesson: he recites';
     // and in a lesson, while he repeats the step (requests test 11-09: the teacher recited 24:4–5 over his turn)
     if ((this.recitedLast || this.lesson?.waiting) && !this.fathPending && !this.afterTool && !this.exam && this.isQuoting(norm)) return 'unasked fath';
     return '';

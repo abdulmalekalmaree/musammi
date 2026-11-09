@@ -194,6 +194,12 @@ S.afterTool = false; // the tool's own answer came long ago
 S.handle({ serverContent: { outputTranscription: { text: 'تبارك الذي بيده الملك وهو' } } });
 S.handle({ serverContent: { generationComplete: true } });
 check('…the teacher reciting the step over his turn is muted', events.some((e) => e.startsWith('muted (unasked fath)')), events.slice(-2).join(' | '));
+S.closing = true;
+S.handle({ serverContent: { inputTranscription: { text: 'تبارك الذي بيده الملك ' } } });
+S.handle({ serverContent: { outputTranscription: { text: 'أحسن' } } });
+S.handle({ serverContent: { generationComplete: true } });
+check('…and any remark but «أعد» while he recites it', events.some((e) => e.startsWith('muted (lesson: he recites)')), events.slice(-2).join(' | '));
+S.lessonListen(false); // back to the step's start for what follows
 plays.length = 0;
 await reads(67, 1, 2);
 await sleep(2500);
