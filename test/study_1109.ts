@@ -197,6 +197,19 @@ function session(quran: any[], open?: [number, number], resume?: [number, number
   check('«Bismillahirrahmanirrahim» is the basmala; 36:1 followed after it', p?.ayah.a === 2 && /بِسْمِ/.test(lines[0]?.w?.map((w: any) => w.t).join(' ') ?? ''), { pos: p && `${p.ayah.a}:${p.word}`, line0: lines[0]?.w?.map((w: any) => w.t).join(' ') });
 }
 {
+  // the basmala in two Latin chunks (11-08 23:00, his own audio): the opening, not «unheard»; junk letters stay unheard
+  const { s, events, hear, lines } = session(warsh, undefined, [26, 1]);
+  hear('Bismillah');
+  hear('Rahmanir Rahim');
+  s.finishYou();
+  check('«Bismillah» + «Rahmanir Rahim»: the basmala, once', (lines[0]?.w ?? []).map((w: any) => w.t).join(' ').split('بِسْمِ').length === 2, { line: lines[0] });
+  s.cutsUnheard = 3; // three stretches sent with no word back
+  for (const j of ['Acha.', 'troisième', 'bilişim', 'posible']) hear(j);
+  check('junk letters («troisième», «bilişim») follow nothing and leave «unheard» counting', s.tracker.hits.length === 0 && s.cutsUnheard === 3, { hits: s.tracker.hits.length, cutsUnheard: s.cutsUnheard, ev: events.filter((e) => /unheard/.test(e)) });
+  hear(words(warsh, 26, 1).join(' '));
+  check('…and Arabic words back clear it', s.cutsUnheard === 0, { cutsUnheard: s.cutsUnheard });
+}
+{
   // Latin that reads nowhere near (a wrong word, a stray letter): nothing followed, as before
   const { s, hear } = session(warsh, undefined, [36, 1]);
   hear('posible');

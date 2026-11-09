@@ -217,7 +217,7 @@ const SKIP_SHARE = 0.6; // the unexplained time must hold this share of the word
 const OPENING = /^(?:(?:اعوذ بالله(?: السميع العليم)? من الشيطان الرجيم|بسم الله الرحمن الرحيم)(?: |$))+/;
 const ISTIADHA = 'أعوذ بالله من الشيطان الرجيم';
 // the same in Latin letters, by their consonant skeletons («Bismillahirrahmanirrahim»)
-const LATIN_OPENINGS = ['اعوذ بالله من الشيطان الرجيم بسم الله الرحمن الرحيم', 'اعوذ بالله من الشيطان الرجيم', 'بسم الله الرحمن الرحيم'].map((text) => ({
+const LATIN_OPENINGS = ['بسم الله الرحمن الرحيم', 'اعوذ بالله من الشيطان الرجيم', 'اعوذ بالله من الشيطان الرجيم بسم الله الرحمن الرحيم'].map((text) => ({
   text,
   sk: text.split(' ').map((w) => skeletonAr(w)).join('').replace(/(.)\1+/g, '$1'),
 }));
@@ -1644,11 +1644,10 @@ export class RecitationSession {
    *  consonant skeleton (tracker.feedLatin): his place, his line and the page go on. The isti'adha and the basmala
    *  in Latin are the opening, as in Arabic. Unread letters stay nothing heard, as before. */
   private heardLatin(t: string) {
-    this.ev.onHeard();
-    this.cutsUnheard = 0;
     if (!/[a-z]{2,}/i.test(t)) return;
     const sk = skeletonLatin(t);
-    const opening = LATIN_OPENINGS.find((o) => sim(sk, o.sk) >= 0.8);
+    // the opening, whole or a part of it per chunk («Bismillah», then «Rahmanir Rahim»: 11-08 23:00, his own audio)
+    const opening = LATIN_OPENINGS.find((o) => sim(sk, o.sk) >= 0.8 || (sk.length >= 4 && (o.sk.startsWith(sk) || o.sk.endsWith(sk))));
     if (!opening && !this.tracker.ayat.length) return;
     if (!this.you) {
       this.youFrom = this.tracker.at();
@@ -1657,16 +1656,22 @@ export class RecitationSession {
       this.youOnTrack = this.tracker.onTrack;
     }
     if (opening) {
-      this.youOpening = `${this.youOpening} ${opening.text}`.trim();
+      this.ev.onHeard();
+      this.cutsUnheard = 0;
+      if (!this.youOpening.includes(opening.text)) this.youOpening = `${this.youOpening} ${opening.text}`.trim();
       this.reciting = true;
-      this.you += (this.you ? ' ' : '') + opening.text;
+      if (!this.you.includes(opening.text)) this.you += (this.you ? ' ' : '') + opening.text;
       return;
     }
     if (!this.heardText) this.heardFrom = this.tracker.matched;
     const m0 = this.tracker.matched;
     const moved = this.tracker.feedLatin(t);
     this.reveal(moved);
+    // letters that read as no words near his place (in 11-08 23:00 «troisième», «bilişim», «posible», «ही» for his quiet
+    // recitation) are still «unheard»: the ring's «قرّب الهاتف أو ارفع صوتك» is right for them
     if (!moved) return;
+    this.ev.onHeard();
+    this.cutsUnheard = 0;
     const got = this.tracker.matched - m0;
     // not heardWords: a reply after a stretch written only in Latin stays «on nothing heard» as before (11-09 campaign:
     // the «أعد» muted so on al-Kouchi's «shuhada», «siratal» were false; counting them would have played them)
