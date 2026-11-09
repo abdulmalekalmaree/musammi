@@ -1074,6 +1074,9 @@ export class RecitationSession {
 
   /** Why this reply is not played (empty: it is). Checked on its first words, before any audio plays. */
   private whyMute(norm: string, first: string, redo: Word | ''): string {
+    // the recorded mushaf plays: the teacher is not heard over it, and its remark (often the tool's «اسكت حتى ينتهي» turned
+    // into «إلى أن ينتهي القارئ من التلاوة», requests test 11-09) is not written either
+    if (this.mushafAudio) return 'recording';
     if (this.ownEcho()) return 'echo';
     // the fath was just played from the recording: the model's own whisper of it is not wanted
     if (this.fathClip || Date.now() - this.fathClipEnd < AFTER_CLIP_MS) return 'fath played';

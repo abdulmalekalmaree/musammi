@@ -162,6 +162,17 @@ check('×5: five playbacks of 1–3', plays.length === 5 && plays.every((p) => p
 check('…logged', events.includes('mushaf again 5/5'), events.filter((e) => e.startsWith('mushaf')).join(' | '));
 check('…no lesson', !S.lesson);
 
+// 1b. a remark while the recording plays is neither played nor written
+{
+  r = await call('play_recitation', { surah: 67, from_ayah: 1, to_ayah: 3 }, 'شغل ثلاث آيات من سورة الملك');
+  await sleep(100);
+  S.closing = true;
+  S.handle({ serverContent: { outputTranscription: { text: 'إلى أن ينتهي القارئ من التلاوة.' } } });
+  S.handle({ serverContent: { generationComplete: true } });
+  check('a remark over the recording is muted', events.some((e) => e.startsWith('muted (recording)')), events.slice(-2).join(' | '));
+  S.stopMushaf();
+}
+
 // 2. «التالية» after it: 4–6
 plays.length = 0;
 r = await call('play_recitation', { surah: 67, from_ayah: 4 }, 'التالية');
