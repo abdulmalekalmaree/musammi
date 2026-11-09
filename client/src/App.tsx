@@ -723,7 +723,7 @@ export const App: React.FC = () => {
         veil={veil}
         onVeil={() => setVeil(false)}
         orbRef={orb}
-        onOrb={mushaf ? () => session.current?.stopMushaf() : active ? stop : () => start()}
+        onOrb={mushaf ? () => session.current?.stopMushaf(true) : active ? stop : () => start()}
         orbLabel={mushaf ? 'إيقاف التلاوة' : active ? 'إنهاء الجلسة' : 'ابدأ'}
         verdict={state === 'listening' ? verdict : ''}
         onTalk={() => switchScreen(false, 'button')}
@@ -778,7 +778,7 @@ export const App: React.FC = () => {
         <button
           ref={orb}
           className={`orb ${active ? 'on' : ''} ${speaking || mushaf ? 'speaking' : ''} ${state === 'connecting' || state === 'reconnecting' ? 'busy' : ''} ${state === 'listening' && verdict ? verdict : ''} ${state === 'listening' && link !== 'quiet' ? link : ''}`}
-          onClick={mushaf ? () => session.current?.stopMushaf() : active ? stop : () => start()}
+          onClick={mushaf ? () => session.current?.stopMushaf(true) : active ? stop : () => start()}
           aria-label={mushaf ? 'إيقاف التلاوة' : active ? 'إنهاء الجلسة' : 'ابدأ'}
         >
           <span className="halo" aria-hidden="true" />

@@ -135,36 +135,13 @@
   color: var(--parchment);
 }
 
-/* the ayah's end: the font's own frame, ۝ (it fills it only with Eastern digits), and the plain digits where the font
-   sets its own: centred across the frame (0.779em wide), their middle 0.223em above the baseline. .d is an empty box
-   on the baseline at the frame's left edge, so the offsets hold whatever the line's height. */
-/* The ayah's end: the font's own ornament, 30% larger (user 2026-11-08: «الزخرفات أكبر… والرقم داخلها أكبر ومتوسطاً،
-   ليس ملتصقاً بالأعلى»). The digits sit in a box laid exactly over the ring's hole, measured on a 1000 px render of
-   KFGQPC Warsh uni06DD: centre 0.380em from the glyph's origin and 0.313em above the baseline, 0.58em across (the
-   centre of the whole glyph, finial and beads included, is 0.27em: digits put there look low). The digits are the
-   font's own, in an SVG over the hole with an exact baseline (MushafView AyahNumber). */
+/* The ayah's end: the number in Eastern digits, which the riwaya's KFGQPC font draws inside its own ornament,
+   centred (user 2026-11-08 22:53), 30% larger (user 2026-11-08: «الزخرفات أكبر… والرقم داخلها أكبر»). */
 .num {
   color: var(--ink);
-  position: relative;
   display: inline-block;
   font-size: 1.3em;
   line-height: 1;
-}
-
-.num .d {
-  position: absolute;
-  left: 0.09em;
-  bottom: 0.023em;
-  width: 0.58em;
-  height: 0.58em;
-  overflow: visible;
-}
-
-.num .d text {
-  fill: currentColor;
-  font-family: inherit;
-  direction: ltr;
-  unicode-bidi: isolate;
 }
 
 /* hidden: only the words recited right are written; the rest keep their place */
