@@ -393,7 +393,7 @@ const settings: Case = async (ctx) => {
   for (const [id, what] of [['F11', 'screen=mushaf'], ['F12', 'screen=talk'], ['F13', 'riwaya=qaloon']]) {
     const n = ctx.tools.length;
     await speak(ctx, clip(id), id + ' ' + what);
-    await settle(ctx, 3500, 15000);
+    await settle(ctx, 6000, 15000);
     out[id] = ctx.tools.slice(n).map((x) => `${x.name} ${JSON.stringify(x.args)}`).join(' ; ') || '—';
   }
   return { want: 'F11 set_option screen=mushaf; F12 set_option screen=talk; F13 set_riwaya qaloon', got: out, said: ctx.teacher.map((x) => x.text) };

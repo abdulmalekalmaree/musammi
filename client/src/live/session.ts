@@ -136,7 +136,7 @@ const STANDING = /كل مره|دائما|وهكذا/;
 const TALK = /(^| )(هل|ماذا|لماذا|كيف|صحيح|طيب|يا شيخ|اعيد|الخطا|انا|قلت|نعم|اسف|عفوا|شكرا)( |$)/;
 // A request to hear or learn a passage («اقرأ لي ثلاث آيات من سورة الشعراء»): its «آيات» and «من» are in the mushaf too,
 // and were written on the screen as his recitation, half of it red (2026-11-08 23:04).
-const REQUEST = /(^| )(اقرا|اتل|اتلو|شغل|شغلي|اسمعني|سمعني|قرا|قري|هات|حفظني|احفظني|لقني|عاود|زيد|اعطني|اريد|بغيت)( |$)/;
+const REQUEST = /(^| )(اقرا|اتل|اتلو|شغل|شغلي|اسمعني|سمعني|قرا|قري|هات|حفظني|احفظني|لقني|عاود|زيد|اعطني|اريد|بغيت|حول|ارجع|اختبرني|راجع)( |$)/;
 // A lesson (talqin in steps): the gap between two playbacks of «خمس مرات», and how long after his last words the next
 // step may start (he may still be finishing the step; the teacher's «أعد» may still come).
 const REPEAT_GAP_MS = 1500;
@@ -1299,8 +1299,11 @@ export class RecitationSession {
     if (this.talkedLast) return undefined; // talk, or a request: his words as heard
     const words = this.youWords();
     if (words.length) return words;
-    if (!heard || !this.youOnTrack) return undefined;
-    return this.elsewhere(normalizeTranscript(plain(this.you)).split(' ').filter((w) => w.length >= 2)) ?? [{ t: UNFOLLOWED, ok: false }];
+    if (!heard) return undefined;
+    // recitation found elsewhere is written from the mushaf; «(تلاوة لم أتابعها)» only when he was reciting on track
+    // before (nothing followed yet: «افتح المصحف», «سورة الشعراء» were written so, 11-08 23:00 and the requests test)
+    const found = this.elsewhere(normalizeTranscript(plain(this.you)).split(' ').filter((w) => w.length >= 2));
+    return found ?? (this.youOnTrack ? [{ t: UNFOLLOWED, ok: false }] : undefined);
   }
 
   /** Recitation not followed at his place: the mushaf's own words where it is found in the whole mushaf (all in doubt:
@@ -1380,7 +1383,7 @@ export class RecitationSession {
           this.youFrom = this.tracker.at();
           this.youMatched = this.tracker.matched;
           this.youHits = this.tracker.hits.length;
-          this.youOnTrack = this.tracker.onTrack;
+          this.youOnTrack = this.tracker.onTrack && this.tracker.matched > 0; // nothing followed yet: no recitation to go on from («افتح المصحف» was written «(تلاوة لم أتابعها)»)
         }
         if (!this.heardText) this.heardFrom = this.tracker.matched;
         this.skipGapMs = this.lastRecitedAt ? Date.now() - this.lastRecitedAt : 0;
