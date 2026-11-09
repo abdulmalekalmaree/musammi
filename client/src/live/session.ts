@@ -1457,19 +1457,21 @@ export class RecitationSession {
         const open = this.opening(t);
         if (open) this.youOpening = `${this.youOpening} ${open.text}`.trim();
         const ayahWords = open ? open.rest : t;
-        const m0 = this.tracker.matched;
         const chunkWords = plain(t).split(/\s+/).filter((w) => w.length >= 2).length;
         const before = this.tracker.save();
         let moved = ayahWords.trim() ? this.tracker.feed(ayahWords + ' ') : false;
         // talk or a request that matched a word or two of the mushaf here and there: taken back, not his place
-        const asked = isTalk(plain(t)) && this.tracker.matched - m0 < chunkWords * 0.6;
+        // the words this chunk followed: its hits (a stretch the tracker placed further on, a skip or a move, adds hits
+        // but no `matched`: counted as none, every such move read as «weak», cut his next stretch as talk: 20–24 s)
+        const chunkHits = () => Math.max(0, this.tracker.hits.length - before.hits);
+        const asked = isTalk(plain(t)) && chunkHits() < chunkWords * 0.6;
         if (asked && moved) {
           this.tracker.restore(before);
           moved = false;
         }
         this.reveal(moved);
         this.heardWords += chunkWords;
-        const got = Math.max(0, this.tracker.matched - m0);
+        const got = chunkHits();
         this.skipWords = got;
         this.cutWords += got;
         // one common word of four or more matched near the opened page is no place (2026-11-08 02:44: «من» inside 25:12
@@ -2001,14 +2003,17 @@ export class RecitationSession {
 
   private reportSkip({ from, to, moved }: { from: Ayah; to: Ayah; moved: boolean }) {
     this.tracker.skipped = null;
-    this.ev.onEvent(`${moved ? 'moved' : 'skip'} ${from.s}:${from.a}→${to.s}:${to.a}`);
-    if (moved) return; // he went there on purpose: follow him
-    const name = this.deps.mushaf.surahs.find((x) => x.no === to.s)?.name_ar ?? '';
-    // Could he have read what was left out? Time his words do not explain, or heard words that matched nothing.
     const left = this.deps.mushaf.quran.filter((x) => x.id > from.id && x.id < to.id);
     const leftWords = left.reduce((n, x) => n + normalizeTranscript(x.c || x.t).split(' ').filter(Boolean).length, 0);
-    const unmatched = this.skipUnmatched;
     const { spare, need } = this.spareTime(leftWords);
+    // The tracker takes one short ayah left out for a move (the transcription loses 2–4 words whole). His voice tells: if
+    // none of it is unexplained, he did not say it (11-09 campaign: al-Kouchi skipping 18:3 «ماكثين فيه أبدا»).
+    const short = moved && to.s === from.s && left.length === 1 && this.micFrames > 0 && spare < need;
+    this.ev.onEvent(`${moved && !short ? 'moved' : 'skip'} ${from.s}:${from.a}→${to.s}:${to.a}${short ? ' (a short ayah, no voice for it)' : ''}`);
+    if (moved && !short) return; // he went there on purpose: follow him
+    const name = this.deps.mushaf.surahs.find((x) => x.no === to.s)?.name_ar ?? '';
+    // Could he have read what was left out? Time his words do not explain, or heard words that matched nothing.
+    const unmatched = this.skipUnmatched;
     const timeEnough = leftWords > 0 && spare >= need;
     if (timeEnough || unmatched >= SKIP_UNMATCHED) {
       this.ev.onEvent(`skip doubted: ${leftWords} words left out, ${spare.toFixed(1)}s unexplained (${need.toFixed(1)}s would hold them), ${unmatched} heard words unmatched`);

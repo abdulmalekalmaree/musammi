@@ -79,7 +79,7 @@ function session(quran: any[], open?: [number, number], resume?: [number, number
 
 {
   // al-Kouchi from 36:1, 36:5 left out: 36:1–4 in one stretch, then 36:6's first words in a 4.9 s stretch
-  const { events, notes, voice, hear } = session(warsh, undefined, [36, 1]);
+  const { s, events, notes, voice, hear } = session(warsh, undefined, [36, 1]);
   voice(18);
   hear([1, 2, 3, 4].flatMap((a) => words(warsh, 36, a)).join(' '));
   voice(4.5);
@@ -87,6 +87,7 @@ function session(quran: any[], open?: [number, number], resume?: [number, number
   const skip = events.find((e) => e.startsWith('skip 36:4'));
   const doubted = events.find((e) => e.startsWith('skip doubted'));
   check('36:5 left out, his voice all explained by his words: the skip asks for «أعد»', !!skip && !doubted && notes().some((x) => /قل له «أعِد» الآن/.test(x)), { skip, doubted });
+  check('…and the stretch placed further on is recitation: the short pauses stay (it was «weak»: talk pauses)', s.reciting === true, { reciting: s.reciting });
 }
 {
   // 25:17 to its end; 25:18 said for 8 s and written as garbage; 25:19: the skip is doubted (his voice there is unexplained)
@@ -109,6 +110,26 @@ function session(quran: any[], open?: [number, number], resume?: [number, number
   hear(words(warsh, 25, 19).slice(0, 6).join(' '));
   const doubted = events.find((e) => e.startsWith('skip doubted'));
   check('a 14 s stretch written as its last six words: a doubt', !!doubted, { doubted, ev: events.filter((e) => e.startsWith('skip')) });
+}
+{
+  // the short 18:3 («ماكثين فيه أبدا») left out: the tracker calls it a move; no voice for it: asked as a skip
+  const { events, notes, voice, hear } = session(warsh, undefined, [18, 1]);
+  voice(12);
+  hear([1, 2].flatMap((a) => words(warsh, 18, a)).join(' '));
+  voice(3); // 18:4's six words at his pace (25 words in 12 s)
+  hear(words(warsh, 18, 4).join(' '));
+  const skip = events.find((e) => e.startsWith('skip 18:2'));
+  check('a short ayah left out with no voice for it: a skip, «أعد» asked', !!skip && notes().some((x) => /قل له «أعِد» الآن/.test(x)), { ev: events.filter((e) => /skip|moved/.test(e)) });
+}
+{
+  // the same, but a stretch of his voice came back with no words (Google lost 18:3): a move, followed silently
+  const { events, notes, voice, hear } = session(warsh, undefined, [18, 1]);
+  voice(12);
+  hear([1, 2].flatMap((a) => words(warsh, 18, a)).join(' '));
+  voice(3);
+  voice(5);
+  hear(words(warsh, 18, 4).join(' '));
+  check('a short ayah the transcript lost (voice with no words): a move, no «أعد»', events.some((e) => e.startsWith('moved 18:2')) && !notes().some((x) => /قل له «أعِد» الآن/.test(x)), { ev: events.filter((e) => /skip|moved/.test(e)) });
 }
 {
   // resumed: the first stretch is recitation (short pauses), not talk
