@@ -240,7 +240,7 @@ const liveSent = log.filter((e) => ['activityStart', 'activityEnd', 'note'].incl
 let same = 0;
 while (same < Math.min(sent.length, liveSent.length) && sent[same] === liveSent[same]) same++;
 const p = s.tracker.position();
-out({ k: 'end', pos: p ? `${p.ayah.s}:${p.ayah.a}:${p.word}` : null });
+out({ k: 'end', pos: p ? `${p.ayah.s}:${p.ayah.a}:${p.word}` : null, tracker: { ...s.tracker.mark(), matched: s.tracker.matched } });
 const summary = { sample: sample.id, ...counts, sent: sent.length, liveSent: liveSent.length, sameUntil: same };
 out({ k: 'summary', ...summary });
 console.log(`REPLAY ${JSON.stringify(summary)}`);

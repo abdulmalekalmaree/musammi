@@ -269,7 +269,7 @@ for (let i = -lead; i < frames + tail; i++) {
   s.onMic(f32);
 }
 const p = s.tracker.position();
-out({ k: 'end', pos: p ? `${p.ayah.s}:${p.ayah.a}:${p.word}` : null, runs: s.runs, redos: s.redos.length });
+out({ k: 'end', pos: p ? `${p.ayah.s}:${p.ayah.a}:${p.word}` : null, runs: s.runs, redos: s.redos.length, tracker: { ...s.tracker.mark(), matched: s.tracker.matched } });
 s.stop();
 out({ k: 'summary', sample: sample.id, ...counts, audio_s: +(pcm.length / 16000).toFixed(1) });
 console.log(`SUMMARY ${sample.id} ${JSON.stringify(counts)}`);
