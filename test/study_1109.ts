@@ -148,7 +148,7 @@ function session(quran: any[], open?: [number, number], resume?: [number, number
     voice(3);
     s.handle({ voiceActivity: { type: 'ACTIVITY_END' } });
   }
-  check('only turn acks for 6 voiced stretches, over 15 s: reconnected', why.length === 1 && /no reply in \d+s with voice/.test(why[0]), { why, ev: events.filter((e) => /unheard/.test(e)) });
+  check('only turn acks for voiced stretches: reconnected once 15 s passed (any unheard cut from the third)', why.length === 1 && /no reply in \d+s with voice/.test(why[0]) && s.cutsUnheard === 5, { why, cutsUnheard: s.cutsUnheard, ev: events.filter((e) => /unheard/.test(e)) });
 }
 {
   // the same with junk transcripts coming back (his quiet voice): the connection hears, no reconnect

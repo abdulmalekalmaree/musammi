@@ -180,7 +180,7 @@ const STALLED_MS = 1000; // ...for this long (a burst of held audio passes throu
 const STALL_RECONNECT_MS = 15000;
 // see the unheard cuts: a dead connection is reconnected. Alive = a transcript or a generation, not any message: the
 // 11-09 campaign had a session acknowledge every turn (voiceActivity) and send nothing else for 37 s of recitation.
-const DEAD_MIC = 0.05, DEAD_MS = 15_000;
+const DEAD_MIC = 0.05, DEAD_MS = 15_000, DEAD_CUTS = 3;
 const FIRST_TALK_MS = 6000;
 const UNHEARD_CUTS = 4; // stretches cut and sent with no word back since: the mic is not reaching Google
 // His speech that Google wrote nothing of (a question, 2026-11-03 «لماذا أعيد؟», «هل من خطأ؟»): this much voice since
@@ -1059,9 +1059,10 @@ export class RecitationSession {
       if (++this.cutsUnheard === UNHEARD_CUTS) this.ev.onEvent(`unheard: ${UNHEARD_CUTS} cuts, no word back (mic max=${this.micMax.toFixed(3)})`);
       // a connection that answers nothing at all, with his voice clearly there: dead on Google's side (2026-11-08 00:31:
       // five stretches, 50 s, no transcript, no generation, no close; the next session heard him at once)
-      // (checked at every such cut, not only the fifth: in ḥadr five cuts come within 15 s)
+      // (checked at every such cut from the third: a live connection ends a generation for every turn, even a silent one;
+      // in talk pauses five cuts took 50 s, 11-08 23:00 replayed in the mushaf mode: 80 s of turn acks and nothing else)
       const alive = this.lastAliveAt || this.lastServerAt;
-      if (this.cutsUnheard > UNHEARD_CUTS && !this.praying && this.micMax >= DEAD_MIC && alive && Date.now() - alive > DEAD_MS && this.ws && !this.reconnecting && !this.switching) {
+      if (this.cutsUnheard >= DEAD_CUTS && !this.praying && this.micMax >= DEAD_MIC && alive && Date.now() - alive > DEAD_MS && this.ws && !this.reconnecting && !this.switching) {
         const old = this.ws, quiet = Math.round((Date.now() - alive) / 1000);
         this.ws = null;
         this.ready = false;
