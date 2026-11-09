@@ -68,6 +68,7 @@ const cases: [string, string, boolean][] = [
   ['ينزل', 'ننزل', true], ['اانتم', 'ءانتم', true], ['يجارون', 'يجرون', true], ['نحيي', 'لنحيي', true], ['كتاب', 'الكتاب', true],
   ['مؤمنين', 'مومنين', true], ['يجارو', 'يجارون', true], ['السموات', 'السماوات', true],
   ['بالتي', 'بالذي', false], ['قال', 'وقال', false], ['فقال', 'قال', false], ['ربكم', 'ربك', false], ['ربك', 'ربكم', false], ['عليما', 'حكيما', false],
+  ['الغفار', 'الغفور', false], ['قادر', 'قدير', false], ['علم', 'عليم', false], ['شيئا', 'شيا', true], ['الذئب', 'الذيب', true], ['يؤمنون', 'يومنون', true],
 ];
 for (const [h, o, want] of cases) check(`noiseLike(${h}, ${o}) = ${want}`, noiseLike(n(h), n(o)) === want, {});
 console.log(fails ? `${fails} failing` : 'all ok');

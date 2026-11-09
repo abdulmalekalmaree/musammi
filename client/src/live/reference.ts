@@ -185,13 +185,17 @@ export function spokenForm(printed: string): string | undefined {
 }
 const simWord = (w: string, x: { w: string; h?: string; v?: string }) => Math.max(sim(w, x.w), x.h ? sim(w, x.h) : 0, x.v ? sim(w, x.v) : 0);
 
-const VOWELISH = new Set('اويىءأإآئؤ'); // long vowels and hamza seats: the transcription writes them as it hears them
+const SEATS = new Set('اءأإآئؤ'); // the hamza, its seats, the alif the transcription writes or drops («السموات»)
+// a hamza seat for the letter of its vowel (Warsh's ibdal is written «يومنون», the transcription writes «يؤمنون»)
+const sameSeat = (x: string, y: string) =>
+  (SEATS.has(x) && SEATS.has(y)) || (/[وؤ]/.test(x) && /[وؤ]/.test(y)) || (/[يئ]/.test(x) && /[يئ]/.test(y));
 const PREFIX = new Set('يتناأ'); // a first letter it swaps («ينزل» for «ننزل»)
 const FADED = new Set('نهاوي'); // a last letter it loses at a stop («يجأرو»)
 /** The heard word differs from the mushaf's only the way the transcription errs (11-09 campaign, the recorded reciters):
- *  a long vowel or a hamza seat, the first letter dropped or swapped for a prefix letter, «ال» dropped or added, a faded
- *  last letter. Not a letter changed inside the word («بالتي» for «بالذي»), nor «و» / «ف» added or dropped at its head
- *  («وقال» for «قال»: the conjunction slips of the mutashabihat), nor a suffix letter («ربكم» for «ربك»). */
+ *  a hamza or its seat, an alif written or dropped, the first letter dropped or swapped for a prefix letter, «ال»
+ *  dropped or added, a faded last letter. Not a letter changed inside the word («بالتي» for «بالذي»), nor a long vowel
+ *  changed or moved (the pattern slips of the mutashabihat: «الغفار» for «الغفور», «قادر» for «قدير»), nor «و» / «ف»
+ *  added or dropped at its head («وقال» for «قال»), nor a suffix letter («ربكم» for «ربك»). */
 export function noiseLike(heard: string, own: string): boolean {
   const a = heard, b = own;
   const m = a.length, n = b.length;
@@ -206,17 +210,17 @@ export function noiseLike(heard: string, own: string): boolean {
       i--, j--;
     } else if (i > 0 && j > 0 && d[i][j] === d[i - 1][j - 1] + 1) {
       const [x, y] = [a[i - 1], b[j - 1]]; // substitution
-      if (!((VOWELISH.has(x) && VOWELISH.has(y)) || (i === 1 && j === 1 && PREFIX.has(x) && PREFIX.has(y)))) return false;
+      if (!(sameSeat(x, y) || (i === 1 && j === 1 && PREFIX.has(x) && PREFIX.has(y)))) return false;
       i--, j--;
     } else if (j > 0 && d[i][j] === d[i][j - 1] + 1) {
       const y = b[j - 1]; // the mushaf's letter not heard
       if (j === 1 && (y === 'و' || y === 'ف')) return false; // the conjunction: a slip («قال» for «وقال»)
-      if (!(VOWELISH.has(y) || head(b, j - 1) || j === 1 || (j === n && FADED.has(y)))) return false;
+      if (!(SEATS.has(y) || head(b, j - 1) || j === 1 || (j === n && FADED.has(y)))) return false;
       j--;
     } else {
       const x = a[i - 1]; // a letter heard that the mushaf has not
       if (i === 1 && (x === 'و' || x === 'ف')) return false;
-      if (!(VOWELISH.has(x) || head(a, i - 1) || i === 1)) return false;
+      if (!(SEATS.has(x) || head(a, i - 1) || i === 1)) return false;
       i--;
     }
   }
