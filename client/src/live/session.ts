@@ -1460,12 +1460,12 @@ export class RecitationSession {
         const chunkWords = plain(t).split(/\s+/).filter((w) => w.length >= 2).length;
         const before = this.tracker.save();
         let moved = ayahWords.trim() ? this.tracker.feed(ayahWords + ' ') : false;
-        // talk or a request that matched a word or two of the mushaf here and there: taken back, not his place
         // the words this chunk followed: its hits (a stretch the tracker placed further on, a skip or a move, adds hits
         // but no `matched`: counted as none, every such move read as «weak», cut his next stretch as talk: 20–24 s)
         const chunkHits = () => Math.max(0, this.tracker.hits.length - before.hits);
+        // talk or a request that matched a word or two of the mushaf here and there: taken back, not his place
         const asked = isTalk(plain(t)) && chunkHits() < chunkWords * 0.6;
-        if (asked && moved) {
+        if (asked && chunkHits() > 0) {
           this.tracker.restore(before);
           moved = false;
         }
