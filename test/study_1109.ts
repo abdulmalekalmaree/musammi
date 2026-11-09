@@ -391,6 +391,20 @@ function session(quran: any[], open?: [number, number], resume?: [number, number
   check('«ب», «ـ» (no word), each after a stretch heard: not played', teacher.length === 0, { teacher });
 }
 {
+  // his first sounds written as words before any recitation was followed (his 23:02 audio with the vocabulary: «قال»,
+  // «قسيم» at 4–6 s, then «أعد»): not played; once a word of his is followed, a «أعد» on a stretch matching nothing plays
+  const { s, events, hear, reply, teacher } = session(warsh, undefined, [26, 2]);
+  s.startTurnAudio = () => {};
+  hear('قال');
+  reply('أعِد');
+  check('«أعد» on «قال» before anything was followed: not played', teacher.length === 0 && events.some((e) => e.startsWith('muted (nothing followed yet)')), { teacher, ev: events.filter((e) => e.startsWith('muted')) });
+  hear(words(warsh, 26, 2).join(' '));
+  reply('');
+  hear('الرحيم');
+  reply('أعِد');
+  check('…after his words were followed, «أعد» on «الرحيم» (nothing followed in it) plays', teacher.at(-1) === 'أعِد', { teacher, ev: events.filter((e) => e.startsWith('muted')) });
+}
+{
   // the mushaf's next word behind an Urdu full stop (11-09 campaign: «۔۔۔ تَنظُرُونَ ۖ» played on «…وأنتم»)
   const { s, events, hear, reply, teacher } = session(warsh, [2, 47]);
   s.startTurnAudio = () => {};

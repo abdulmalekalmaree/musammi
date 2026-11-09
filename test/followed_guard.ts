@@ -83,8 +83,11 @@ check('«ط س م» (Google spells the letters): followed as «طسم», not pla
 const jibal = quran.find((x) => x.s === 78 && n(x.c).startsWith('والجبال')).a; // 78:7 in both counts
 r = reply('أعِد', 'والجبال أوتادا', { open: [78, 1], at: [78, jibal, 0] });
 check('«والجبال أوتادا» read whole: not played (short)', !r.played && r.muted.startsWith('muted (short)'), r);
+const furqan = n(quran.find((x) => x.s === 25 && x.a === 77).c);
+r = reply('أعِد', 'طه', { open: [25, 77], at: [25, 77, 0], before: furqan });
+check('«طه» where 26:1 «طسم» is due (25:77 read before): played', r.played && !r.muted, r);
 r = reply('أعِد', 'طه', { open: [26, 1], at: [26, 1, 0] });
-check('«طه» where 26:1 «طسم» is due: played', r.played && !r.muted, r);
+check('…as the first words of the session (nothing of his followed yet): not played', !r.played && r.muted.startsWith('muted (nothing followed yet)'), r);
 r = reply('أعِد', 'والجبال أوتارا', { open: [78, 1], at: [78, jibal, 0] });
 check('«والجبال أوتارا» for «والجبال أوتادا»: played', r.played && !r.muted, r);
 r = reply('أعِد', 'يس', { open: [36, 1], at: [36, 1, 0] });

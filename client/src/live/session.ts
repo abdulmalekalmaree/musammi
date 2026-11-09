@@ -353,6 +353,7 @@ export class RecitationSession {
   private connEpoch = 0; // each lost connection: a tool still running then belongs to the old one
   private connectedAt = 0; // when the current connection's setup completed
   private lostAt = 0; // when a connection was last lost (reconnect)
+  private everFollowed = false; // a word of his followed in the mushaf since the session started
   private switching = false; // a handover is under way
   private answered = false; // the model finished a generation since the last cut
   private drops: number[] = []; // when the connection dropped lately
@@ -1162,6 +1163,11 @@ export class RecitationSession {
     // A note is not a stretch: «أعد» on nothing stays muted after one too (2026-11-08 02:44: the resume note, then a
     // bare «أعد» at 6 s, which then refused his real move to 19:49 as a slip after «أعد»).
     if (this.heardWords === 0 && ((redo && !this.exam) || (!asked && this.voiceSinceGen < UNHEARD_VOICE_MS))) return 'nothing heard';
+    // ...nor on words before any of his was followed: his first sounds written as words (with the vocabulary, his quiet
+    // 23:02 opening came back «قال», «قسيم», not junk, and «أعد» played; 11-09 campaign: 4 such «أعد» in ~400 runs, all
+    // false, 3 on his own audio, no injected error caught so)
+    // (the resume note counts as no question here: the bare «أعد» at 4.6 s came right after it)
+    if (redo && !this.everFollowed && !this.tracker.matched && !this.exam && !this.afterTool && !this.fathPending) return 'nothing followed yet';
     // the same remark again, with hardly anything new heard
     const recent = Date.now() - this.lastSaid.at < REPEAT_MS;
     if (recent && redo && this.lastSaid.word === redo && this.heardWords < 3) return 'repeat'; // 2 words tell nothing either (00:34 213 s «كائن لا», 15:52 313 s «شر مكانا»: both false)
@@ -1549,6 +1555,7 @@ export class RecitationSession {
         this.reveal(moved);
         this.heardWords += chunkWords;
         const got = chunkHits();
+        if (got > 0) this.everFollowed = true;
         this.skipWords = got;
         this.cutWords += got;
         // Recitation is words followed, not a place moved: re-reading the ayah just before his place brings the tracker
@@ -1757,6 +1764,7 @@ export class RecitationSession {
     this.ev.onHeard();
     this.cutsUnheard = 0;
     const got = this.tracker.matched - m0;
+    if (got > 0) this.everFollowed = true;
     // not heardWords: a reply after a stretch written only in Latin stays «on nothing heard» as before (11-09 campaign:
     // the «أعد» muted so on al-Kouchi's «shuhada», «siratal» were false; counting them would have played them)
     this.cutWords += got;
