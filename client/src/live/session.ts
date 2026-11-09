@@ -1137,6 +1137,9 @@ export class RecitationSession {
 
   /** Why this reply is not played (empty: it is). Checked on its first words, before any audio plays. */
   private whyMute(norm: string, first: string, redo: Word | ''): string {
+    // the model's own annotations, spoken: «🧠[ar]<already ar>وجعلنا الليل لباسا✨», «🧠[ِا۬لَارْضَ]...» (11-09 campaign: 17
+    // in ~350 runs, 3 played, each the mushaf's next words: an unasked fath); never meant to be heard
+    if (this.teacher.includes('🧠')) return 'thinking';
     // the recorded mushaf plays: the teacher is not heard over it, and its remark (often the tool's «اسكت حتى ينتهي» turned
     // into «إلى أن ينتهي القارئ من التلاوة», requests test 11-09) is not written either
     if (this.mushafAudio) return 'recording';

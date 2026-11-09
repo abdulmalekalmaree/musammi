@@ -360,5 +360,15 @@ function session(quran: any[], open?: [number, number], resume?: [number, number
   reply('*صمت تام*');
   check('«<! السكوت», «<! السكوت هنا», «*صمت تام*»: none played', teacher.length === 0, { teacher });
 }
+{
+  // the model's annotations spoken aloud (11-09 campaign: «🧠[ar]<already ar>وجعلنا الليل لباسا✨» played after 78:9)
+  const { s, events, hear, reply, teacher } = session(warsh, [78, 1]);
+  s.startTurnAudio = () => {};
+  hear([6, 7, 8, 9].flatMap((a) => words(warsh, 78, a)).join(' '));
+  s.finishYou();
+  reply('🧠[ar]<already ar>وجعلنا ', 'الليل لباسا✨');
+  reply('🧠[ِا۬لَارْضَ', ']...');
+  check('«🧠[ar]… وجعلنا الليل لباسا✨», «🧠[ِا۬لَارْضَ]...»: not played (thinking)', teacher.length === 0 && events.filter((e) => e.startsWith('muted (thinking)')).length === 2, { teacher, ev: events.filter((e) => e.startsWith('muted')) });
+}
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);
