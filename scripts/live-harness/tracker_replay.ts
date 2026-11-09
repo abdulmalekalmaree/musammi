@@ -21,11 +21,12 @@ const rows: string[] = [];
 for (const f of readdirSync(`${B}/runs/${TAG}`).filter((x) => x.endsWith('.jsonl')).sort()) {
   const id = f.slice(0, -6);
   const sp = JSON.parse(readFileSync(`${B}/samples/${id.split('~')[0]}.json`, 'utf8'));
-  if (sp.audio_riwaya !== sp.app_riwaya || !sp.gt?.some((g: any) => 'k' in g)) continue; // word-level ground truth, same riwaya
+  if (sp.audio_riwaya !== sp.app_riwaya || !sp.gt?.some((g: any) => g.a)) continue; // a ground truth, same riwaya
+  const ayahLevel = !sp.gt.some((g: any) => 'k' in g); // mp3quran ayah timings: ayat followed, not words
   const ev = readFileSync(`${B}/runs/${TAG}/${f}`, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   const { quran, diffs } = load(sp.app_riwaya);
   const idOf = new Map(quran.map((x: any) => [`${x.s}:${x.a}`, x.id]));
-  const gt = new Set<string>(sp.gt.filter((g: any) => g.a && 'k' in g && !g.err).map((g: any) => `${idOf.get(`${g.s}:${g.a}`)}:${g.k}`));
+  const gt = new Set<string>(sp.gt.filter((g: any) => g.a && !g.err && (ayahLevel || 'k' in g)).map((g: any) => (ayahLevel ? `${idOf.get(`${g.s}:${g.a}`)}` : `${idOf.get(`${g.s}:${g.a}`)}:${g.k}`)));
   const first = sp.gt.find((g: any) => g.a);
   const t = new PositionTracker();
   t.setRange(rangeFrom(quran, first.s, Math.max(1, first.a - 1)), false, diffs);
@@ -40,12 +41,16 @@ for (const f of readdirSync(`${B}/runs/${TAG}`).filter((x) => x.endsWith('.jsonl
       latinChunks++;
       if (LATIN) t.feedLatin(e.text);
     }
-    for (const k of t.hits.slice(h0)) got.add(`${t.ayahAt(k)!.id}:${(t as any).words[k].pk}`);
+    for (const k of t.hits.slice(h0)) got.add(ayahLevel ? `${t.ayahAt(k)!.id}` : `${t.ayahAt(k)!.id}:${(t as any).words[k].pk}`);
   }
   const hit = [...gt].filter((x) => got.has(x)).length;
   totGt += gt.size;
   totHit += hit;
-  rows.push(`${id}\t${gt.size}\t${hit}\t${(hit / gt.size).toFixed(2)}\tlatin chunks ${latinChunks}`);
+  if (ayahLevel) {
+    rows.push(`${id}\t${gt.size} ayat\t${hit}\t${(hit / gt.size).toFixed(2)}\tlatin chunks ${latinChunks}`);
+    totGt -= gt.size; // words and ayat are not added up
+    totHit -= hit;
+  } else rows.push(`${id}\t${gt.size}\t${hit}\t${(hit / gt.size).toFixed(2)}\tlatin chunks ${latinChunks}`);
 }
 console.log(rows.join('\n'));
 console.log(`ALL ${TAG} LATIN=${LATIN ? 1 : 0}: ${totHit}/${totGt} ground-truth words followed (${(totHit / totGt).toFixed(3)})`);

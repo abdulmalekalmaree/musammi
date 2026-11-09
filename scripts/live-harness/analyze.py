@@ -162,31 +162,69 @@ if ROWS:
     for r in done:
         er = ' '.join(f"{c['kind']}:{'Y' + str(c['delay']) + 's' if c['caught'] else 'N'}{'(note)' if c['app_skip_note'] else ''}" for c in r['errors'])
         print(f"| {r['id']} | {r['kind']} | {r['riwaya']}/{r['app']} | {r['reciter']} | {r['pace']} | {r['start']}{'/m' if r['mode'] == 'mushaf' else ''} | {r['audio_s'] / 60:.1f} | {r['false_aad']}/{r['aad']} | {sum(r['muted'].values())} | {len(r['other_remarks'])} | {fmt(r.get('word_cov'))} | {fmt(r.get('ayah_cov'))} | {fmt(r.get('pos_ok'))} | {fmt(r.get('pos_far'))} | {fmt(r.get('stray_ayat'))} | {fmt(r['first_in'])} | {r['max_gap']} | {fmt(r['lat_in'])} | {fmt(r['lat_teacher'])} | {er} |")
-# aggregate per riwaya × reciter × pace (clean recitation only) and per error kind
-agg = collections.defaultdict(list)
-for r in done:
-    if r['kind'] in ('clean', 'cross'):
-        agg[(r['kind'], r['riwaya'], r['app'], r['reciter'], r['pace'])].append(r)
-print('\n| kind | riwaya/app | reciter | pace | runs | audio min | false «أعد» | per 10 min | other remarks | word cov | ayah cov | pos ok | far | stray | median 1st in | median max gap |')
-print('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
+# aggregates, each run tag (a build) apart: per riwaya × reciter × pace (clean recitation, cross-riwaya), per error kind
 def mean(xs):
     xs = [x for x in xs if x is not None]
     return round(sum(xs) / len(xs), 2) if xs else ''
 def med(xs):
     xs = [x for x in xs if x is not None]
     return round(statistics.median(xs), 1) if xs else ''
-for k, rs in sorted(agg.items()):
+agg = collections.defaultdict(list)
+for r in done:
+    if r['kind'] in ('clean', 'cross'):
+        agg[(r['tag'], r['kind'], r['riwaya'], r['app'], r['reciter'], r['pace'])].append(r)
+print('\n| build | kind | riwaya/app | reciter | pace | runs | audio min | false «أعد» | per 10 min | other remarks | muted «أعد» | word cov | ayah cov | pos ok | far | stray | median 1st in | median max gap |')
+print('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
+for k, rs in sorted(agg.items(), key=lambda kv: (kv[0][1], kv[0][2], kv[0][4], kv[0][5], kv[0][0])):
     mins = sum(r['audio_s'] for r in rs) / 60
     fa = sum(r['false_aad'] for r in rs)
-    print(f"| {k[0]} | {k[1]}/{k[2]} | {k[3]} | {k[4]} | {len(rs)} | {mins:.1f} | {fa} | {fa / mins * 10:.1f} | {sum(len(r['other_remarks']) for r in rs)} | {mean([r.get('word_cov') for r in rs])} | {mean([r.get('ayah_cov') for r in rs])} | {mean([r.get('pos_ok') for r in rs])} | {sum(r.get('pos_far') or 0 for r in rs)} | {sum(r.get('stray_ayat') or 0 for r in rs)} | {med([r['first_in'] for r in rs])} | {med([r['max_gap'] for r in rs])} |")
+    print(f"| {k[0]} | {k[1]} | {k[2]}/{k[3]} | {k[4]} | {k[5]} | {len(rs)} | {mins:.1f} | {fa} | {fa / mins * 10:.1f} | {sum(len(r['other_remarks']) for r in rs)} | {sum(r['muted_aad'] for r in rs)} | {mean([r.get('word_cov') for r in rs])} | {mean([r.get('ayah_cov') for r in rs])} | {mean([r.get('pos_ok') for r in rs])} | {sum(r.get('pos_far') or 0 for r in rs)} | {sum(r.get('stray_ayat') or 0 for r in rs)} | {med([r['first_in'] for r in rs])} | {med([r['max_gap'] for r in rs])} |")
+# per build, all clean recitation together, and by pace
+print('\n| build | pace | runs | audio min | false «أعد» | per 10 min | other remarks | word cov | median 1st in | median max gap |')
+print('|---|---|---|---|---|---|---|---|---|---|')
+tot = collections.defaultdict(list)
+for r in done:
+    if r['kind'] == 'clean':
+        tot[(r['tag'], 'all')].append(r)
+        tot[(r['tag'], r['pace'])].append(r)
+for k, rs in sorted(tot.items()):
+    mins = sum(r['audio_s'] for r in rs) / 60
+    fa = sum(r['false_aad'] for r in rs)
+    print(f"| {k[0]} | {k[1]} | {len(rs)} | {mins:.1f} | {fa} | {fa / mins * 10:.1f} | {sum(len(r['other_remarks']) for r in rs)} | {mean([r.get('word_cov') for r in rs])} | {med([r['first_in'] for r in rs])} | {med([r['max_gap'] for r in rs])} |")
 ek = collections.defaultdict(list)
 for r in done:
     for c in r['errors']:
-        ek[c['kind']].append((r['id'], c))
+        ek[(r['tag'], c['kind'])].append((r['id'], c, r))
 if ek:
-    print('\n| error | runs | caught | median delay s | app skip note | runs |')
-    print('|---|---|---|---|---|---|')
-    for k, cs in sorted(ek.items()):
-        n = len(cs)
-        y = [c for _, c in cs if c['caught']]
-        print(f"| {k} | {n} | {len(y)} | {med([c['delay'] for c in y])} | {sum(c['app_skip_note'] for _, c in cs)} | {' '.join(i for i, _ in cs)} |")
+    print('\n| build | error | runs | caught | median delay s | app skip note | false «أعد» in those runs | runs |')
+    print('|---|---|---|---|---|---|---|---|')
+    for k, cs in sorted(ek.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+        y = [c for _, c, _ in cs if c['caught']]
+        print(f"| {k[0]} | {k[1]} | {len(cs)} | {len(y)} | {med([c['delay'] for c in y])} | {sum(c['app_skip_note'] for _, c, _ in cs)} | {sum(r['false_aad'] for _, _, r in cs)} | {' '.join(i for i, _, _ in cs)} |")
+# per sample, the builds side by side (every run tag given; repeats of a sample averaged): the loop's evidence
+if len(TAGS) > 1:
+    by = collections.defaultdict(lambda: collections.defaultdict(list))
+    for r in done:
+        by[r['sample']][r['tag']].append(r)
+    hdr = ' | '.join(f'{t}: runs, false «أعد», remarks, 1st in, max gap, caught (delay)' for t in TAGS)
+    print(f'\n| sample | kind | {hdr} |')
+    print('|---|---|' + '---|' * len(TAGS))
+    for sid in sorted(by):
+        cells = []
+        for t in TAGS:
+            rs = by[sid].get(t, [])
+            if not rs:
+                cells.append('—')
+                continue
+            cs = [c for r in rs for c in r['errors']]
+            caught = f" {sum(c['caught'] for c in cs)}/{len(cs)} ({med([c['delay'] for c in cs if c['caught']])})" if cs else ''
+            cells.append(f"{len(rs)}, {sum(r['false_aad'] for r in rs)}, {sum(len(r['other_remarks']) for r in rs)}, {med([r['first_in'] for r in rs])}, {med([r['max_gap'] for r in rs])},{caught}")
+        print(f"| {sid} | {next(iter(by[sid].values()))[0]['kind']} | " + ' | '.join(cells) + ' |')
+    print('\n| build | runs | audio min | false «أعد» (clean, cross, user) | per 10 min | other remarks | median 1st in | median max gap | errors caught | median delay |')
+    print('|---|---|---|---|---|---|---|---|---|---|')
+    for t in TAGS:
+        rs = [r for r in done if r['tag'] == t]
+        cl = [r for r in rs if r['kind'] != 'error']
+        mins = sum(r['audio_s'] for r in cl) / 60 or 1
+        cs = [c for r in rs for c in r['errors']]
+        print(f"| {t} | {len(rs)} | {mins:.1f} | {sum(r['false_aad'] for r in cl)} | {sum(r['false_aad'] for r in cl) / mins * 10:.1f} | {sum(len(r['other_remarks']) for r in cl)} | {med([r['first_in'] for r in rs])} | {med([r['max_gap'] for r in rs])} | {sum(c['caught'] for c in cs)}/{len(cs)} | {med([c['delay'] for c in cs if c['caught']])} |")
