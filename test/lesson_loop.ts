@@ -207,6 +207,7 @@ check('half the step read: nothing plays', plays.length === 0);
 await reads(67, 3, 3);
 await sleep(2500);
 await played();
+check('…his line for the step is written from the mushaf', !!lines.at(-1)?.words?.length && !JSON.stringify(lines.at(-1)).includes('لم أتابعها'), JSON.stringify(lines.at(-1)).slice(0, 120));
 check('the step read to its end, no «أعد»: 4–6 plays', plays.join() === span(67, 4, 6), plays.join(' ') + ' | ' + events.join(' | '));
 plays.length = 0;
 await reads(67, 4, 6, 'أعِد', 3);

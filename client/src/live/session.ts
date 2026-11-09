@@ -2301,6 +2301,9 @@ export class RecitationSession {
     const m = this.deps.mushaf;
     if (!L) return;
     L.waiting = false;
+    // his line for the step is written now, from the tracker on this step (at the next cut the range is the next step's,
+    // and his right repetition was written «(تلاوة لم أتابعها)», requests test 11-09)
+    this.finishYou();
     const name = m.surahs.find((x) => x.no === L.s)?.name_ar ?? '';
     const was = `${L.from}${L.to > L.from ? '–' + L.to : ''}`;
     const tell = (text: string) => (this.ready && !this.closing ? this.send({ realtimeInput: { text } }) : (this.noteOnReopen = text));
