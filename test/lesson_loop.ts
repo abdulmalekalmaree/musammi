@@ -1,0 +1,225 @@
+// The app keeps the requests' counts and the lesson loop, not the model (campaign 2026-11-09, agent C):
+// - «حفّظني ثلاث آيات ثلاث آيات» plays 1–3 even when the model asks for one ayah, then waits for his repetition (the
+//   tracker on the step, the teacher given its text), plays 4–6 itself when he read 1–3 to the end with no «أعد», holds
+//   after a «أعد» until a whole right reading, and ends at «يكفي»;
+// - «أقرئني ثلاث آيات خمس مرات» plays 1–3 five times from one call; «التالية» goes on after the last played, same count;
+// - a request («اقرأ لي ثلاثة آيات من سورة الشعراء») is never written as his recitation (2026-11-08 23:04).
+// Drives RecitationSession.handle() with tool calls and transcripts the way the Live socket delivers them.
+// Build: client/node_modules/.bin/esbuild test/lesson_loop.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/lesson.mjs
+// Run:   node /tmp/hw/lesson.mjs   (from the repo root; exit 1 on a failure)
+import { existsSync, readFileSync } from 'node:fs';
+import { RecitationSession, type MushafData } from '../client/src/live/session.ts';
+import { askedRange, asked } from '../client/src/live/requests.ts';
+
+const R = 'client/public/riwayat/warsh/';
+const j = (f: string) => JSON.parse(readFileSync(R + f, 'utf8'));
+const mushaf: MushafData = { key: 'warsh', quran: j('quran.json'), surahs: j('surahs.json'), diffs: j('diff.json'), toHafs: {} };
+const g = globalThis as any;
+g.WebSocket = { OPEN: 1 };
+g.document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} };
+g.requestAnimationFrame = (f: () => void) => setTimeout(f, 50);
+g.fetch = async (url: string) => {
+  if (url.startsWith('https://www.mp3quran.net/api/v3/ayat_timing')) {
+    const s = Number(new URL(url).searchParams.get('surah'));
+    const ayat = mushaf.quran.filter((x) => x.s === s);
+    return { ok: true, json: async () => ayat.map((x, i) => ({ ayah: x.a, start_time: 1000 * i + 500, end_time: 1000 * i + 1500 })) };
+  }
+  const p = 'client/public' + url;
+  return existsSync(p) ? { ok: true, json: async () => JSON.parse(readFileSync(p, 'utf8')), arrayBuffer: async () => new ArrayBuffer(8) } : { ok: false, status: 404 };
+};
+// the recorded mushaf: plays 10× faster; each play() is one playback
+const plays: string[] = [];
+g.Audio = class {
+  src = '';
+  crossOrigin = '';
+  currentTime = 0;
+  l: Record<string, (() => void)[]> = {};
+  timer: any;
+  addEventListener(e: string, f: () => void) {
+    (this.l[e] ??= []).push(f);
+  }
+  removeAttribute() {}
+  fire(e: string) {
+    for (const f of this.l[e] ?? []) f();
+  }
+  play() {
+    const m = this.src.match(/#t=([\d.]+),([\d.]+)/)!;
+    const [a, b] = [Number(m[1]), Number(m[2])];
+    this.currentTime = a;
+    plays.push(`${a}-${b}`);
+    this.timer = setInterval(() => {
+      this.currentTime += 1;
+      this.fire('timeupdate');
+    }, 100);
+    return Promise.resolve();
+  }
+  pause() {
+    clearInterval(this.timer);
+    this.fire('pause');
+  }
+};
+const ctx = {
+  currentTime: 0,
+  destination: {},
+  createBuffer: (_c: number, n: number, r: number) => ({ duration: n / r, getChannelData: () => new Float32Array(n) }),
+  createBufferSource: () => ({ connect: (x: any) => x, start() {}, stop() {} }),
+  createGain: () => ({ gain: { value: 1, setTargetAtTime() {} }, connect: (x: any) => x }),
+  createMediaElementSource: () => ({ connect: (x: any) => x }),
+};
+
+const sent: any[] = [];
+const events: string[] = [];
+const lines: { text: string; words?: unknown[] }[] = [];
+const S: any = new RecitationSession(
+  {
+    getToken: async () => ({ token: '', model: '' }),
+    getListenToken: async () => Promise.reject(new Error('none')),
+    mushaf,
+    switchRiwaya: async () => mushaf,
+    fromHafs: async () => null,
+    pastSessions: () => '',
+    tafsir: async () => ({}),
+    library: async () => ({}),
+    nextExamQuestion: async () => ({ n: 1, title: '', cue: '', question: '', expected: '', ayat: [] }),
+  },
+  new Proxy({} as any, {
+    get: (_, k) =>
+      k === 'onEvent' ? (e: string) => events.push(e) : k === 'onYou' ? (text: string, done: boolean, _m: unknown, words?: unknown[]) => done && lines.push({ text, words }) : () => {},
+  }),
+);
+S.ws = { readyState: 1, send: (x: string) => sent.push(JSON.parse(x)) };
+S.ready = true;
+S.outCtx = ctx;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let n = 0;
+async function call(name: string, args: Record<string, unknown>, said: string) {
+  S.you = said;
+  sent.length = 0;
+  S.handle({ toolCall: { functionCalls: [{ id: String(++n), name, args }] } });
+  for (let i = 0; i < 100 && !sent.some((m) => m.toolResponse); i++) await sleep(5);
+  S.you = '';
+  return sent.find((m) => m.toolResponse)?.toolResponse.functionResponses[0].response ?? {};
+}
+/** Wait until no playback runs (each lasts ~0.3–2 s here). */
+async function played(max = 15000) {
+  const t = Date.now();
+  await sleep(200);
+  while (S.mushafAudio && Date.now() - t < max) await sleep(50);
+  await sleep(100);
+}
+/** He reads these ayat (their text as the transcript), the stretch is cut and judged (said: the teacher's reply). */
+async function reads(s: number, from: number, to: number, said = '', drop = 0) {
+  let words = mushaf.quran.filter((x) => x.s === s && x.a >= from && x.a <= to).map((x) => x.c).join(' ').split(' ');
+  if (drop) words = [...words.slice(0, words.length - drop - 2), ...words.slice(-2)];
+  S.closing = true;
+  S.handle({ serverContent: { inputTranscription: { text: words.join(' ') + ' ' } } });
+  if (said) S.handle({ serverContent: { outputTranscription: { text: said } } });
+  S.handle({ serverContent: { generationComplete: true } });
+}
+
+let fails = 0;
+const check = (what: string, ok: boolean, detail = '') => {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}${detail ? '  — ' + detail : ''}`);
+  if (!ok) fails++;
+};
+const span = (s: number, a: number, b: number) => {
+  // the faked timings: ayah i (0-based) at 1000 i + 500 … 1000 i + 1500 ms; ayah 1 from 0
+  const ia = mushaf.quran.filter((x) => x.s === s).findIndex((x) => x.a === a);
+  const ib = mushaf.quran.filter((x) => x.s === s).findIndex((x) => x.a === b);
+  return `${a === 1 ? 0 : (1000 * ia + 500) / 1000}-${(1000 * ib + 1500) / 1000}`;
+};
+
+// 0. pure: the count and the range from his words
+{
+  const count = (s: number) => mushaf.surahs.find((x) => x.no === s)!.ayah_count;
+  const r1 = askedRange({ surah: 67, from_ayah: 1, to_ayah: 1 }, asked('حفظني ثلاث آيات ثلاث آيات من سورة الملك'), null, count);
+  check('«ثلاث آيات ثلاث آيات», model 1–1 → 1–3', r1.args.from_ayah === 1 && r1.args.to_ayah === 3, JSON.stringify(r1));
+  const r2 = askedRange({ surah: 26, from_ayah: 1, to_ayah: 2 }, asked('اتل ثلاث آيات من سورة الشعراء'), null, count);
+  check('«اتلُ ثلاث آيات», model 1–2 → 1–3 (Warsh count)', r2.args.to_ayah === 3);
+  const r3 = askedRange({ surah: 67, from_ayah: 7 }, asked('التالية'), { s: 67, from: 4, to: 6 }, count);
+  check('«التالية» after 4–6 → 7–9', r3.args.from_ayah === 7 && r3.args.to_ayah === 9, JSON.stringify(r3.args));
+  const r4 = askedRange({ surah: 67, from_ayah: 1, to_ayah: 3 }, asked('أقرئني ثلاث آيات خمس مرات'), null, count);
+  check('«خمس مرات» → times 5', r4.times === 5 && r4.args.to_ayah === 3);
+  const r5 = askedRange({ surah: 67, from_ayah: 15, to_ayah: 20 }, asked('اقرأ لي سورة الملك من الآية الخامسة عشرة إلى الآية العشرين'), null, count);
+  check('a named range is left alone', r5.args.from_ayah === 15 && r5.args.to_ayah === 20 && !r5.fixed.length);
+  const r6 = askedRange({ surah: 67, from_ayah: 29, to_ayah: 29 }, asked('شغل خمس آيات'), null, count);
+  check('…clamped to the surah (67 has 31 in Warsh)', r6.args.to_ayah === 31, JSON.stringify(r6));
+  const r7 = askedRange({ from_words: 'ولقد زينا السماء الدنيا' }, asked('أسمعني ثلاث آيات من قوله ولقد زينا السماء الدنيا'), null, count);
+  check('a phrase is left alone', !r7.fixed.length);
+}
+
+// 1. «أقرئني ثلاث آيات خمس مرات»: one call, five playbacks of 1–3
+let r = await call('play_recitation', { surah: 67, from_ayah: 1, to_ayah: 3 }, 'أقرئني ثلاث آيات من أول سورة الملك خمس مرات');
+check('×5: one call', /5 مرات متتالية/.test(r.result ?? ''), r.result ?? r.error);
+await sleep(200);
+const t5 = Date.now();
+while (plays.length < 5 && Date.now() - t5 < 20000) await sleep(100);
+await played();
+check('×5: five playbacks of 1–3', plays.length === 5 && plays.every((p) => p === span(67, 1, 3)), plays.join(' '));
+check('…logged', events.includes('mushaf again 5/5'), events.filter((e) => e.startsWith('mushaf')).join(' | '));
+check('…no lesson', !S.lesson);
+
+// 2. «التالية» after it: 4–6
+plays.length = 0;
+r = await call('play_recitation', { surah: 67, from_ayah: 4 }, 'التالية');
+await played();
+check('«التالية» → 4–6 once', plays.join() === span(67, 4, 6), plays.join(' '));
+
+// 3. the lesson
+plays.length = 0;
+events.length = 0;
+r = await call('play_recitation', { surah: 67, from_ayah: 1, to_ayah: 1 }, 'احفظني ثلاث ايات ثلاث آيات من سورة الملك.');
+check('lesson: the model asked 1–1, 1–3 plays', /الآيات 1–3/.test(r.result) && /درس تلقين/.test(r.result), r.result);
+await played();
+check('…one playback', plays.join() === span(67, 1, 3), plays.join(' '));
+const note = sent.map((m) => m.realtimeInput?.text ?? '').find((t) => /وهو يعيدها الآن/.test(t)) ?? S.noteOnReopen;
+check('…his turn: the teacher gets the step text', /وهو يعيدها الآن/.test(note) && /تَبَٰرَكَ/.test(note), note.slice(0, 120));
+check('…the tracker on 67:1', S.tracker.current()?.a === 1 && S.lesson?.waiting);
+plays.length = 0;
+await reads(67, 1, 2);
+await sleep(2500);
+check('half the step read: nothing plays', plays.length === 0);
+await reads(67, 3, 3);
+await sleep(2500);
+await played();
+check('the step read to its end, no «أعد»: 4–6 plays', plays.join() === span(67, 4, 6), plays.join(' ') + ' | ' + events.join(' | '));
+plays.length = 0;
+await reads(67, 4, 6, 'أعِد', 3);
+await sleep(2500);
+check('a «أعد» on the step: nothing plays', plays.length === 0, events.join(' | '));
+await reads(67, 4, 6);
+await sleep(2500);
+await played();
+check('then read right: 7–9 plays', plays.join() === span(67, 7, 9), plays.join(' '));
+// «يكفي» ends it
+S.closing = false;
+S.handle({ serverContent: { inputTranscription: { text: 'يكفي جزاك الله خيرا ' } } });
+check('«يكفي» ends the lesson', !S.lesson && events.some((e) => e.startsWith('lesson ended')));
+plays.length = 0;
+await reads(67, 7, 9);
+await sleep(2500);
+check('…and nothing plays after it', plays.length === 0);
+
+// 4. a lesson to the surah's end: 67 has 31 ayat in Warsh, steps of 3 from 29
+r = await call('play_recitation', { surah: 67, from_ayah: 29, to_ayah: 31, talqin: true }, 'حفظني آخر السورة');
+await played();
+plays.length = 0;
+await reads(67, 29, 31);
+await sleep(5000);
+check('the last step read: the lesson is done', !S.lesson && events.some((e) => e.startsWith('lesson done')) && plays.length === 0, events.slice(-3).join(' | '));
+
+// 5. a request is not written as recitation (tracker open at 26:1, «آيات» and «من» are in the text)
+{
+  S.tracker.setRange(mushaf.quran.filter((x) => x.s === 26 && x.a <= 6), false, mushaf.diffs);
+  S.closing = false;
+  S.youFrom = -1;
+  S.you = '';
+  S.handle({ serverContent: { inputTranscription: { text: 'اقرأ لي ثلاثة آيات من سورة الشعراء. ' } } });
+  lines.length = 0;
+  S.finishYou();
+  check('a request is his words, not the mushaf\'s', lines.length === 1 && !lines[0].words, JSON.stringify(lines[0]));
+}
+
+console.log(fails ? `${fails} FAILED` : 'all passed');
+process.exit(fails ? 1 : 0);
