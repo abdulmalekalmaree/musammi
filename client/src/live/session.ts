@@ -363,6 +363,7 @@ export class RecitationSession {
   private cutsUnheard = 0; // stretches sent since a word last came back
   private lastServerAt = 0; // the last message of any kind from Gemini
   private lastAliveAt = 0; // the last transcript (any text), generation end or tool call: the connection hears and answers
+  private deadDrops = 0; // reconnects for a deaf connection since it last answered
   private salatGain = 1;
   private salatRms = 0; // running RMS of his voiced frames in salat
   private youHits = 0; // tracker.hits.length when the stretch began: its own hits come after
@@ -1068,7 +1069,13 @@ export class RecitationSession {
         this.ws = null;
         this.ready = false;
         detach(old);
-        void this.reconnect(`no reply in ${quiet}s with voice (mic max=${this.micMax.toFixed(3)})`);
+        // the new connection gets its own window (the check stayed true and reconnected 5 times in 17 s, then ended the
+        // session: 11-09 campaign, w-qaz-024-035); resumed and still deaf, the next one starts a new context (the app's
+        // note tells it the place and the text)
+        this.cutsUnheard = 0;
+        this.lastAliveAt = Date.now();
+        if (++this.deadDrops >= 2) this.resumeHandle = null;
+        void this.reconnect(`no reply in ${quiet}s with voice (mic max=${this.micMax.toFixed(3)})${this.resumeHandle ? '' : ', new context'}`);
       }
       this.send({ realtimeInput: { activityEnd: {} } });
       this.closing = true;
@@ -1418,7 +1425,10 @@ export class RecitationSession {
   private handle(msg: any) {
     this.lastServerAt = Date.now();
     const sc0 = msg.serverContent;
-    if (sc0?.inputTranscription?.text?.trim() || sc0?.generationComplete || sc0?.turnComplete || msg.toolCall) this.lastAliveAt = Date.now();
+    if (sc0?.inputTranscription?.text?.trim() || sc0?.generationComplete || sc0?.turnComplete || msg.toolCall) {
+      this.lastAliveAt = Date.now();
+      this.deadDrops = 0;
+    }
     if (msg.sessionResumptionUpdate?.resumable && msg.sessionResumptionUpdate.newHandle) {
       this.resumeHandle = msg.sessionResumptionUpdate.newHandle;
     }

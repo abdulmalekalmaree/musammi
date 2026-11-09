@@ -148,7 +148,20 @@ function session(quran: any[], open?: [number, number], resume?: [number, number
     voice(3);
     s.handle({ voiceActivity: { type: 'ACTIVITY_END' } });
   }
-  check('only turn acks for voiced stretches: reconnected once 15 s passed (any unheard cut from the third)', why.length === 1 && /no reply in \d+s with voice/.test(why[0]) && s.cutsUnheard === 5, { why, cutsUnheard: s.cutsUnheard, ev: events.filter((e) => /unheard/.test(e)) });
+  check('only turn acks for voiced stretches: reconnected once 15 s passed (any unheard cut from the third)', why.length === 1 && /no reply in \d+s with voice/.test(why[0]), { why, ev: events.filter((e) => /unheard/.test(e)) });
+  // still deaf after the reconnect: not at the next cut (it reconnected 5 times in 17 s and ended the session), but after a
+  // window of its own, and then in a new context
+  s.resumeHandle = 'h';
+  s.ws = { readyState: 1, bufferedAmount: 0, send() {}, close() {} };
+  s.ready = true;
+  voice(3);
+  s.handle({ voiceActivity: { type: 'ACTIVITY_END' } });
+  check('…the next unheard cut does not reconnect again', why.length === 1, { why });
+  for (let i = 0; i < 8 && why.length < 2; i++) {
+    voice(3);
+    s.handle({ voiceActivity: { type: 'ACTIVITY_END' } });
+  }
+  check('…a second time after its own 15 s and three cuts, in a new context', why.length === 2 && s.resumeHandle === null && /new context/.test(why[1]), { why, handle: s.resumeHandle });
 }
 {
   // the same with junk transcripts coming back (his quiet voice): the connection hears, no reconnect
