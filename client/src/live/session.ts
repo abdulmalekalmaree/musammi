@@ -1095,7 +1095,8 @@ export class RecitationSession {
     if (this.praying) return redo ? (this.stretchWasRight() ? 'breath' : '') : this.noFath || !this.tracker.isNear(first) ? 'not a fath' : '';
     if (redo) return this.breathNotSlip() ? 'breath' : this.talkedLast ? 'talk' : '';
     // mushaf words at his place, unasked, while he recites: a fath he did not ask for (user 2026-11-06)
-    if (this.recitedLast && !this.fathPending && !this.afterTool && !this.exam && this.isQuoting(norm)) return 'unasked fath';
+    // and in a lesson, while he repeats the step (requests test 11-09: the teacher recited 24:4–5 over his turn)
+    if ((this.recitedLast || this.lesson?.waiting) && !this.fathPending && !this.afterTool && !this.exam && this.isQuoting(norm)) return 'unasked fath';
     return '';
   }
 

@@ -178,6 +178,11 @@ check('…one playback', plays.join() === span(67, 1, 3), plays.join(' '));
 const note = sent.map((m) => m.realtimeInput?.text ?? '').find((t) => /وهو يعيدها الآن/.test(t)) ?? S.noteOnReopen;
 check('…his turn: the teacher gets the step text', /وهو يعيدها الآن/.test(note) && /تَبَٰرَكَ/.test(note), note.slice(0, 120));
 check('…the tracker on 67:1', S.tracker.current()?.a === 1 && S.lesson?.waiting);
+S.closing = true;
+S.afterTool = false; // the tool's own answer came long ago
+S.handle({ serverContent: { outputTranscription: { text: 'تبارك الذي بيده الملك وهو' } } });
+S.handle({ serverContent: { generationComplete: true } });
+check('…the teacher reciting the step over his turn is muted', events.some((e) => e.startsWith('muted (unasked fath)')), events.slice(-2).join(' | '));
 plays.length = 0;
 await reads(67, 1, 2);
 await sleep(2500);
