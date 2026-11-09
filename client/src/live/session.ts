@@ -178,7 +178,9 @@ const STALLED_MS = 1000; // ...for this long (a burst of held audio passes throu
 // A socket that stays stalled is dead: 2026-11-02 20:11 one sat 150 s (every cut on the hard timer, no word back) until
 // Google's 1006, and the handle was refused by then. The audio queued on it is lost either way.
 const STALL_RECONNECT_MS = 15000;
-const DEAD_MIC = 0.05, DEAD_MS = 30_000; // see the unheard cuts: a dead connection is reconnected
+// see the unheard cuts: a dead connection is reconnected. Alive = a transcript or a generation, not any message: the
+// 11-09 campaign had a session acknowledge every turn (voiceActivity) and send nothing else for 37 s of recitation.
+const DEAD_MIC = 0.05, DEAD_MS = 15_000;
 const UNHEARD_CUTS = 4; // stretches cut and sent with no word back since: the mic is not reaching Google
 // His speech that Google wrote nothing of (a question, 2026-11-03 «لماذا أعيد؟», «هل من خطأ؟»): this much voice since
 // the last generation means the reply answers him, not nothing. A breath or the echo of «أعد» stays well under it.
@@ -359,6 +361,7 @@ export class RecitationSession {
   private voiceSinceGen = 0; // ms of his voice since the last generation (what Google wrote nothing of still counts)
   private cutsUnheard = 0; // stretches sent since a word last came back
   private lastServerAt = 0; // the last message of any kind from Gemini
+  private lastAliveAt = 0; // the last transcript (any text), generation end or tool call: the connection hears and answers
   private salatGain = 1;
   private salatRms = 0; // running RMS of his voiced frames in salat
   private youHits = 0; // tracker.hits.length when the stretch began: its own hits come after
@@ -1052,8 +1055,10 @@ export class RecitationSession {
       if (++this.cutsUnheard === UNHEARD_CUTS) this.ev.onEvent(`unheard: ${UNHEARD_CUTS} cuts, no word back (mic max=${this.micMax.toFixed(3)})`);
       // a connection that answers nothing at all, with his voice clearly there: dead on Google's side (2026-11-08 00:31:
       // five stretches, 50 s, no transcript, no generation, no close; the next session heard him at once)
-      if (this.cutsUnheard === UNHEARD_CUTS + 1 && !this.praying && this.micMax >= DEAD_MIC && this.lastServerAt && Date.now() - this.lastServerAt > DEAD_MS && this.ws && !this.reconnecting && !this.switching) {
-        const old = this.ws, quiet = Math.round((Date.now() - this.lastServerAt) / 1000);
+      // (checked at every such cut, not only the fifth: in ḥadr five cuts come within 15 s)
+      const alive = this.lastAliveAt || this.lastServerAt;
+      if (this.cutsUnheard > UNHEARD_CUTS && !this.praying && this.micMax >= DEAD_MIC && alive && Date.now() - alive > DEAD_MS && this.ws && !this.reconnecting && !this.switching) {
+        const old = this.ws, quiet = Math.round((Date.now() - alive) / 1000);
         this.ws = null;
         this.ready = false;
         detach(old);
@@ -1406,6 +1411,8 @@ export class RecitationSession {
   // ── server messages ────────────────────────────────────────────────────
   private handle(msg: any) {
     this.lastServerAt = Date.now();
+    const sc0 = msg.serverContent;
+    if (sc0?.inputTranscription?.text?.trim() || sc0?.generationComplete || sc0?.turnComplete || msg.toolCall) this.lastAliveAt = Date.now();
     if (msg.sessionResumptionUpdate?.resumable && msg.sessionResumptionUpdate.newHandle) {
       this.resumeHandle = msg.sessionResumptionUpdate.newHandle;
     }

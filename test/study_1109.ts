@@ -138,6 +138,32 @@ function session(quran: any[], open?: [number, number], resume?: [number, number
   check('26:1 re-read after a resume at 26:2: recitation pauses kept', s.reciting === true && s.tracker.position()?.ayah.a === 2, { reciting: s.reciting });
 }
 {
+  // a connection that acknowledges every turn and sends nothing else (11-09 campaign, 37 s): reconnected
+  const { s, events, voice, hear } = session(warsh, undefined, [2, 1]);
+  const why: string[] = [];
+  s.reconnect = (w: string) => why.push(w);
+  voice(4);
+  hear(words(warsh, 2, 1).join(' '));
+  for (let i = 0; i < 7 && !why.length; i++) {
+    voice(3);
+    s.handle({ voiceActivity: { type: 'ACTIVITY_END' } });
+  }
+  check('only turn acks for 6 voiced stretches, over 15 s: reconnected', why.length === 1 && /no reply in \d+s with voice/.test(why[0]), { why, ev: events.filter((e) => /unheard/.test(e)) });
+}
+{
+  // the same with junk transcripts coming back (his quiet voice): the connection hears, no reconnect
+  const { s, voice, hear } = session(warsh, undefined, [2, 1]);
+  const why: string[] = [];
+  s.reconnect = (w: string) => why.push(w);
+  voice(4);
+  hear(words(warsh, 2, 1).join(' '));
+  for (let i = 0; i < 8; i++) {
+    voice(3);
+    hear(['troisième', 'posible', 'ही', 'mi'][i % 4]);
+  }
+  check('junk transcripts for 8 stretches: no reconnect (alive, the «unheard» ring instead)', why.length === 0 && s.cutsUnheard >= 5, { why, cutsUnheard: s.cutsUnheard });
+}
+{
   // resumed: the first stretch is recitation (short pauses), not talk
   const { s } = session(warsh, undefined, [36, 1]);
   check('a resume starts in recitation mode', s.reciting === true, { reciting: s.reciting });
