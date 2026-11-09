@@ -167,5 +167,26 @@ function session(quran: any[], open?: [number, number], resume?: [number, number
   hear('A');
   check('«posible», «A»: nothing followed', s.tracker.hits.length === 0, { hits: s.tracker.hits.length });
 }
+{
+  // 11-08 23:04: his request, resumed at 26:2 in the mushaf mode: not followed, not written, his place kept
+  const { s, hear, lines } = session(warsh, undefined, [26, 2]);
+  const written: string[] = [];
+  s.ev.onWords = (ws: any[]) => written.push(...ws.map((w) => `${w.id}:${w.k}`));
+  hear('اقرا ثلاث ايات من سورة الشعراء.');
+  s.finishYou();
+  const p = s.tracker.position();
+  check('«اقرأ ثلاث آيات من سورة الشعراء»: his place stays 26:2', p?.ayah.a === 2 && p.word === 0 && s.tracker.hits.length === 0, { pos: p && `${p.ayah.a}:${p.word}`, hits: s.tracker.hits.length });
+  check('…nothing written on the page, and his line is talk', written.length === 0 && !lines[0]?.w, { written, line: lines[0] });
+  hear(words(warsh, 26, 2).join(' '));
+  const q = s.tracker.position();
+  check('…then 26:2 recited is followed', q?.ayah.a === 3 && q.word === 0, { pos: q && `${q.ayah.a}:${q.word}` });
+}
+{
+  // «اقرأ» is the mushaf's too: 96:1 recited is followed as before
+  const { s, hear } = session(warsh, [96, 1]);
+  hear('اقرأ باسم ربك الذي خلق');
+  const p = s.tracker.position();
+  check('96:1 «اقرأ باسم ربك الذي خلق» recited: followed', p?.ayah.a === 2 && p.word === 0, { pos: p && `${p.ayah.a}:${p.word}` });
+}
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);

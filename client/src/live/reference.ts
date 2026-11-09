@@ -593,6 +593,19 @@ export class PositionTracker {
     return { seen: this.seen, exact: this.exact, jumps: this.jumps, matched: this.matched, hafs: this.hafs, odd: this.odd };
   }
 
+  /** The whole state, to take a chunk back (his talk matched a word or two here and there: «اقرأ لي ثلاث آيات من
+   *  سورة الشعراء» moved him to 26:3, 11-08 23:04). */
+  save() {
+    const { ptr, pending, reached, matched, seen, exact, jumps, hafs, odd, slipFrom, slipTo, onTrack, skipped } = this;
+    return { ptr, pending, reached, matched, seen, exact, jumps, hafs, odd, slipFrom, slipTo, onTrack, skipped, hits: this.hits.length, ayat: this.ayat };
+  }
+
+  restore(s: ReturnType<PositionTracker['save']>) {
+    if (s.ayat !== this.ayat) return; // the range changed meanwhile: nothing to take back here
+    Object.assign(this, { ptr: s.ptr, pending: s.pending, reached: s.reached, matched: s.matched, seen: s.seen, exact: s.exact, jumps: s.jumps, hafs: s.hafs, odd: s.odd, slipFrom: s.slipFrom, slipTo: s.slipTo, onTrack: s.onTrack, skipped: s.skipped });
+    this.hits.length = Math.min(this.hits.length, s.hits);
+  }
+
   /** Since the mark: 3+ words heard and every one of them followed at the place, in order (going back over words read
    *  is a repeat, no mistake), none left out between them, none in its Hafs form at a farsh word, none changed beyond
    *  the transcription's own kind of error (noiseLike: «ينزل» for «ننزل» is; «بالتي» for «بالذي» is not); at an ayah end

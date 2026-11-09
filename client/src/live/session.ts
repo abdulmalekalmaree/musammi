@@ -133,6 +133,10 @@ const STANDING = /كل مره|دائما|وهكذا/;
 // Words of talk, not of the mushaf, in his stretch («هل أخطأت؟», «ماذا أعيد؟», «صحيح»: each got «أعد» on 2026-11-05/06).
 // Only with a stretch that hardly reads at his place: «لا» and «أنا» are in the Quran too.
 const TALK = /(^| )(هل|ماذا|لماذا|كيف|صحيح|طيب|يا شيخ|اعيد|الخطا|انا|قلت|نعم|اسف|عفوا|شكرا)( |$)/; // a request that holds for the requests after it («…تضيف ثلاث آيات أخرى… وهكذا», 2026-11-03 16:04)
+// A request or an announcement: words to the teacher, not recitation, though «اقرأ», «سورة», «آيات», «من» are the mushaf's
+// too (11-08 23:04: «اقرأ لي ثلاث آيات من سورة الشعراء» moved the tracker to 26:3 and was written as half-red recitation)
+const REQUEST = /(^| )(اقرا|اتل|اتلو|هات|شغل|اسمعني|سمعني|قرا لي|قرا ليا|ساقرا|سنقرا|نقرا|حفظني|اقرئني|لقني|سوره|مرات|التاليه|المواليه|فضلك)( |$)/;
+const isTalk = (said: string) => TALK.test(said) || REQUEST.test(said);
 const QUICK_TOOLS = new Set(['open_mushaf', 'show_ayah', 'set_riwaya', 'prayer_mode', 'play_recitation', 'set_option', 'play_reciter', 'session_review']);
 // Settings the reciter changes by voice (set_option): kept here for the session, by the app when saved.
 export type OptionName = 'reciter' | 'text' | 'voice' | 'ayat_per_play' | 'screen';
@@ -1274,7 +1278,7 @@ export class RecitationSession {
       const heard = this.heardOf(this.you);
       const matched = this.tracker.matched - this.youMatched;
       this.recitedLast = heard >= 2 && matched >= heard * 0.6;
-      this.talkedLast = heard >= 1 && TALK.test(plain(this.you)) && matched < heard * 0.5;
+      this.talkedLast = heard >= 1 && isTalk(plain(this.you)) && matched < heard * 0.5;
       const words = this.youLine(heard);
       this.ev.onYou(this.you.trim(), true, this.youInMushaf(), words); // trimmed: App's already-shown check missed the untrimmed text, lines twice
       if (words) this.ev.onVerdict?.(words.some((w) => !w.ok) || matched < heard * 0.8 ? 'doubt' : 'right');
@@ -1428,9 +1432,16 @@ export class RecitationSession {
         if (open) this.youOpening = `${this.youOpening} ${open.text}`.trim();
         const ayahWords = open ? open.rest : t;
         const m0 = this.tracker.matched;
-        const moved = ayahWords.trim() ? this.tracker.feed(ayahWords + ' ') : false;
-        this.reveal(moved);
         const chunkWords = plain(t).split(/\s+/).filter((w) => w.length >= 2).length;
+        const before = this.tracker.save();
+        let moved = ayahWords.trim() ? this.tracker.feed(ayahWords + ' ') : false;
+        // talk or a request that matched a word or two of the mushaf here and there: taken back, not his place
+        const asked = isTalk(plain(t)) && this.tracker.matched - m0 < chunkWords * 0.6;
+        if (asked && moved) {
+          this.tracker.restore(before);
+          moved = false;
+        }
+        this.reveal(moved);
         this.heardWords += chunkWords;
         const got = Math.max(0, this.tracker.matched - m0);
         this.skipWords = got;
@@ -1449,7 +1460,7 @@ export class RecitationSession {
           else if (t.trim().split(/\s+/).length >= 2) this.reciting = false;
           // in salat, or before his place is confirmed (he reads far from where the range was opened), or with no
           // place at all (02:43: no resume, three right stretches of 19:49–50, nothing placed)
-          if (ayahWords.trim() && (this.praying || (!this.exam && (!this.tracker.ayat.length || this.tracker.matched < 6)))) this.findPlace(ayahWords);
+          if (ayahWords.trim() && !asked && (this.praying || (!this.exam && (!this.tracker.ayat.length || this.tracker.matched < 6)))) this.findPlace(ayahWords);
         }
         if (this.exam && ayahWords.trim()) this.examElsewhere(ayahWords); // common words may move the tracker a little: judge the stretch
         if (this.tracker.skipped) this.reportSkip(this.tracker.skipped);
