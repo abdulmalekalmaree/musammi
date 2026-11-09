@@ -202,7 +202,17 @@ async function open(mode?: 'mushaf'): Promise<Ctx> {
     {
       get: (_, k) => {
         if (k === 'onEvent') return (e: string) => (ctx.events.push({ e, at: Date.now() }), log('ev ' + e), mark());
-        if (k === 'onTeacher') return (t: string) => (ctx.teacher.push({ text: t, at: Date.now() }), log('TEACHER «' + t + '»'), mark());
+        if (k === 'onTeacher')
+          return (t: string) => {
+            ctx.teacher.push({ text: t, at: Date.now() });
+            log('TEACHER «' + t + '»');
+            mark();
+            // a reciter stops at «أعد» (he will read again from the step's start)
+            if (/^أعِد|^أعد/.test(t.trim()) && ctx.queue.length) {
+              ctx.queue = [];
+              log('STOPPED at «أعد»');
+            }
+          };
         if (k === 'onYou') return (t: string, done: boolean, _m?: string, w?: { t: string; ok: boolean }[]) => done && (ctx.you.push({ text: t, at: Date.now() }), log(`YOU «${t}»${w ? ' [' + w.map((x) => x.t + (x.ok ? '' : '✗')).join(' ') + ']' : ''}`), mark());
         if (k === 'onSpeaking') return (on: boolean) => ((ctx.speaking = on), mark());
         if (k === 'onMushafAudio') return (l: string | null) => ((curLabel = l ?? curLabel), mark());
