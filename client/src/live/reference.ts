@@ -196,6 +196,24 @@ const FADED = new Set('نهاوي'); // a last letter it loses at a stop («يج
  *  dropped or added, a faded last letter. Not a letter changed inside the word («بالتي» for «بالذي»), nor a long vowel
  *  changed or moved (the pattern slips of the mutashabihat: «الغفار» for «الغفور», «قادر» for «قدير»), nor «و» / «ف»
  *  added or dropped at its head («وقال» for «قال»), nor a suffix letter («ربكم» for «ربك»). */
+/** Letters spelled one by one are one word: Google writes a surah's opening letters apart («ط س م»: his 11-08 23:02
+ *  audio, nothing followed, and «أعد» on 26:1 read right). Only the muqatta'at are spelled letters in the mushaf. */
+export function joinLetters(text: string): string {
+  const out: string[] = [];
+  let run = '';
+  for (const w of text.split(' ')) {
+    if (w.length === 1 && /[ء-ي]/.test(w)) {
+      run += w;
+      continue;
+    }
+    if (run) out.push(run);
+    run = '';
+    out.push(w);
+  }
+  if (run) out.push(run);
+  return out.join(' ');
+}
+
 export function noiseLike(heard: string, own: string): boolean {
   const a = heard, b = own;
   const m = a.length, n = b.length;
@@ -493,10 +511,10 @@ export class PositionTracker {
     // Only consume complete words (a chunk may end mid-word).
     const lastSpace = this.pending.lastIndexOf(' ');
     if (lastSpace < 0) return false;
-    const done = this.numbersAsWords(this.pending.slice(0, lastSpace));
+    const done = joinLetters(normalizeTranscript(this.numbersAsWords(this.pending.slice(0, lastSpace))));
     this.pending = this.pending.slice(lastSpace + 1);
     const before = this.ptr;
-    this.placeStretch(normalizeTranscript(done).split(' ').filter((w) => w.length >= 2));
+    this.placeStretch(done.split(' ').filter((w) => w.length >= 2));
     if (this.ptr !== before) {
       this.jumps++;
       this.reached = Math.max(this.reached, this.ptr);
@@ -506,7 +524,7 @@ export class PositionTracker {
     }
     let words = 0, inOrder = 0;
     const sure = this.matched >= 6, h0 = this.hits.length; // (placeStretch's rule: no skip before the place is confirmed)
-    for (const w of normalizeTranscript(done).split(' ')) {
+    for (const w of done.split(' ')) {
       if (!w || w.length < 2) continue;
       this.seen++;
       words++;
@@ -618,7 +636,7 @@ export class PositionTracker {
   }
 
   mark() {
-    return { seen: this.seen, exact: this.exact, jumps: this.jumps, matched: this.matched, hafs: this.hafs, odd: this.odd };
+    return { seen: this.seen, exact: this.exact, jumps: this.jumps, matched: this.matched, hafs: this.hafs, odd: this.odd, at: this.ptr };
   }
 
   /** The whole state, to take a chunk back (his talk matched a word or two here and there: «اقرأ لي ثلاث آيات من
@@ -652,9 +670,19 @@ export class PositionTracker {
   /** Since the mark: one or two words, each exactly the mushaf's next at his place (going back to read them again is no
    *  jump), none in its Hafs form, stopped inside an ayah: he paused after a word or two and goes on. A «أعد» on that is
    *  the model taking an unfinished phrase for a wrong one (11-09 campaign: «طسم» alone, resumed at 26:2). */
-  shortRight(m: { seen: number; exact: number; jumps: number; hafs?: number }): boolean {
+  shortRight(m: { seen: number; exact: number; jumps: number; hafs?: number; at?: number }): boolean {
     const seen = this.seen - m.seen;
-    return seen >= 1 && seen <= 2 && this.exact - m.exact === seen && this.jumps === m.jumps && this.hafs === (m.hafs ?? 0) && this.onTrack && this.midAyah();
+    return seen >= 1 && seen <= 2 && this.exact - m.exact === seen && this.jumps === m.jumps && this.hafs === (m.hafs ?? 0) && this.onTrack &&
+      (this.midAyah() || this.wholeAyah(m.at));
+  }
+
+  /** The words since `at` are one whole ayah, its first word to its last: a short ayah read as printed («طسم», «يس»,
+   *  «والقرآن الحكيم»; his 11-08 23:00 and 23:02 sessions and the 11-09 campaign: «أعد» on each). */
+  private wholeAyah(at?: number): boolean {
+    if (at === undefined || at >= this.ptr || this.ptr > this.words.length) return false;
+    const idx = this.words[at].idx;
+    return this.words[this.ptr - 1].idx === idx && (at === 0 || this.words[at - 1].idx !== idx) &&
+      (this.ptr === this.words.length || this.words[this.ptr].idx !== idx);
   }
 
   readRight(m: { seen: number; exact: number; jumps: number }): boolean {

@@ -75,6 +75,20 @@ r = reply('أعِد', 'ننزل', { open: [26, 1], at: [26, 3, 1] });
 check('one word that is not the next one (a word skipped before it): played', r.played && !r.muted, r);
 r = reply('أعِد', 'خاضعين', { open: [26, 1], at: [26, 3, 9] });
 check('one exact word ending the ayah: played (the stop is no breath inside it)', r.played && !r.muted, r);
+// a whole short ayah read as printed (his 11-08 23:00 / 23:02 sessions: «أعد» on «طسم» and on 26:1–2 read right)
+r = reply('أعِد', 'طسم', { open: [26, 1], at: [26, 1, 0] });
+check('«طسم» read whole at 26:1: not played (short)', !r.played && r.muted.startsWith('muted (short)'), r);
+r = reply('أعِد', 'ط س م', { open: [26, 1], at: [26, 1, 0] });
+check('«ط س م» (Google spells the letters): followed as «طسم», not played', !r.played && r.muted.startsWith('muted (short)'), r);
+const jibal = quran.find((x) => x.s === 78 && n(x.c).startsWith('والجبال')).a; // 78:7 in both counts
+r = reply('أعِد', 'والجبال أوتادا', { open: [78, 1], at: [78, jibal, 0] });
+check('«والجبال أوتادا» read whole: not played (short)', !r.played && r.muted.startsWith('muted (short)'), r);
+r = reply('أعِد', 'طه', { open: [26, 1], at: [26, 1, 0] });
+check('«طه» where 26:1 «طسم» is due: played', r.played && !r.muted, r);
+r = reply('أعِد', 'والجبال أوتارا', { open: [78, 1], at: [78, jibal, 0] });
+check('«والجبال أوتارا» for «والجبال أوتادا»: played', r.played && !r.muted, r);
+r = reply('أعِد', 'يس', { open: [36, 1], at: [36, 1, 0] });
+check('«يس» alone (Warsh: one ayah with «والقرءان الحكيم»), stopped inside it: not played (short)', !r.played && r.muted.startsWith('muted (short)'), r);
 // the transcription's kind of difference, and a slip's
 const cases: [string, string, boolean][] = [
   ['ينزل', 'ننزل', true], ['اانتم', 'ءانتم', true], ['يجارون', 'يجرون', true], ['نحيي', 'لنحيي', true], ['كتاب', 'الكتاب', true],
