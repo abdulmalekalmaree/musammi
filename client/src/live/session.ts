@@ -232,7 +232,11 @@ const STALL_RECONNECT_MS = 15000;
 // The stretches counted are those cut since it last answered: on 11-10 12:41 it was called deaf 16 s after a tool call
 // and two generation ends, on the first stretch cut since (two unwritten ones before them were still counted, and a
 // recording had played in between with the mic kept from it). It is the one time the check fired in a saved session.
-const DEAD_MIC = 0.05, DEAD_MS = 15_000, DEAD_CUTS = 3;
+// And twice at most since it last answered, the second time in a new context: if that one is silent too it is not
+// the connection. A voice Google writes nothing of, with a teacher that has nothing to say, looks the same (runs of
+// stretches with no generation end are common in the saved sessions: 39 of over a minute), and a reconnect every
+// 15 s would end the session at the fifth as «dropping again and again». The «unheard» ring is what tells him then.
+const DEAD_MIC = 0.05, DEAD_MS = 15_000, DEAD_CUTS = 3, DEAD_TRIES = 2;
 const FIRST_TALK_MS = 6000;
 const UNHEARD_CUTS = 4; // stretches cut and sent with no word back since: the mic is not reaching Google
 // His speech that Google wrote nothing of (a question, 2026-11-03 «لماذا أعيد؟», «هل من خطأ؟»): this much voice since
@@ -1436,8 +1440,12 @@ export class RecitationSession {
       // connection was called deaf in the second it came up — live on the 11-10 build: «reconnected … in 1.6s», then
       // «reconnect: no reply in 54s with voice»)
       const alive = Math.max(this.lastAliveAt || this.lastServerAt, this.connectedAt);
-      if (++this.cutsSinceAlive >= DEAD_CUTS && this.cutsUnheard >= DEAD_CUTS && !this.praying && this.micMax >= DEAD_MIC && alive && Date.now() - alive > DEAD_MS && this.ws && !this.reconnecting && !this.switching) {
-        const old = this.ws, quiet = Math.round((Date.now() - alive) / 1000);
+      const deaf = ++this.cutsSinceAlive >= DEAD_CUTS && this.cutsUnheard >= DEAD_CUTS && !this.praying && this.micMax >= DEAD_MIC && alive && Date.now() - alive > DEAD_MS && this.ws && !this.reconnecting && !this.switching;
+      if (deaf && this.deadDrops === DEAD_TRIES) {
+        this.deadDrops++; // (said once; an answer starts the count again)
+        this.ev.onEvent(`no reply in ${Math.round((Date.now() - alive) / 1000)}s after ${DEAD_TRIES} reconnects: not the connection, no more of them`);
+      } else if (deaf && this.deadDrops < DEAD_TRIES) {
+        const old = this.ws!, quiet = Math.round((Date.now() - alive) / 1000);
         this.ws = null;
         this.ready = false;
         detach(old);
@@ -1446,7 +1454,7 @@ export class RecitationSession {
         // note tells it the place and the text)
         this.cutsUnheard = this.cutsSinceAlive = 0;
         this.lastAliveAt = Date.now();
-        if (++this.deadDrops >= 2) this.resumeHandle = null;
+        if (++this.deadDrops >= DEAD_TRIES) this.resumeHandle = null;
         void this.reconnect(`no reply in ${quiet}s with voice (mic max=${this.micMax.toFixed(3)})${this.resumeHandle ? '' : ', new context'}`);
       }
       this.send({ realtimeInput: { activityEnd: {} } });

@@ -7,7 +7,8 @@
 //   for a phone's hidden page, which has no network). A desktop tab in the background runs: mic, timers and network.
 //   After 600 s hidden it ended the session; the mic was held all that time and the screen said «لحظة، أستأنف الجلسة…».
 // What holds now, each checked below with a fake clock, a fake socket and a fake page:
-//  1. the deaf check counts only stretches cut since the connection last answered;
+//  1. the deaf check counts only stretches cut since the connection last answered, on that connection, and reconnects
+//     twice at most (the second time in a new context) while nothing answers;
 //  2. a drop on a hidden page is reconnected at once when the network is there (desktop);
 //  3. where it is not (a phone's hidden page: «Failed to fetch»), the tries go on, bounded: the quick ones for a minute,
 //     then one every 30 s, and at once when the page is shown again;
@@ -303,6 +304,27 @@ await run('1b. a new connection has its own deaf-check window (live on the 11-10
   await mic(s, 4000, tone); // reconnected (the try at 31 s); his next stretch…
   await mic(s, 500); // …is cut before anything could answer it
   check('reconnected once, and the first stretch cut on the new connection does not call it deaf', m.events(/^reconnected/).length === 1 && m.events(/^reconnect: no reply/).length === 0 && up(s), m.events(/^reconnect/).slice(-3));
+});
+
+await run('1c. a voice nothing is written of and a teacher with nothing to say: two reconnects, not a session ended', async () => {
+  const m = make();
+  const { s } = m;
+  const links: string[] = [];
+  s.ev.onLink = (l: string) => links.push(l);
+  await begin(m);
+  net.text = wordsOf(26, 69).join(' ');
+  await stretch(s, 3000);
+  await advance(1500);
+  net.answer = 'ack'; // from here every turn is acknowledged and nothing else comes back
+  await recite(s, 120_000, () => s.stopped); // (under the idle rule's three minutes, which ends such a session anyway)
+  const deaf = m.events(/^reconnect: no reply/);
+  check('reconnected twice, the second time in a new context, and no third time', deaf.length === 2 && /new context/.test(deaf[1]) && !/new context/.test(deaf[0]) && m.events(/^no reply in \d+s after 2 reconnects/).length === 1, { deaf, said: m.events(/^no reply in/) });
+  check('…the session goes on (it ended at the fifth as «dropping again and again») and the ring says «unheard»', !s.stopped && up(s) && !m.states.some((x) => x.startsWith('closed')) && links.at(-1) === 'unheard', { stopped: s.stopped, states: m.states.slice(-2), link: links.at(-1) });
+  net.answer = 'words';
+  await recite(s, 10_000);
+  net.answer = 'ack';
+  await recite(s, 60_000, () => m.events(/^reconnect: no reply/).length > 2);
+  check('…and once it has answered again, the count starts anew', m.events(/^reconnect: no reply/).length === 3 && !/new context/.test(m.events(/^reconnect: no reply/)[2]), m.events(/^reconnect: no reply/).slice(-1));
 });
 
 // ── 2. a drop on a hidden page that runs (a desktop tab in the background) ──
