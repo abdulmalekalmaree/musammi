@@ -2442,7 +2442,13 @@ export class RecitationSession {
           const want = asked(said);
           // «الآية التي تشبهها في سورة طه»: the counterpart of the ayah he is at, from the mushaf's words (similar.ts),
           // whatever ayah the model named (11-09 23:09: Taha 72, 73, 71 in Hafs's count, three sessions in a row)
-          const twin = !run && (want.similar || args.similar === true || String(args.similar) === 'true') ? this.counterpart(args) : null;
+          let twin = !run && (want.similar || args.similar === true || String(args.similar) === 'true') ? this.counterpart(args) : null;
+          // «الآية في سورة طه التي فيها قالوا لا ضير»: words of another surah quoted for the surah he names (they are not
+          // in it): its counterpart there too (23:10: the app played 26:50 itself, «ليست حيث قيل»)
+          if (!twin && !run && this.quotedFromElsewhere(args)) {
+            const c = this.counterpart(args);
+            if (c.at) twin = c;
+          }
           if (twin?.at) {
             for (const k of ['to_ayah', 'from_words', 'to_words', 'from_word', 'start_at']) delete args[k];
             args.surah = twin.at.s;
@@ -2514,6 +2520,15 @@ export class RecitationSession {
       this.afterTool = false;
       this.reopen();
     }, this.toolWaitMs);
+  }
+
+  /** The words passed are not in the surah named with them, and are in another. */
+  private quotedFromElsewhere(args: any): boolean {
+    const m = this.deps.mushaf;
+    const phrase = String(args.from_words ?? '').trim();
+    const target = Number(args.surah) || 0;
+    if (!phrase || !target || Number(args.from_ayah)) return false;
+    return !findPhrase(m.quran, m.diffs, phrase, { surah: target }).length && bestHits(findPhrase(m.quran, m.diffs, phrase)).some((h) => h.ayah.s !== target);
   }
 
   /** «الآية التي تشبهها في سورة طه»: the ayah of the surah he named (args.surah; none, or his own: anywhere else) that

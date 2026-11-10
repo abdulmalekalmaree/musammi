@@ -330,6 +330,16 @@ function session(at: [number, number, number?]) {
   u.read(3, 'هاتِ نظيرتها');
   await u.s.onTools([{ id: '2', name: 'play_recitation', args: { surah: 20, similar: true } }]);
   check('inside 26:51, similar=true → Taha 72', u.played.length === 1 && / طه 72$/.test(u.played[0].replace(/\s+«.*$/, '')), u.played);
+  // 23:10:19: «اقرأ الآية في سورة طه التي فيها قالوا لا ضير»: the model passes the words with surah 20; they are 26:50's
+  const v = session([26, 50, 5]);
+  v.read(4, 'اقرأ الآيات في سورة طه التي فيها قالوا لا ضير.');
+  await v.s.onTools([{ id: '3', name: 'play_recitation', args: { surah: 20, from_words: 'قالوا لا ضير' } }]);
+  check('words of al-Shuʿaraʾ quoted for Taha → Taha 71, not 26:50 itself', v.played.length === 1 && / طه 71$/.test(v.played[0].replace(/\s+«.*$/, '')), v.played);
+  // words that are in the surah named: played from there, as before
+  const x = session([26, 50, 5]);
+  x.read(4, 'اقرأ من قوله قالوا لن نؤثرك في سورة طه');
+  await x.s.onTools([{ id: '4', name: 'play_recitation', args: { surah: 20, from_words: 'قالوا لن نؤثرك' } }]);
+  check('words that are in the surah named play from there', x.played.length === 1 && /طه 71/.test(x.played[0]) && !x.events.some((e) => e.startsWith('similar')), x.played);
 }
 {
   // 23:14 at 56–60 s (and its replay): after «أعد» at 26:64, «فأتبعوهم مشرقين» (26:60, two words) → «أعد» again

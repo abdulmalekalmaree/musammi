@@ -244,12 +244,15 @@ export const App: React.FC = () => {
 
   useEffect(() => () => session.current?.stop(), []);
 
-  // a page left open across a deploy runs old code (update.ts): back after 5 min away with no session, it reloads
+  // a page left open across a deploy runs old code (update.ts): shown again with no session, it reloads onto a newer
+  // build (checked once a minute at most; it was only after 5 min away, and a page he came back to sooner, or never
+  // left, kept its old code against the server's new prompt: the two 11-09 sessions before 22:52)
   useEffect(() => {
-    let hiddenAt = 0;
+    let checkedAt = Date.now();
     const onVis = () => {
-      if (document.hidden) hiddenAt = Date.now();
-      else if (hiddenAt && Date.now() - hiddenAt > 5 * 60_000 && !session.current) reloadIfStale(() => !session.current);
+      if (document.hidden || session.current || Date.now() - checkedAt < 60_000) return;
+      checkedAt = Date.now();
+      reloadIfStale(() => !session.current);
     };
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
