@@ -10,6 +10,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { cleanSpoken, RecitationSession, type MushafData } from '../client/src/live/session.ts';
 import { askedRange, asked } from '../client/src/live/requests.ts';
+import { normalizeTranscript } from '../client/src/utils/arabic.ts';
 
 const R = 'client/public/riwayat/warsh/';
 const j = (f: string) => JSON.parse(readFileSync(R + f, 'utf8'));
@@ -242,6 +243,40 @@ await sleep(2500);
 await played();
 check('…he reads 6 again from its start: 7–9 plays', plays.join() === span(78, 7, 9), plays.join(' ') + ' | ' + events.slice(-14).join(' | '));
 S.endLesson('test');
+
+// 3d. user 2026-11-09 (C's question 5: «يوقف»): words of the step left out and no «أعد»: the step is held until he
+// reads them, the teacher told which; read again, the next step plays
+{
+  plays.length = 0;
+  r = await call('play_recitation', { surah: 78, from_ayah: 1, to_ayah: 3 }, 'حفظني سورة النبأ ثلاث آيات في كل مرة');
+  await played();
+  plays.length = 0;
+  sent.length = 0;
+  S.noteOnReopen = '';
+  await reads(78, 1, 3, '', 2); // «الذي هم» of 78:3 left out, the teacher silent
+  await sleep(5000);
+  const told = [...sent.map((m) => m.realtimeInput?.text ?? ''), S.noteOnReopen].find((t) => /لم يُكتب مما أعاده/.test(t)) ?? '';
+  check('78: two words of 1–3 left out, no «أعد»: held, nothing plays', plays.length === 0 && events.some((e) => e.startsWith('lesson: held 78:1–3 (1/3)')), plays.join(' ') + ' | ' + events.slice(-4).join(' | '));
+  check('…the teacher told which words', /الذي هم/.test(normalizeTranscript(told)), told.slice(0, 120));
+  S.finishYou(); // the stretch is cut: his line is written
+  check('…his line shows them in doubt', lines.some((l) => l.words?.some((w: any) => !w.ok && normalizeTranscript(w.t) === 'الذي')), JSON.stringify(lines.slice(-2).map((l) => l.words?.filter((w: any) => !w.ok))));
+  await reads(78, 3, 3);
+  await sleep(2500);
+  await played();
+  check('…he reads 78:3 again whole: 4–6 plays', plays.join() === span(78, 4, 6), plays.join(' ') + ' | ' + events.slice(-6).join(' | '));
+  S.endLesson('test');
+  // the transcript never writes the words: after three held readings the step goes on
+  r = await call('play_recitation', { surah: 78, from_ayah: 1, to_ayah: 3 }, 'حفظني سورة النبأ ثلاث آيات في كل مرة');
+  await played();
+  plays.length = 0;
+  for (let i = 0; i < 4 && !plays.length; i++) {
+    await reads(78, i ? 3 : 1, 3, '', 2);
+    await sleep(i ? 2500 : 5000);
+    await played();
+  }
+  check('…three readings held, the fourth goes on', plays.join() === span(78, 4, 6) && events.some((e) => e.startsWith('lesson: held 78:1–3 (3/3)')), plays.join(' ') + ' | ' + events.filter((e) => e.startsWith('lesson')).slice(-5).join(' | '));
+  S.endLesson('test');
+}
 
 // 3a. «من أول الصفحة»: the page he has open (mushaf mode), from its first ayah to its last
 {

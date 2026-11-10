@@ -53,6 +53,8 @@ export interface ShownCard {
 export interface YouWord {
   t: string;
   ok: boolean;
+  at?: number; // its place in the mushaf (ayah id × 1000 + printed word; 999: the ayah's number): a repeat rewrites it
+  d?: [number, number][]; // heard in Hafs's form: the letters of t that differ, marked in place (user 2026-11-09)
 }
 // What the tracker makes of the stretch as it goes: every word followed; a word not followed (a doubt, not a verdict: the
 // transcription errs too); nothing followed (talk); the «أعد» played on it.
@@ -146,7 +148,8 @@ const isTalk = (said: string) => TALK.test(said) || REQUEST.test(said) || ASKING
 // A lesson (talqin in steps): the gap between two playbacks of «خمس مرات», and how long after his last words the next
 // step may start (he may still be finishing the step; the teacher's «أعد» may still come).
 const REPEAT_GAP_MS = 1500;
-const LESSON_NEXT_MS = 1800; // a request that holds for the requests after it («…تضيف ثلاث آيات أخرى… وهكذا», 2026-11-03 16:04)
+const LESSON_NEXT_MS = 1800;
+const LESSON_HOLDS = 3; // readings of a step held for words not followed before it goes on anyway // a request that holds for the requests after it («…تضيف ثلاث آيات أخرى… وهكذا», 2026-11-03 16:04)
 const QUICK_TOOLS = new Set(['open_mushaf', 'show_ayah', 'set_riwaya', 'prayer_mode', 'play_recitation', 'set_option', 'play_reciter', 'session_review']);
 // Settings the reciter changes by voice (set_option): kept here for the session, by the app when saved.
 export type OptionName = 'reciter' | 'text' | 'voice' | 'ayat_per_play' | 'screen';
@@ -209,6 +212,7 @@ const SALAT_MAX_GAIN = 8;
 const TAPE_S = 120;
 const TAPE_BEFORE = 1600 * 3; // 300 ms before the first voiced frame of a stretch
 const JUDGED_MAX_S = 30;
+const GAP_SHOWN = 4; // words left out at a stretch's start, after the last one followed, still written (in doubt)
 // «شغّل ما قلت» / «أسمعني ما قلت» / «ماذا سمعت؟» — not «ماذا قلت» (also «what did you say») nor «أسمعني» alone (a playback request)
 // «شغّل تلاوتي / صوتي / قراءتي» too: 15:52 333 s got play_recitation (the recorded reciter) instead of his voice
 const PLAY_ME = /(^| )((شغل|اسمعني|سمعني|اعد) (ما|الذي) (قلت|قرات|تلوت)|(شغل|اسمعني|سمعني|اعد) (تلاوتي|صوتي|قراءتي|قراتي)|(ماذا|ما الذي|ما) سمعت|اسمعني صوتي)( |$)/;
@@ -501,7 +505,9 @@ export class RecitationSession {
   // A lesson under way («حفّظني ثلاث آيات ثلاث آيات»): the app holds it, not the model's memory. Each step plays, he repeats
   // it, and when he has read it to its end with no «أعد» the app plays the next step itself (campaign 2026-11-09: the
   // model played one ayah and never went on). waiting: the step has played and his repetition is awaited.
-  private lesson: { s: number; size: number; end: number; from: number; to: number; times: number; reciter?: string; waiting: boolean; hitsFrom: number; redoAt: number; redoPos: number; heard: string; timer?: ReturnType<typeof setTimeout> } | null = null;
+  // turn: the tracker's range and hits when his turn began; holds: his readings held for words not followed (user
+  // 2026-11-09, «يوقف»), held: the hits then, and the words named to the teacher
+  private lesson: { s: number; size: number; end: number; from: number; to: number; times: number; reciter?: string; waiting: boolean; hitsFrom: number; redoAt: number; redoPos: number; heard: string; timer?: ReturnType<typeof setTimeout>; turn?: { ayat: Ayah[]; hits: number }; holds?: number; held?: { hits: number; words: string } } | null = null;
   // mushaf mode: the tracker's hits already written, and those of the stretch not yet judged (a «أعد» takes them back)
   private hitsSeen = 0;
   private hitsOf: Ayah[] | null = null;
@@ -1482,7 +1488,7 @@ export class RecitationSession {
       this.talkedLast = heard >= 1 && isTalk(plain(this.you)) && matched < heard * 0.5;
       const words = this.youLine(heard);
       this.ev.onYou(this.you.trim(), true, this.youInMushaf(), words); // trimmed: App's already-shown check missed the untrimmed text, lines twice
-      if (words) this.ev.onVerdict?.(words.some((w) => !w.ok) || matched < heard * 0.8 ? 'doubt' : 'right');
+      if (words) this.ev.onVerdict?.(words.some((w) => !w.ok || w.d) || matched < heard * 0.8 ? 'doubt' : 'right');
       else if (heard) this.ev.onVerdict?.('talk');
       this.lastAsked = this.you;
       this.lastAskedAt = Date.now();
@@ -1524,12 +1530,17 @@ export class RecitationSession {
     if (!hits.length) return [];
     const got = new Set(hits);
     const to = Math.max(...hits) + 1;
+    let from = Math.min(...hits);
+    // words left out between his last stretch and this one are shown in place too, in doubt, as inside a stretch (user
+    // 2026-11-09: «في الكلمات الساقطة يظهرها ويلونها بما يوحي أنه لم يسمعها بيقين»)
+    if (this.youOnTrack && from > this.youFrom && from - this.youFrom <= GAP_SHOWN) from = this.youFrom;
     const out: YouWord[] = [];
-    for (let k = Math.min(...hits); k < to; k++) {
+    for (let k = from; k < to; k++) {
       const w = t.wordAt(k);
       if (!w) continue;
-      out.push({ t: w.text, ok: got.has(k) });
-      if (w.num) out.push({ t: w.num, ok: true });
+      const p = t.printedAt(k);
+      out.push({ t: w.text, ok: got.has(k), ...(p && { at: p.id * 1000 + p.k }), ...(w.hafs && got.has(k) && { d: w.hafs }) });
+      if (w.num) out.push({ t: w.num, ok: true, ...(p && { at: p.id * 1000 + 999 }) });
     }
     return out;
   }
@@ -1732,7 +1743,7 @@ export class RecitationSession {
         const followed = this.youWords();
         const words = followed.length ? [...this.openingWords(), ...followed] : followed;
         this.ev.onYou(this.you.trim(), false, undefined, words);
-        if (words.length) this.ev.onVerdict?.(words.some((w) => !w.ok) ? 'doubt' : 'right');
+        if (words.length) this.ev.onVerdict?.(words.some((w) => !w.ok || w.d) ? 'doubt' : 'right');
       } else if (/\p{L}{2,}/u.test(t)) this.heardLatin(t);
     }
     if (!this.genAt && (sc.outputTranscription?.text || sc.modelTurn?.parts?.length)) this.genAt = Date.now();
@@ -2732,6 +2743,9 @@ export class RecitationSession {
     L.timer = undefined;
     L.waiting = true;
     L.hitsFrom = this.tracker.hits.length;
+    L.turn = { ayat: this.tracker.ayat, hits: this.tracker.hits.length };
+    L.holds = 0;
+    L.held = undefined;
     L.heard = '';
     if (!note) return;
     const step = range.filter((x) => x.s === L.s && x.a <= L.to + 1);
@@ -2784,13 +2798,35 @@ export class RecitationSession {
     const heardWords = normalizeTranscript(L.heard).split(' ');
     const shortAgain = lastWords.length <= 4 && lastWords.every((w) => heardWords.some((h) => sim(h, w) >= 0.8)) && t.ayahAt(L.redoPos - 1)?.a === L.to;
     const enough = L.redoAt ? (wentBack && (saidLast || ended)) || (shortAgain && saidLast) : ended && since.length >= Math.max(2, words * 0.4);
-    if (!enough) return;
+    if (!enough || this.lessonHeld(L)) return;
     L.timer = setTimeout(() => {
       L.timer = undefined;
       if (this.lesson !== L || !L.waiting || this.mushafAudio) return;
       if (this.seg.speaking || this.voicedRunMs > 0) return; // he is still speaking: checked again at the next reopen
       void this.lessonNext();
     }, LESSON_NEXT_MS);
+  }
+
+  /** Read to its end, but words of the step not followed in all he read since his turn began: the step is held until he
+   *  reads them (user 2026-11-09 on C's question 5: «يوقف»), his line showing them in doubt, the teacher told which (its
+   *  «أعِد» if it did not hear them either). After LESSON_HOLDS readings so held the step goes on: the transcript may
+   *  never write a word he says. */
+  private lessonHeld(L: NonNullable<RecitationSession['lesson']>): boolean {
+    const t = this.tracker;
+    if (!L.turn || t.ayat !== L.turn.ayat || (L.holds ?? 0) >= LESSON_HOLDS) return false; // the range moved: no evidence
+    const got = new Set(t.hits.slice(L.turn.hits));
+    const missing: string[] = [];
+    for (let k = 0, a = t.ayahAt(0); a; a = t.ayahAt(++k))
+      if (a.s === L.s && a.a >= L.from && a.a <= L.to && !got.has(k) && !t.tooShort(k)) missing.push(t.wordAt(k)!.text);
+    if (!missing.length) return false;
+    if (L.held && t.hits.length === L.held.hits) return true; // nothing read since the last hold: still held
+    L.holds = (L.holds ?? 0) + 1;
+    L.held = { hits: t.hits.length, words: missing.join(' ') };
+    this.ev.onEvent(`lesson: held ${L.s}:${L.from}–${L.to} (${L.holds}/${LESSON_HOLDS}), not followed: ${L.held.words.slice(0, 60)}`);
+    const text = `(ملاحظة آلية من التطبيق: أعاد الخطوة إلى آخرها، لكن لم يُكتب مما أعاده: «${L.held.words}». لا يشغّل التطبيق ما بعدها حتى يقرأها. إن لم تسمعها أنت في صوته فقل «أعِد» وحدها، وإن سمعتَها فاسكت.)`;
+    if (this.ready && !this.closing) this.send({ realtimeInput: { text } });
+    else this.noteOnReopen = text;
+    return true;
   }
 
   /** The step was repeated right: the next one plays, or the lesson is done at its end. */
