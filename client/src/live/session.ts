@@ -2764,8 +2764,14 @@ export class RecitationSession {
             this.anchor = null;
             this.twin = null;
             this.exam = null;
-            this.tracker.setRange(range, false, m.diffs);
-            this.refUntil = range.length - 1;
+            // the ayat just behind the place are in the range too, as after a resume: he often takes the passage up an
+            // ayah or two before it (12:41: 26:70 opened again, he went back to 26:69, outside the range: not followed,
+            // and the «أعِد» and the fath after it came from 26:72)
+            const back = this.behind(range[0]);
+            const i = m.quran.indexOf(range[0]);
+            this.tracker.setRange(back ? [...m.quran.slice(i - back, i), ...range] : range, false, m.diffs);
+            if (back) this.tracker.startAt(range[0], 0);
+            this.refUntil = back + range.length - 1;
             this.reciting = true;
             this.deps.ear?.warm?.();
             this.current = { s: range[0].s, a: range[0].a };
