@@ -98,11 +98,15 @@ check('from a word of a held ayah: the ayah start', s.start === 14 && s.end === 
 const LETTERS = /[ء-يٱ-ۓ]/;
 // the app's reciters timed from the audio alone, and every recording of scripts/timings/reciters.json whose files are
 // published, in the app or not yet (al-Hadidi, al-Nabulsi, Belalia, al-Kouchi v2: hosting or tareeq not decided)
-const TIMINGS = JSON.parse(readFileSync('scripts/timings/reciters.json', 'utf8')) as Record<string, { riwaya: string; read?: number; skip?: Record<string, number[][]> }>;
+// (and al-Kouchi's, the default: since 11-10 they hold v2 entries where those are clearly better, kouchi_swap.py)
+const TIMINGS = JSON.parse(readFileSync('scripts/timings/reciters.json', 'utf8')) as Record<string, { riwaya: string; words?: string; skip?: Record<string, number[][]> }>;
 const toCheck = new Map<string, { key: string; words: string }>();
 for (const [key, list] of Object.entries(RECITERS)) for (const rec of list) if (!rec.read && rec.words) toCheck.set(rec.words, { key, words: rec.words });
-for (const [slug, c] of Object.entries(TIMINGS)) if (!c.read && existsSync(`client/public/riwayat/${c.riwaya}/words/${slug}/`)) toCheck.set(slug, { key: c.riwaya, words: slug });
-check('the recordings timed by scripts/timings are all checked here', ['abdelmoujib-benkirane', 'abdelkebir-hadidi', 'abderrahim-naboulsi', 'rachid-belalia', 'laayoun-kouchi-v2'].every((x) => toCheck.has(x)), [...toCheck.keys()]);
+for (const [slug, c] of Object.entries(TIMINGS)) {
+  const words = c.words ?? slug;
+  if (existsSync(`client/public/riwayat/${c.riwaya}/words/${words}/`)) toCheck.set(words, { key: c.riwaya, words });
+}
+check('the recordings timed by scripts/timings are all checked here', ['abdelmoujib-benkirane', 'abdelkebir-hadidi', 'abderrahim-naboulsi', 'rachid-belalia', 'laayoun-kouchi-v2', 'laayoun-kouchi'].every((x) => toCheck.has(x)), [...toCheck.keys()]);
 {
   for (const rec of toCheck.values()) {
     const key = rec.key;
