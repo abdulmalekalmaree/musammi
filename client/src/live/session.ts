@@ -203,6 +203,9 @@ const STALLED_MS = 1000; // ...for this long (a burst of held audio passes throu
 const STALL_RECONNECT_MS = 15000;
 // see the unheard cuts: a dead connection is reconnected. Alive = a transcript or a generation, not any message: the
 // 11-09 campaign had a session acknowledge every turn (voiceActivity) and send nothing else for 37 s of recitation.
+// The stretches counted are those cut since it last answered: on 11-10 12:41 it was called deaf 16 s after a tool call
+// and two generation ends, on the first stretch cut since (two unwritten ones before them were still counted, and a
+// recording had played in between with the mic kept from it). It is the one time the check fired in a saved session.
 const DEAD_MIC = 0.05, DEAD_MS = 15_000, DEAD_CUTS = 3;
 const FIRST_TALK_MS = 6000;
 const UNHEARD_CUTS = 4; // stretches cut and sent with no word back since: the mic is not reaching Google
@@ -442,6 +445,7 @@ export class RecitationSession {
   private cutsUnheard = 0; // stretches sent since a word last came back
   private lastServerAt = 0; // the last message of any kind from Gemini
   private lastAliveAt = 0; // the last transcript (any text), generation end or tool call: the connection hears and answers
+  private cutsSinceAlive = 0; // stretches cut since then
   private deadDrops = 0; // reconnects for a deaf connection since it last answered
   private salatGain = 1;
   private quiet = new QuietGain(); // outside salat: a quiet voice raised (quiet.ts)
@@ -793,6 +797,7 @@ export class RecitationSession {
               up = true;
               this.ready = true;
               this.connectedAt = Date.now();
+              this.cutsSinceAlive = 0; // (the deaf check's count is this connection's own, as its clock: see DEAD_CUTS)
               this.switching = false; // so that reopen() below opens the new connection's turn
               const first = !this.everUp;
               this.everUp = true;
@@ -1264,8 +1269,12 @@ export class RecitationSession {
       // five stretches, 50 s, no transcript, no generation, no close; the next session heard him at once)
       // (checked at every such cut from the third: a live connection ends a generation for every turn, even a silent one;
       // in talk pauses five cuts took 50 s, 11-08 23:00 replayed in the mushaf mode: 80 s of turn acks and nothing else)
-      const alive = this.lastAliveAt || this.lastServerAt;
-      if (this.cutsUnheard >= DEAD_CUTS && !this.praying && this.micMax >= DEAD_MIC && alive && Date.now() - alive > DEAD_MS && this.ws && !this.reconnecting && !this.switching) {
+      // (…each of those cuts made since it last answered, on this connection: see DEAD_CUTS. Its clock starts no earlier
+      // than the connection: after an outage the last answer is as old as the outage, and the first stretch cut on the new
+      // connection was called deaf in the second it came up — live on the 11-10 build: «reconnected … in 1.6s», then
+      // «reconnect: no reply in 54s with voice»)
+      const alive = Math.max(this.lastAliveAt || this.lastServerAt, this.connectedAt);
+      if (++this.cutsSinceAlive >= DEAD_CUTS && this.cutsUnheard >= DEAD_CUTS && !this.praying && this.micMax >= DEAD_MIC && alive && Date.now() - alive > DEAD_MS && this.ws && !this.reconnecting && !this.switching) {
         const old = this.ws, quiet = Math.round((Date.now() - alive) / 1000);
         this.ws = null;
         this.ready = false;
@@ -1273,7 +1282,7 @@ export class RecitationSession {
         // the new connection gets its own window (the check stayed true and reconnected 5 times in 17 s, then ended the
         // session: 11-09 campaign, w-qaz-024-035); resumed and still deaf, the next one starts a new context (the app's
         // note tells it the place and the text)
-        this.cutsUnheard = 0;
+        this.cutsUnheard = this.cutsSinceAlive = 0;
         this.lastAliveAt = Date.now();
         if (++this.deadDrops >= 2) this.resumeHandle = null;
         void this.reconnect(`no reply in ${quiet}s with voice (mic max=${this.micMax.toFixed(3)})${this.resumeHandle ? '' : ', new context'}`);
@@ -1834,6 +1843,7 @@ export class RecitationSession {
     const sc0 = msg.serverContent;
     if (sc0?.inputTranscription?.text?.trim() || sc0?.generationComplete || sc0?.turnComplete || msg.toolCall) {
       this.lastAliveAt = Date.now();
+      this.cutsSinceAlive = 0;
       this.deadDrops = 0;
     }
     if (msg.sessionResumptionUpdate?.resumable && msg.sessionResumptionUpdate.newHandle) {
