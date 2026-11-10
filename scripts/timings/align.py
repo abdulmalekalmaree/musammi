@@ -85,6 +85,10 @@ class Surah:
         m = T.meta(slug, s)
         self.fms = m['frame_ms']
         self.em = torch.from_numpy(np.load(T.path('em', slug, s, 'npy')).astype(np.float32))
+        for a, b in T.skip(slug, s):  # left out (reciters.json "skip"): nothing but the blank there
+            f0, f1 = int(a / self.fms), min(self.em.shape[0], int(b / self.fms) + 1)
+            self.em[f0:f1] = -30.0
+            self.em[f0:f1, 0] = 0.0
         self.toks = [self.one_per_word(A.words_of(a['t'], s, a['a'])) for a in self.ayat]  # per ayah: [(printed word, romanized)]
         self.nlet = [sum(len(r) for _, r in t) for t in self.toks]
         self.star = A.DICT['*']
@@ -428,8 +432,12 @@ def run(slug: str, s: int) -> dict:
     B, P = S.bounds(rough, info)
     rows = []
     for i, a in enumerate(S.ayat):
-        lo, hi = round(B[i]), round(B[i + 1])
+        lo, hi, inside = T.skip_bounds(slug, s, round(B[i]), round(B[i + 1]))
         row = {'a': a['a'], 'lo': lo, 'hi': hi, 'pause_lo': P[i], 'pause_hi': P[i + 1], 'letters': S.nlet[i], 'rough': rough[i]}
+        if inside:  # reciters.json "skip" cuts this ayah: held (build.py "align:"), the skip must be moved
+            row['error'] = 'a skipped stretch (reciters.json "skip") lies inside the ayah'
+            rows.append(row)
+            continue
         try:
             row['words'], extras, score = S.alone(i, lo, hi, rough[i])
             row['score'] = round(score, 4)

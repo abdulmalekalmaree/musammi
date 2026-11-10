@@ -4,7 +4,7 @@
 // Build: client/node_modules/.bin/esbuild test/reciter_words.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/reciter_words.mjs
 // Run:   node /tmp/hw/reciter_words.mjs   (from the repo root; exit 1 on a failure)
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { ayahSpan, phraseSpan, reciterOf, RECITERS, recitersText, type AyahWords } from '../client/src/live/audio';
+import { ayahSpan, phraseSpan, reciterOf, RECITERS, recitersText, SEAM_MS, seamIn, type AyahWords } from '../client/src/live/audio';
 import type { Ayah } from '../client/src/live/reference';
 
 let fails = 0;
@@ -25,6 +25,14 @@ const made: AyahWords[] = [
   { a: 6, e: 30000, w: [null, null, null], g: [null, null, null], j: [0] },
   { a: 7, e: 36000, w: [30500, 32000], g: [0, 40], j: [0] },
 ];
+// a made surah whose file has a stretch left out between ayat 2 and 3 (reciters.json "skip": a passage the file has
+// twice, al-Hadidi 2:126–167): ayah 3 starts 900 s after ayah 2 ends
+const seam: AyahWords[] = [
+  { a: 1, e: 9000, w: [5000, 6000], g: [0, 40], j: [0] },
+  { a: 2, e: 14000, w: [9000, 11000], g: [0, 80], j: [0] },
+  { a: 3, e: 921000, w: [914000, 916000, 918000], g: [0, 60, 400], j: [0, 2] },
+  { a: 4, e: 930000, w: [921000, 925000], g: [0, 40], j: [0] },
+];
 let timingCalls = 0;
 (globalThis as any).fetch = async (url: string) => {
   if (url.startsWith('https://www.mp3quran.net/api/v3/ayat_timing')) {
@@ -33,6 +41,7 @@ let timingCalls = 0;
   }
   if (url === `/riwayat/warsh/words/${SLUG}/200.json`) return { ok: true, json: async () => made };
   if (url === `/riwayat/warsh/words/${SLUG}/201.json`) return { ok: true, json: async () => JSON.parse('<!doctype html>') }; // SPA fallback
+  if (url === `/riwayat/warsh/words/${SLUG}/202.json`) return { ok: true, json: async () => seam };
   const path = 'client/public' + url;
   return { ok: true, json: async () => JSON.parse(existsSync(path) ? readFileSync(path, 'utf8') : '<!doctype html>') };
 };
@@ -68,6 +77,18 @@ check('from a word of an absent ayah: refused (not played from 0 s)', 'error' in
 s = await phraseSpan('warsh', 200, { ayah: 4, word: 0 }, { ayah: 7, word: 1 }, { reciter: 'بنكيران' });
 check('words across the gap: refused', 'error' in s, s);
 
+s = await ayahSpan('warsh', 202, 1, 4, 'بنكيران');
+check('a range across a stretch left out of the file: refused, said where', 'error' in s && s.error.includes('بين الآيتين 2 و3'), s);
+s = await ayahSpan('warsh', 202, 1, 2, 'بنكيران');
+check('up to the stretch: played', s.start === 0 && s.end === 14, s);
+s = await ayahSpan('warsh', 202, 3, 4, 'بنكيران');
+check('from the ayah after it: from its own onset', s.start === 914 && s.end === 930, s);
+s = await phraseSpan('warsh', 202, { ayah: 2, word: 1 }, { ayah: 3, word: 0 }, { reciter: 'بنكيران' });
+check('words across the stretch: refused', 'error' in s, s);
+s = await phraseSpan('warsh', 202, { ayah: 3, word: 2 }, undefined, { reciter: 'بنكيران' });
+check('a jumla after the stretch: exact', s.exact && s.start === 917.9 && s.end === 921, s);
+check('two ayat that follow each other are far under the seam', SEAM_MS >= 20_000 && seamIn(made, 0, made.length - 1) === null && seamIn(seam, 0, 3) === 2);
+
 s = await phraseSpan('warsh', 200, { ayah: 4, word: 3 }, undefined, { reciter: 'بنكيران' });
 check('from a word: its jumla, 100 ms before the voice returns', s.exact && s.start === 24.9 && s.end === 30, s);
 s = await phraseSpan('warsh', 200, { ayah: 3, word: 2 }, undefined, { reciter: 'بنكيران' });
@@ -75,9 +96,16 @@ check('from a word of a held ayah: the ayah start', s.start === 14 && s.end === 
 
 // ── the files as published ──
 const LETTERS = /[ء-يٱ-ۓ]/;
-for (const [key, list] of Object.entries(RECITERS)) {
-  for (const rec of list) {
-    if (rec.read || !rec.words) continue;
+// the app's reciters timed from the audio alone, and every recording of scripts/timings/reciters.json whose files are
+// published, in the app or not yet (al-Hadidi, al-Nabulsi, Belalia, al-Kouchi v2: hosting or tareeq not decided)
+const TIMINGS = JSON.parse(readFileSync('scripts/timings/reciters.json', 'utf8')) as Record<string, { riwaya: string; read?: number; skip?: Record<string, number[][]> }>;
+const toCheck = new Map<string, { key: string; words: string }>();
+for (const [key, list] of Object.entries(RECITERS)) for (const rec of list) if (!rec.read && rec.words) toCheck.set(rec.words, { key, words: rec.words });
+for (const [slug, c] of Object.entries(TIMINGS)) if (!c.read && existsSync(`client/public/riwayat/${c.riwaya}/words/${slug}/`)) toCheck.set(slug, { key: c.riwaya, words: slug });
+check('the recordings timed by scripts/timings are all checked here', ['abdelmoujib-benkirane', 'abdelkebir-hadidi', 'abderrahim-naboulsi', 'rachid-belalia', 'laayoun-kouchi-v2'].every((x) => toCheck.has(x)), [...toCheck.keys()]);
+{
+  for (const rec of toCheck.values()) {
+    const key = rec.key;
     const dir = `client/public/riwayat/${key}/words/${rec.words}/`;
     if (!existsSync(dir)) {
       check(`${rec.words}: word timings folder`, false, 'missing');
@@ -112,6 +140,10 @@ for (const [key, list] of Object.entries(RECITERS)) {
         if (known[known.length - 1] >= x.e) bad.push(`${sn}:${x.a}: ends before its last word`);
         if (x.j[0] !== 0 || x.j.some((k) => x.w[k] == null)) bad.push(`${sn}:${x.a}: jumla at an untimed word`);
         if (i && x.w[0]! < rows[i - 1].e - 1) bad.push(`${sn}:${x.a}: starts before the previous ayah ends`);
+        // minutes between two ayat (a stretch the timings leave out): only over a "skip" of reciters.json
+        const skips = cfg.skip?.[String(sn)] ?? [];
+        if (i && x.w[0]! - rows[i - 1].e > SEAM_MS && !skips.some(([k0, k1]: number[]) => rows[i - 1].e <= k0 + 1 && k1 <= x.w[0]! + 1))
+          bad.push(`${sn}:${x.a}: starts ${Math.round((x.w[0]! - rows[i - 1].e) / 1000)} s after the ayah before ends, and no "skip" there`);
         if (known.length === n) timed++;
       });
     }

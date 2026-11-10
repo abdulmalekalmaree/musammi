@@ -124,6 +124,23 @@ else:
     rel_ = T.rel_of(db_)
     check('digital silence is quiet even where it fills the threshold window', T.speech_ms(rel_, 60_000, 150_000) == 0 and T.speech_ms(rel_, 0, 60_000) > 30_000, T.speech_ms(rel_, 60_000, 150_000))
 
+    # 10. a stretch of the file left out (reciters.json "skip": a passage the file has twice, a slip read again): quiet
+    #     for every reader, and the ayah boundary that falls in it moves to its edges
+    T.reciters = lambda: {'x': {'riwaya': 'warsh', 'skip': {'2': [[30_000, 90_000]]}}}
+    check('skip spans per surah, none elsewhere (and none for an unknown slug)', T.skip('x', 2) == [(30_000, 90_000)] and T.skip('x', 3) == [] and T.skip('y', 2) == [])
+    check('a boundary in the skip: the ayah before ends at its start', T.skip_bounds('x', 2, 20_000, 60_000) == (20_000, 30_000, False))
+    check('and the ayah after begins at its end', T.skip_bounds('x', 2, 60_000, 95_000) == (90_000, 95_000, False))
+    check('a skip inside an ayah is said', T.skip_bounds('x', 2, 20_000, 95_000)[2] is True)
+    check('an ayah away from it is left alone', T.skip_bounds('x', 2, 1_000, 20_000) == (1_000, 20_000, False))
+    wdir = tempfile.mkdtemp()
+    save_work, T.WORK = T.WORK, wdir
+    np.save(T.path('db', 'x', 2, 'npy'), np.full(15_000, -15.0, dtype=np.float16))  # 150 s of voice
+    d2 = T.db('x', 2)
+    check('the loudness is digital silence in the skip, voice around it', (d2[3000:9000] == -120).all() and (d2[:3000] == -15).all() and (d2[9000:] == -15).all())
+    check('so the walk sees no voice there', T.speech_ms(T.rel_of(d2), 30_000, 90_000) == 0 and T.speech_ms(T.rel_of(d2), 0, 30_000) > 20_000)
+    T.WORK = save_work
+    T.reciters = save_cfg
+
 # ── the second model's comparison ──
 try:
     import crosscheck as X
@@ -192,6 +209,20 @@ else:
     check('a breath is not joined to a closure across a spoken syllable', T.pauses(lvl, 9000, 12000, 100) == [(10000, 10700, 700, 700), (10950, 11200, 250, 250)], T.pauses(lvl, 9000, 12000, 100))
     lvl[1070:1095] = 2.0  # an inhale instead of the syllable
     check('but it is across an inhale', T.pauses(lvl, 9000, 12000, 100) == [(10000, 11200, 950, 700)], T.pauses(lvl, 9000, 12000, 100))
+    # ── al-Kouchi v2 swapped in only where clearly better (kouchi_swap.decide) ──
+    import kouchi_swap as KS
+    ok2 = {'problems': [], 'onset_diffs': [0, 20, 30]}
+    v2e = {'a': 1, 'e': 9000, 'w': [1000, 3000], 'g': [0, 300], 'j': [0, 1]}
+    good, bad = {'clips': 2, 'start_bad': []}, {'clips': 2, 'start_bad': [1]}
+    late = {'problems': ['cut: word 1 is heard 400 ms before its clip starts'], 'onset_diffs': [0, 400, 30]}
+    check('v1 right: kept', KS.decide(ok2, ok2, v2e, good, good)[0] is False)
+    check('v1 late, v2 clean and closer: swapped', KS.decide(late, ok2, v2e, good, good)[0] is True)
+    check('v1 clip cut mid-phrase, not flagged: swapped', KS.decide(ok2, ok2, v2e, bad, good) == (True, 'v1 clip starts wrong'))
+    check('v2 held: kept', KS.decide(late, ok2, {**v2e, 'w': [1000, None]}, bad, good)[0] is False)
+    check('v2 flagged: kept', KS.decide(late, {'problems': ['onset: x']}, v2e, bad, good)[0] is False)
+    check('a v2 clip starting wrong: kept', KS.decide(late, ok2, v2e, bad, bad)[0] is False)
+    check('v2 clips not heard: kept', KS.decide(late, ok2, v2e, bad, None)[0] is False)
+    check('v1 late but v2 farther from the second model, v1 clips right: kept', KS.decide(late, {**ok2, 'onset_diffs': [0, 500, 500]}, v2e, good, good)[0] is False)
     import align as AL
     check('opening letters are one word (one start, every name\'s letters)', AL.Surah.one_per_word([(0, 'ya'), (0, 'sin'), (1, 'walquran')]) == [(0, 'yasin'), (1, 'walquran')])
 

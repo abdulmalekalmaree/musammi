@@ -76,6 +76,31 @@ def absent_row(a: int, n: int, after_ms: int) -> dict:
     return {'a': a, 'e': after_ms, 'w': [None] * n, 'g': [None] * n, 'j': [0]}
 
 
+def skip(slug: str, s: int) -> list[tuple[int, int]]:
+    """Stretches of the published file the timings leave out (reciters.json "skip": {"2": [[3464730, 4401670]]}, ms
+    in the file), each between the end of one ayah and the start of another: a passage the file has twice (al-Hadidi
+    al-Baqara: two tape sides joined with 2:126–167 on both), a slip the reciter then read again (al-Hadidi Hud: 11:12–13,
+    then Yunus 10:39–41, then 11:12 again), or the voice around a hole of digital zeros (al-Nabulsi al-Ma'ida, whose cut
+    ayat are "absent"). Every reader of the audio here sees them as digital silence (db, decode, align.Surah's
+    emissions); the ayah before ends at the skip's start and the one after starts at its end, so in the app's file a
+    skip is a gap of minutes between an ayah's end and the next onset, which audio.ts never plays across (SEAM_MS)."""
+    return [(int(a), int(b)) for a, b in reciters().get(slug, {}).get('skip', {}).get(str(s), [])]
+
+
+def skip_bounds(slug: str, s: int, lo: float, hi: float) -> tuple[float, float, bool]:
+    """An ayah's [lo, hi] next to a skipped stretch: a boundary that falls inside one (the walk puts it in the middle
+    of the "pause") moves to the skip's edge, so the ayah before ends where the skip starts and the one after begins
+    where it ends. A skip inside the ayah itself is said (True): a skip must lie between two ayat."""
+    inside = False
+    for a, b in skip(slug, s):
+        if a <= lo <= b:
+            lo = b
+        if a <= hi <= b:
+            hi = a
+        inside |= lo < a and b < hi
+    return lo, hi, inside
+
+
 def words_path(key: str, slug: str, s: int) -> str:
     return os.path.join(PUB, key, 'words', slug, f'{s:03d}.json')
 
@@ -136,7 +161,10 @@ def decode(slug: str, s: int) -> np.ndarray:
     src = lo if os.path.exists(lo) and not there else fetch(slug, s)
     pcm = subprocess.run([FFMPEG, '-loglevel', 'error', '-i', src, '-ac', '1', '-ar', str(SR), '-f', 's16le', '-'],
                          check=True, capture_output=True).stdout
-    return np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
+    wav = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
+    for a, b in skip(slug, s):  # left out (reciters.json "skip"): the second model hears nothing there
+        wav[a * SR // 1000: b * SR // 1000] = 0
+    return wav
 
 
 def keep_small(slug: str, s: int) -> None:
@@ -185,7 +213,10 @@ def meta(slug: str, s: int) -> dict:
 
 
 def db(slug: str, s: int) -> np.ndarray:
-    return np.load(path('db', slug, s, 'npy')).astype(np.float32)
+    d = np.load(path('db', slug, s, 'npy')).astype(np.float32)
+    for a, b in skip(slug, s):  # left out (reciters.json "skip"): digital silence, always quiet (rel_of)
+        d[a // 10: b // 10] = -120.0
+    return d
 
 
 # ── pauses (build_word_timings.quiet_runs on a local threshold) ──

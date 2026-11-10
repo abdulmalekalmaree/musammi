@@ -88,6 +88,9 @@ export async function ayahSpan(key: RiwayaKey, surah: number, from: number, to: 
         const which = gone.length > 1 ? `الآيات ${gone[0]}–${gone[gone.length - 1]}` : `الآية ${gone[0] ?? from}`;
         return { error: `${which} من هذه السورة ليست في تسجيل ${r.name} (نقص في الملف المنشور نفسه)؛ تُشغَّل بقارئ آخر.` };
       }
+      const k = seamIn(words, words.indexOf(a), words.indexOf(b));
+      if (k !== null)
+        return { error: `لا تُشغَّل الآيات ${a.a}–${b.a} متصلةً في تسجيل ${r.name}: بين الآيتين ${words[k - 1].a} و${words[k].a} مقطعٌ من الملف المنشور تُرك (مكرَّر فيه أو أعاده القارئ)؛ تُشغَّل الآيات حتى ${words[k - 1].a} ثم من ${words[k].a}، أو بقارئ آخر.` };
       return { url, start: from === 1 ? 0 : a.w[0]! / 1000, end: b.e / 1000, reciter: r.name, missing: !asked };
     }
     if (from > 1) return { error: `لا توجد توقيتات الآيات لتسجيل ${r.name}؛ يمكن تشغيل السورة كاملة من أولها فقط، أو هذه الآيات بقارئ آخر.` };
@@ -120,6 +123,22 @@ export interface AyahWords {
   w: (number | null)[];
   g: (number | null)[];
   j: number[];
+}
+
+/** More than this between an ayah's end and the next ayah's first onset: the published file does not go on from the
+ *  one to the other. The timings leave a stretch out there (scripts/timings/reciters.json "skip": a passage the file
+ *  has twice, al-Hadidi 2:126–167; a slip the reciter then read again, al-Hadidi 11:12–13 → Yunus; the voice around a
+ *  hole of zeros, al-Nabulsi al-Ma'ida). One clip across it would replay or drop minutes, so none is made. Between two
+ *  ayat that follow each other the gap is half a breath. */
+export const SEAM_MS = 30_000;
+
+/** The index of the first ayah in list[i+1..j] that starts more than SEAM_MS after the end of the one before it. */
+export function seamIn(list: AyahWords[], i: number, j: number): number | null {
+  for (let k = i + 1; k <= j; k++) {
+    const x = list[k].w[0];
+    if (x != null && x - list[k - 1].e > SEAM_MS) return k;
+  }
+  return null;
 }
 
 /** A place in a surah. word = printed word of the ayah, 0-based (a token with letters); none = the whole ayah. */
@@ -156,6 +175,7 @@ export function wordsSpan(
   if (i < 0 || j < i) return null;
   const A = list[i], B = list[j];
   if (list.slice(i, j + 1).some((x) => x.w[0] == null)) return null; // not in the recording (ayahSpan says so)
+  if (seamIn(list, i, j) !== null) return null; // the file does not go on there (ayahSpan says so)
   let k = Math.max(0, Math.min(from.word ?? 0, A.w.length - 1));
   if (at === 'jumla') k = jumlaOf(A, k).first;
   while (k > 0 && A.w[k] == null) k--; // a word with no time: from the one before it
