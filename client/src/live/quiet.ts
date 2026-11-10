@@ -1,5 +1,8 @@
-// A quiet voice outside salat (user 2026-11-09: whispering, a low voice, a weak mic) is raised, as salat's gain stage
-// does, for the segmenter (so a whisper is cut at his pauses and judged); for Gemini only with QUIET.toGemini. Pure (no DOM): 100 ms Float32 frames, raised in place.
+// A quiet voice outside salat (user 2026-11-09: whispering, a low voice, a weak mic): measured, and raised as salat's
+// gain stage does only when QUIET.raise says so. Pure (no DOM): 100 ms Float32 frames, raised in place.
+// Live (N5, 11-10, gemini-3.8-live, his quiet sessions, base vs each, same clips): raised for Gemini, Google wrote
+// 117 → 46 words (twice no word at all); raised for the segmenter only, 248 → 204 words and 120 → 71 followed (longer,
+// later cuts). Neither helped, so the default raises nothing: the stage only names a quiet voice in the events.
 //
 // The thresholds come from his recorded sessions (archive/campaign-2026-11-10/N5-quiet-voice.md): his normal voice's
 // voiced frames have a median RMS of 0.035–0.19, the quiet sessions (Fajr, late night, whispering) 0.006–0.025, and in
@@ -22,9 +25,8 @@ export const QUIET = {
   max: 8, // as in salat
   hold: 4, // frames after a voiced one still raised
   limit: 0.95, // no sample over this: a loud frame lowers the gain at once
-  // The raised voice goes to Gemini too? Live harness 11-10 (N5): no better words on his quiet audio and twice no word
-  // at all (the 11-09 campaign's gain experiment found the same): off, the segmenter alone hears it raised.
-  toGemini: false,
+  // Who hears the raised voice: 'none' (measured and logged only), 'segmenter', or 'gemini' (both). See the top.
+  raise: 'none' as 'none' | 'segmenter' | 'gemini',
 };
 
 export class QuietGain {

@@ -382,7 +382,7 @@ export class RecitationSession {
   private deadDrops = 0; // reconnects for a deaf connection since it last answered
   private salatGain = 1;
   private quiet = new QuietGain(); // outside salat: a quiet voice raised (quiet.ts)
-  private lifted: Float32Array | null = null; // this frame raised for the segmenter only (QUIET.toGemini off)
+  private lifted: Float32Array | null = null; // this frame raised for the segmenter only (QUIET.raise 'segmenter')
   private wordEnd = 0; // the recorded word («أعِد») plays until then (outCtx time): its echo is not his voice
   private salatRms = 0; // running RMS of his voiced frames in salat
   private youHits = 0; // tracker.hits.length when the stretch began: its own hits come after
@@ -908,7 +908,7 @@ export class RecitationSession {
   // ── mic & turns ────────────────────────────────────────────────────────
   /** In salat the stream to Gemini is raised to the replay's level: a gain that brings his voiced frames to −20 dBFS,
    *  at most ×8, lowered at once on a loud frame so nothing clips. Outside salat a voice that stays quiet is raised
-   *  (quiet.ts) for the segmenter only, unless QUIET.toGemini. The recording (recorder.ts) keeps what the mic heard. */
+   *  (quiet.ts) only when QUIET.raise says so (by default it is measured and named, not raised). The recording (recorder.ts) keeps what the mic heard. */
   private raise(f32: Float32Array): number {
     if (!this.praying) {
       this.salatGain = 1;
@@ -917,14 +917,16 @@ export class RecitationSession {
       const ctx = this.outCtx;
       const end = Math.max(this.playEnd, this.wordEnd);
       const audible = !!(this.mushafAudio || this.fathClip || this.myVoice) || (!!ctx && end > 0 && ctx.currentTime < end + 0.5);
-      // Live, the raised stream made Google write less, not more (N5 report: 2 of 3 runs of a quiet Fajr came back with
-      // no word at all): only the segmenter hears it raised, so a whisper is still cut at his pauses and judged.
-      const lifted = QUIET.toGemini ? f32 : f32.slice();
+      // Live, a raised stream made Google write less, not more, whether Gemini heard it or only the segmenter (N5
+      // report): by default (QUIET.raise 'none') the stage measures and names a quiet voice, and raises nothing.
+      const toGemini = QUIET.raise === 'gemini';
+      const lifted = toGemini ? f32 : f32.slice();
       const flip = this.quiet.process(lifted, audible);
-      this.lifted = QUIET.toGemini ? null : lifted;
-      if (flip === 'on') this.ev.onEvent(`quiet voice: gain ×${Math.min(QUIET.max, QUIET.target / this.quiet.level).toFixed(1)} (level ${this.quiet.level.toFixed(3)})`);
+      this.lifted = QUIET.raise === 'segmenter' ? lifted : null;
+      const would = `×${Math.min(QUIET.max, QUIET.target / this.quiet.level).toFixed(1)}`;
+      if (flip === 'on') this.ev.onEvent(`quiet voice: ${QUIET.raise === 'none' ? `level ${this.quiet.level.toFixed(3)}, not raised (would be ${would})` : `gain ${would} (level ${this.quiet.level.toFixed(3)})`}`);
       if (flip === 'off') this.ev.onEvent(`quiet voice: off (level ${this.quiet.level.toFixed(3)})`);
-      return this.quiet.on ? this.quiet.gain : 1;
+      return this.quiet.on && QUIET.raise !== 'none' ? this.quiet.gain : 1;
     }
     this.quiet.skip();
     this.lifted = null;

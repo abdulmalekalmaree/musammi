@@ -142,8 +142,28 @@ function session() {
   s.reconnect = () => {};
   return { s, events, sent };
 }
-// 6. A whisper (0.008: under the segmenter's 0.012) was never «speaking», so never cut; raised, it is cut at his pauses,
-//    and the event names the gain.
+// 6. The default (QUIET.raise 'none', N5's live result): a whisper is named in the events, and Gemini and the segmenter
+//    get the mic exactly as it was (no cut more, no frame raised).
+{
+  check('default: nothing raised', QUIET.raise === 'none', QUIET.raise);
+  const { s, events, sent } = session();
+  const mic: number[] = [];
+  for (let t = 0; t < 400; t++) {
+    s.lastActiveAt = Date.now();
+    const f = frame(t % 25 < 20 ? 0.008 : 0.0005);
+    mic.push(rms(f));
+    s.onMic(f);
+    s.closing = false;
+  }
+  const evq = events.filter((e) => e.startsWith('quiet voice'));
+  check('default: the event names the quiet voice, not raised', evq.length === 1 && /^quiet voice: level 0\.00\d, not raised \(would be ×\d+\.\d\)$/.test(evq[0]), evq);
+  const same = sent.length === mic.length && sent.every((a, i) => Math.abs(rms(a, 32767) - mic[i]) < 1e-4);
+  check('default: Gemini hears every frame as the mic did', same, { sent: sent.length });
+  check('default: no segmenter gain (no cut on a whisper, no seg-gain in the mic event)', !events.some((e) => e.startsWith('cut')) && !events.some((e) => /gain=×/.test(e)) && s.lifted === null, {});
+}
+// 6b. QUIET.raise 'segmenter': a whisper (0.008: under the segmenter's 0.012) was never «speaking», so never cut;
+//    raised, it is cut at his pauses, and the event names the gain.
+QUIET.raise = 'segmenter';
 {
   const cuts = (raise: boolean) => {
     const { s, events, sent } = session();
@@ -160,7 +180,7 @@ function session() {
   const evq = on.events.filter((e) => e.startsWith('quiet voice'));
   check('the event: «quiet voice: gain ×N»', evq.length === 1 && /^quiet voice: gain ×\d+\.\d \(level 0\.00\d\)$/.test(evq[0]), evq);
   const loud = on.sent.reduce((m, a) => Math.max(m, rms(a, 32767)), 0);
-  check('Gemini hears the whisper as it is (QUIET.toGemini off)', !QUIET.toGemini && loud < 0.0085, { loud: loud.toFixed(4) });
+  check('Gemini hears the whisper as it is (QUIET.raise segmenter)', loud < 0.0085, { loud: loud.toFixed(4) });
   check('the mic event says the gain is the segmenter\'s', on.events.some((e) => /^mic max=.* seg-gain=×\d/.test(e)), on.events.filter((e) => e.startsWith('mic max')).slice(-1));
 }
 // 7. While the teacher's answer plays (playEnd ahead), the quiet session's mic is not raised: its echo is no voice.
