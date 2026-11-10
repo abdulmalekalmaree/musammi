@@ -157,13 +157,18 @@ export const isNumberWord = (w: string) => NUMBER_WORDS.has(w) || (/^[وفبل]/
  *  («يَجْـَٔرُونَ»: c has «يجرون»; Google writes «يجأرون»). The HANDOFF bug of 2026-11-01: `exact` failed on these words,
  *  so the breath guard could not save a stretch holding one (23:65: 6 of 8). */
 export function spokenForm(printed: string): string | undefined {
-  if (!/[\u0670\u0654\u0655\u06D3]|\u0621[\u064E\u06EA]*\u0627/.test(printed)) return undefined;
+  if (!/[\u0670\u0654\u0655\u06D3]|\u0621[\u064E\u06EA]*\u0627|\u0624\u064F?\u0627/.test(printed)) return undefined;
   // the 2026-11-08 data audit (~1 % of the words in every riwaya never exact): «الصلوٰة» → «الصلاة», «رءا» → «رأى»,
   // the KFGQPC hamza mark on its seat («شَيْـًٔا» / «جِئتَ» → «شيئا», «جئت»), «ءال» → «آل»
   const M = '[\u064B-\u0652\u0656-\u065F\u06D6-\u06ED]';
   const rank = (m: string) => (/[\u064D\u0650]/.test(m) ? 3 : /[\u064C\u064F]/.test(m) ? 2 : /[\u064B\u064E]/.test(m) ? 1 : 0);
   const v = normalizeTranscript(
     printed
+      // the rasm's «ـَٰٓؤُاْ» / «ـَؤُاْ» at a word's end, said and written «ـاء» / «ـأ»: «أَنۢبَٰٓؤُاْ» → «أنباء», «جَزَٰٓؤُاْ» →
+      // «جزاء», «يَبْدَؤُاْ» → «يبدأ», «نَبَؤُاْ» → «نبأ» (37 words in each riwaya; 26:5 «فسيأتيهم أنباء…» read right was not
+      // followed there, nor by the second ear: a false «أعد» of his 11-09 22:52 audio)
+      .replace(/\u0670\u0653?\u0624[\u064E-\u0650]?\u0627[\u06DF\u0652]?(?=[\u06D6-\u06DC]*$)/, 'اء')
+      .replace(/\u064E\u0624\u064F?\u0627[\u06DF\u0652]?(?=[\u06D6-\u06DC]*$)/, '\u064Eأ')
       .replace(new RegExp(`\u0631(${M}*)\u0621(${M}*)\u0627(${M}*)$`), 'رأى$3')
       .replace(/\u0648\u0670\u0627?[\u06E1\u0652]?/g, 'ا')
       .replace(/[\u0649\u06D2]\u0670(?=[\u064B-\u0652]*\u0629)/g, 'ا')
