@@ -1,10 +1,12 @@
 // The mic path of 2026-11-06 (study of 11-03, HANDOFF «Open»): in salat the stream to Gemini is raised to −20 dBFS
+// (off by default since N5 11-10: SALAT_GAIN.on; the stage is checked with it on)
 // (at most ×8, never clipping; the quiet Fajr of 11-04 06:08 was heard in 5 of 6 replays only at ×8), a socket that
 // stays stalled 15 s is reconnected instead of waiting for Google's 1006, and four stretches sent with no word back
 // turn the link «unheard». Drives RecitationSession.onMic() with 100 ms frames.
 // Build: client/node_modules/.bin/esbuild test/salat_gain.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/gain.mjs
 // Run:   node /tmp/hw/gain.mjs   (from the repo root; exit 1 on a failure)
 import { RecitationSession } from '../client/src/live/session';
+import { SALAT_GAIN } from '../client/src/live/quiet';
 (globalThis as any).WebSocket = { OPEN: 1 };
 (globalThis as any).document = { addEventListener() {}, removeEventListener() {}, visibilityState: 'visible' };
 
@@ -63,6 +65,16 @@ const check = (label: string, ok: boolean, info: unknown) => {
   const r = rms(sent.at(-1)!, 32767);
   check('outside salat the frame goes out as heard', Math.abs(r - 0.02 / Math.SQRT2) < 0.001, { rms: r.toFixed(4) });
 }
+// 1b. Since N5 (11-10, live: the raised prayer was heard in 1 of 5 runs, as recorded in 4 of 5) the salat gain is off by
+//     default: in salat too the frame goes out as heard. The checks after it are the stage with SALAT_GAIN.on.
+{
+  const { s, sent } = session();
+  s.praying = true;
+  for (let i = 0; i < 40; i++) s.onMic(frame(0.02));
+  const r = rms(sent.at(-1)!, 32767);
+  check('salat, default: the gain is off, the frame goes out as heard', !SALAT_GAIN.on && Math.abs(r - 0.02 / Math.SQRT2) < 0.001, { rms: r.toFixed(4) });
+}
+SALAT_GAIN.on = true;
 // 2. In salat a quiet voice (RMS 0.014, the 11-04 Fajr) is raised towards −20 dBFS, capped at ×8; a loud frame never clips.
 {
   const { s, sent, events } = session();

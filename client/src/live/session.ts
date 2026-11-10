@@ -27,7 +27,7 @@ import { FathPlayer } from './fath';
 import { riwayaOf, type RiwayaKey } from './riwayat';
 import { frameLevel, holdsStopWord, StopListener } from './stopword';
 import { asked, askedRange, type Played } from './requests';
-import { QUIET, QuietGain } from './quiet';
+import { QUIET, QuietGain, SALAT_GAIN } from './quiet';
 
 /** The mushaf of one riwaya, as the session needs it. */
 export interface MushafData {
@@ -198,10 +198,8 @@ const UNHEARD_VOICE_MS = 2000;
 const UNFOLLOWED = '(تلاوة لم أتابعها)'; // recitation followed nowhere in the mushaf: never Google's letters
 const UNWRITTEN = '(كلامٌ لم يُكتب)'; // his line on the screen when he spoke and Google wrote nothing
 const REDO_HOLD_MS = 20000; // after «أعد» he repeats from his place: an unannounced open_mushaf elsewhere is the slip itself
-// In salat the voice is low. The phone's recording of 2026-11-04 06:08 (mic max 0.01–0.11) gave Gemini nothing in 6 of 6
-// replays; the same audio normalised to −20 dBFS (×8) was heard in 5 of 6 (archive/scratch-2026-11-06/replay/README.md).
-const SALAT_TARGET_RMS = 0.1; // −20 dBFS, on his voiced frames
-const SALAT_MAX_GAIN = 8;
+// In salat the voice is low. A gain stage for it (SALAT_GAIN in quiet.ts) is off since N5's live re-check (11-10):
+// Gemini heard his quiet prayer better as recorded than raised.
 // His own voice, played back when he disputes a correction: the last two minutes of what the teacher hears stay on the
 // phone (never sent anywhere; the R2 recording is the owner's separate path), and the audio the last reply was about is
 // played through the speaker with the mic kept from Gemini meanwhile (user 2026-11-06).
@@ -906,8 +904,8 @@ export class RecitationSession {
   }
 
   // ── mic & turns ────────────────────────────────────────────────────────
-  /** In salat the stream to Gemini is raised to the replay's level: a gain that brings his voiced frames to −20 dBFS,
-   *  at most ×8, lowered at once on a loud frame so nothing clips. Outside salat a voice that stays quiet is raised
+  /** In salat, with SALAT_GAIN.on (off by default, N5), the stream to Gemini is raised: a gain that brings his voiced
+   *  frames to −20 dBFS, at most ×8, lowered at once on a loud frame so nothing clips. Outside salat a voice that stays quiet is raised
    *  (quiet.ts) only when QUIET.raise says so (by default it is measured and named, not raised). The recording (recorder.ts) keeps what the mic heard. */
   private raise(f32: Float32Array): number {
     if (!this.praying) {
@@ -930,6 +928,7 @@ export class RecitationSession {
     }
     this.quiet.skip();
     this.lifted = null;
+    if (!SALAT_GAIN.on) return 1;
     let sum = 0;
     let peak = 0;
     for (let i = 0; i < f32.length; i++) {
@@ -939,7 +938,7 @@ export class RecitationSession {
     }
     const rms = Math.sqrt(sum / Math.max(1, f32.length));
     if (rms > 0.006) this.salatRms = this.salatRms ? this.salatRms * 0.9 + rms * 0.1 : rms; // his voice, not the room
-    const want = this.salatRms ? Math.min(SALAT_MAX_GAIN, Math.max(1, SALAT_TARGET_RMS / this.salatRms)) : 1;
+    const want = this.salatRms ? Math.min(SALAT_GAIN.max, Math.max(1, SALAT_GAIN.target / this.salatRms)) : 1;
     this.salatGain = want < this.salatGain ? want : this.salatGain * 0.8 + want * 0.2; // down at once, up slowly
     const g = Math.min(this.salatGain, peak > 0 ? 0.95 / peak : this.salatGain);
     if (g !== 1) for (let i = 0; i < f32.length; i++) f32[i] *= g;

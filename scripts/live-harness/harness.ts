@@ -14,6 +14,7 @@
 import { readFileSync, appendFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { RecitationSession } from '../../client/src/live/session';
+import { SALAT_GAIN } from '../../client/src/live/quiet';
 import { mintToken } from '../../client/src/live/token';
 import { normalizeTranscript } from '../../client/src/utils/arabic';
 import { riwayaOf, type RiwayaKey } from '../../client/src/live/riwayat';
@@ -247,15 +248,12 @@ try {
 }
 out({ k: 'connected', sample: sample.id, model: MODEL, riwaya: mushaf.key, start: st });
 if (st.kind === 'announce') s.send({ realtimeInput: { text: st.say } });
-// SALAT=1: the session is in salat from the first frame (as after his takbir); SALAT_GAIN=0 keeps the salat gain
-// stage off, so Gemini and the segmenter hear the mic as it is (N5: is the deployed salat gain a help or a harm?)
+// SALAT=1: the session is in salat from the first frame (as after his takbir). SALAT_GAIN=1 / 0 turns the salat gain
+// stage on / off (quiet.ts SALAT_GAIN; off by default since N5's measure of 11-10, made with this switch).
+if (process.env.SALAT_GAIN) SALAT_GAIN.on = process.env.SALAT_GAIN === '1';
 if (process.env.SALAT === '1') {
-  if (process.env.SALAT_GAIN === '0') {
-    const raise = s.raise.bind(s);
-    s.raise = (f32: Float32Array) => (s.praying ? 1 : raise(f32));
-  }
   s.setPraying(true, '(ملاحظة آلية من التطبيق: كبّر تكبيرة الإحرام، فهو الآن في الصلاة. طبّق قواعد الصلاة، ولا تقل شيئاً الآن.)');
-  out({ k: 'salat', gain: process.env.SALAT_GAIN !== '0' });
+  out({ k: 'salat', gain: SALAT_GAIN.on });
 }
 
 // lead-in: he waits a moment after the ring before reciting

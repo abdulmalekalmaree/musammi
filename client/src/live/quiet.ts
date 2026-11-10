@@ -108,3 +108,13 @@ export class QuietGain {
     this.hold = 0;
   }
 }
+
+// The salat gain (session.ts raise(), in salat): his voiced frames brought to −20 dBFS, at most ×8. Made on the 11-06
+// replay (the 11-04 06:08 prayer: as recorded 0 of 6 runs heard, ×8 5 of 6). Re-measured 11-10 (N5, live harness,
+// gemini-3.8-live, the same prayer in salat): with this stage Google wrote words in 1 of 5 runs, without it in 4 of 5;
+// a quiet Fajr (11-04 06:21) 1 of 3 with, 3 of 3 without; a normal session 196 vs 294 words. Off: Gemini hears the mic.
+export const SALAT_GAIN = {
+  on: false,
+  target: 0.1, // −20 dBFS, on his voiced frames
+  max: 8,
+};

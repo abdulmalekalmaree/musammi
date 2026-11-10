@@ -2,7 +2,7 @@
 // louder, as in salat). client/src/live/quiet.ts alone, then through RecitationSession.onMic() with 100 ms frames.
 // Build: client/node_modules/.bin/esbuild test/quiet_gain.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/quiet.mjs
 // Run:   node /tmp/hw/quiet.mjs   (from the repo root; exit 1 on a failure)
-import { QuietGain, QUIET } from '../client/src/live/quiet';
+import { QuietGain, QUIET, SALAT_GAIN } from '../client/src/live/quiet';
 import { RecitationSession } from '../client/src/live/session';
 (globalThis as any).WebSocket = { OPEN: 1 };
 (globalThis as any).document = { addEventListener() {}, removeEventListener() {}, visibilityState: 'visible' };
@@ -197,13 +197,17 @@ for (const what of ['answer', 'word']) {
   for (let t = 0; t < 10; t++) s.onMic(frame(0.07)), (s.lastActiveAt = Date.now()), outs.push(rms(s.lifted ?? [0]));
   check(`session: the echo of ${what === 'answer' ? 'an answer' : '«أعد»'} reaches the segmenter as heard`, outs.length > 0 && outs.every((r) => Math.abs(r - 0.07) < 0.002), { outs: outs.map((r) => r.toFixed(3)) });
 }
-// 8. In salat the salat stage works (as before), and leaving it the quiet stage starts from ×1.
-{
+// 8. In salat the gain is off by default (N5 11-10: the raised prayer was heard less): Gemini gets the mic as it is.
+//    With SALAT_GAIN.on the old stage still works (0.014 → about 0.1).
+for (const on of [false, true]) {
+  SALAT_GAIN.on = on;
   const { s, sent } = session();
   s.praying = true;
   for (let i = 0; i < 40; i++) s.onMic(frame(0.014));
   const r = rms(sent.at(-1)!, 32767);
-  check('salat: its own stage (0.014 → about 0.1)', r > 0.08 && r <= 0.115, { rms: r.toFixed(3) });
+  if (on) check('salat, SALAT_GAIN.on: its stage (0.014 → about 0.1)', r > 0.08 && r <= 0.115, { rms: r.toFixed(3) });
+  else check('salat, default: not raised (0.014 stays 0.014)', Math.abs(r - 0.014) < 0.0005, { rms: r.toFixed(4) });
 }
+SALAT_GAIN.on = false;
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);
