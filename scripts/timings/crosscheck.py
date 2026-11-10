@@ -2,6 +2,7 @@
 """A second model listens to every ayah, and every place the app could cut is checked against what it heard.
 
   ~/.venvs/asr-eval/bin/python scripts/timings/crosscheck.py SLUG [surah ...] [--redo]
+  ~/.venvs/asr-eval/bin/python scripts/timings/crosscheck.py SLUG surah ... --repo     (audit the files already in the app)
 
 The model is Abdou/quran-asr-small (a conformer CTC trained on Quran recitation, Warsh included; sherpa-onnx): it shares
 nothing with the aligner (torchaudio MMS_FA), writes the Uthmani letters it hears and gives each letter a time.
@@ -184,11 +185,17 @@ def check_ayah(x: dict, wt: dict) -> list[str]:
     return bad
 
 
-def check_surah(slug: str, s: int) -> dict:
+def check_surah(slug: str, s: int, repo: bool = False) -> dict:
+    """repo: the words file already in the app (any reciter of reciters.json) instead of this pipeline's output: an
+    audit of timings made another way. Nothing is known then of joins and repeats, so they show as flags."""
     cfg = T.reciter(slug)
     q = T.quran(cfg['riwaya'])
-    rows = json.load(open(T.path('out', slug, s, 'json')))
-    rep = {v['a']: v for v in json.load(open(T.path('rep', slug, s, 'json')))['ayat']}
+    if repo:
+        rows = json.load(open(T.words_path(cfg['riwaya'], cfg.get('words', slug), s)))
+        rep = {x['a']: {'pause_lo': [0, 0], 'pause_hi': [0, 0]} for x in rows}
+    else:
+        rows = json.load(open(T.path('out', slug, s, 'json')))
+        rep = {v['a']: v for v in json.load(open(T.path('rep', slug, s, 'json')))['ayat']}
     H = Hearing(slug, s)
     res = []
     for i, x in enumerate(rows):
@@ -240,25 +247,36 @@ def check_surah(slug: str, s: int) -> dict:
                     **({'repeated': len(extras)} if extras else {})})
     H.save()
     out = {'surah': s, 'ayat': res}
-    json.dump(out, open(T.path('xc', slug, s, 'json'), 'w'), ensure_ascii=False)
+    json.dump(out, open(T.path('xc-repo' if repo else 'xc', slug, s, 'json'), 'w'), ensure_ascii=False)
     return out
 
 
 def main():
     args = sys.argv[1:]
-    redo = '--redo' in args
+    redo, repo = '--redo' in args, '--repo' in args
     args = [x for x in args if not x.startswith('--')]
     slug = args[0]
     surahs = [int(x) for x in args[1:]] or list(range(1, 115))
+    kinds: dict[str, int] = {}
+    ayat = flagged = 0
     for s in surahs:
         try:
-            if not os.path.exists(T.path('out', slug, s, 'json')) or (not redo and os.path.exists(T.path('xc', slug, s, 'json'))):
+            if repo:
+                out = check_surah(slug, s, repo=True)
+            elif not os.path.exists(T.path('out', slug, s, 'json')) or (not redo and os.path.exists(T.path('xc', slug, s, 'json'))):
                 continue
-            out = check_surah(slug, s)
-            bad = sum(1 for e in out['ayat'] if e['problems'])
-            print(f'{slug} {s:3d}: {len(out["ayat"])} ayat, {bad} flagged', flush=True)
+            else:
+                out = check_surah(slug, s)
+            bad = [e for e in out['ayat'] if e['problems']]
+            ayat, flagged = ayat + len(out['ayat']), flagged + len(bad)
+            for e in bad:
+                for k in {p.split(':')[0] for p in e['problems']}:
+                    kinds[k] = kinds.get(k, 0) + 1
+            print(f'{slug} {s:3d}: {len(out["ayat"])} ayat, {len(bad)} flagged', flush=True)
         except Exception as e:  # noqa
             print(f'{slug} {s:3d}: FAILED {type(e).__name__}: {str(e)[:200]}', flush=True)
+    if repo:
+        print(f'{slug}: {flagged} of {ayat} ayat flagged; ayat per kind: {kinds}')
 
 
 if __name__ == '__main__':

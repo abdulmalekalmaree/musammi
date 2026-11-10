@@ -46,6 +46,8 @@ VOWELS = set("aiueo'")
 REPEAT_MIN = 5  # consonants heard that the text does not have, in one run
 REPEAT_WORDS = 10  # a repeated passage is at most this many words
 REPEAT_SIM = 0.55  # how alike the run and the words it repeats must be
+REPEAT_HEARD = 0.12  # every word of both utterances is heard at least this well (a word that is not there: ≈ 0;
+# 0.05 let through passages placed two words off, 4:97, 5:68: repair.py then looks again at the breath)
 PRE_HEARD = 0.05  # every word of the isti'adha / basmala is heard at least this well when it is spoken
 
 
@@ -272,7 +274,12 @@ class Surah:
                 good = []
                 for a, b in reps:
                     both = [el2[n][2] for n, (x, _kept) in enumerate(script) if a <= x < b]
-                    if min(both) >= PRE_HEARD:
+                    first_end = max(el2[n][1] for n, (x, kept) in enumerate(script) if a <= x < b and not kept)
+                    again = min(el2[n][0] for n, (x, kept) in enumerate(script) if a <= x < b and kept)
+                    # if he breathed in between, the second utterance begins where the voice returns
+                    stops = [(rs, re_) for rs, re_, _q in T.breaths(self.rel, first_end - 300, again + 300, T.WAQF_BREATH_MS)]
+                    anchored = not stops or any(re_ - 350 <= again <= re_ + 200 and first_end <= rs + 150 for rs, re_ in stops)
+                    if min(both) >= REPEAT_HEARD and anchored:
                         good.append((a, b))
                     else:
                         for entry in log:

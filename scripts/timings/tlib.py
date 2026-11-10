@@ -81,12 +81,33 @@ def audio_url(cfg: dict, s: int) -> str:
     return cfg['audio'].format(s=s)
 
 
+YT_DLP = [os.path.expanduser('~/.local/bin/uvx'), '-q', 'yt-dlp']
+
+
+def hosted_path(slug: str, s: int) -> str:
+    """A recording that has no file per surah on the web (YouTube): the file made here, the one the timings are of.
+    It is kept (hosted/<slug>/NNN.mp3, 64 kbps mono, constant bitrate) to be put where the app can fetch it."""
+    return path('hosted', slug, s, 'mp3')
+
+
 def fetch(slug: str, s: int) -> str:
-    """The surah's published file, downloaded once."""
+    """The surah's published file, downloaded once. From YouTube (reciters.json "yt": surah → video id; run on the
+    VM only): the best audio, re-encoded once to the file that will be hosted."""
+    cfg = reciter(slug)
+    if cfg.get('yt'):
+        p = hosted_path(slug, s)
+        if not (os.path.exists(p) and os.path.getsize(p) > 1000):
+            vid = cfg['yt'][str(s)]
+            tmp = p[:-4] + '.src'
+            subprocess.run(YT_DLP + ['-f', 'bestaudio', '--no-playlist', '-o', tmp, f'https://www.youtube.com/watch?v={vid}'], check=True, capture_output=True)
+            subprocess.run([FFMPEG, '-loglevel', 'error', '-y', '-i', tmp, '-vn', '-ac', '1', '-ar', '44100', '-c:a', 'libmp3lame', '-b:a', '64k',
+                            '-write_xing', '0', '-id3v2_version', '0', p + '.tmp.mp3'], check=True)
+            os.replace(p + '.tmp.mp3', p)
+            os.remove(tmp)
+        return p
     p = path('audio', slug, s, 'mp3')
     if os.path.exists(p) and os.path.getsize(p) > 1000:
         return p
-    cfg = reciter(slug)
     subprocess.run(['curl', '-sS', '-L', '--fail', '--retry', '4', '--retry-delay', '3', '-A', 'Mozilla/5.0', '-o', p + '.tmp', audio_url(cfg, s)], check=True)
     os.replace(p + '.tmp', p)
     return p
@@ -96,7 +117,8 @@ def decode(slug: str, s: int) -> np.ndarray:
     """The surah as 16 kHz mono float32 (in memory: PCM of a whole recording would not fit the disk). From the
     published file while it is there, else from the small copy kept for the checks (lo/<slug>/NNN.opus)."""
     lo = path('lo', slug, s, 'opus')
-    src = lo if os.path.exists(lo) and not os.path.exists(path('audio', slug, s, 'mp3')) else fetch(slug, s)
+    there = os.path.exists(path('audio', slug, s, 'mp3')) or os.path.exists(hosted_path(slug, s))
+    src = lo if os.path.exists(lo) and not there else fetch(slug, s)
     pcm = subprocess.run([FFMPEG, '-loglevel', 'error', '-i', src, '-ac', '1', '-ar', str(SR), '-f', 's16le', '-'],
                          check=True, capture_output=True).stdout
     return np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
@@ -104,8 +126,10 @@ def decode(slug: str, s: int) -> np.ndarray:
 
 def keep_small(slug: str, s: int) -> None:
     """A 16 kHz mono copy (opus, ~11 MB per hour) for the second model and the clips; the published file (up to
-    144 MB per hour) is then removed unless KEEP_AUDIO is set."""
+    144 MB per hour) is then removed unless KEEP_AUDIO is set. A file made here to be hosted is never removed."""
     lo, mp3 = path('lo', slug, s, 'opus'), path('audio', slug, s, 'mp3')
+    if os.path.exists(hosted_path(slug, s)):
+        return
     if not os.path.exists(lo):
         subprocess.run([FFMPEG, '-loglevel', 'error', '-y', '-i', mp3, '-ac', '1', '-ar', str(SR), '-c:a', 'libopus', '-b:a', '24k', '-f', 'opus', lo + '.tmp'], check=True)
         os.replace(lo + '.tmp', lo)
@@ -221,10 +245,12 @@ def word_after_breath(words: list[list], rs: int, re_: int) -> int | None:
     words: [word, start, end, score, [start of each letter]] as the aligner placed them.
     The level alone cannot tell: a ص or a ف is under the quiet threshold for 200 ms («مِن صَلْصَٰلٖ»), the closure of
     a doubled ب lasts 350 ms («رَبِّكُمَا»). So the letters decide. No breath if a word is under way (two of its
-    letters begin before the quiet and it goes on after), or if two letters of a word begin inside the quiet (soft
-    consonants, not silence). Else the word after the breath is the first whose letters, all but perhaps the first
-    (the aligner may begin it in the silence), begin after the quiet starts. None: no breath, or no such word."""
-    if not words or len(words[0]) < 5:  # no letters kept: by the spans
+    letters begin before the quiet and two after the quiet begins), or if three letters of a word begin inside the
+    quiet (soft consonants, not silence). One letter may be misplaced by the aligner: the last of the word before,
+    late in the silence, or the first of the word after, early in it. The word after the breath is the first that
+    starts no sooner than 200 ms before the quiet and whose letters, all but perhaps the first, begin after the quiet
+    starts. None: no breath, or no such word."""
+    if not words or any(len(x) < 5 for x in words):  # no letters kept: by the spans
         for n, (_j, st, en, *_r) in enumerate(words):
             if n and rs - 200 <= st < re_ - 60 and en > re_ + 60:
                 return n
@@ -232,10 +258,10 @@ def word_after_breath(words: list[list], rs: int, re_: int) -> int | None:
     for _j, _st, _en, _p, letters in words:
         before = sum(1 for t in letters if t <= rs + 40)
         inside = sum(1 for t in letters if rs + 40 < t < re_ - 40)
-        if (before >= 2 and before < len(letters)) or inside >= 2:
+        if (before >= 2 and len(letters) - before >= 2) or inside >= 3:
             return None
     for n, (_j, _st, _en, _p, letters) in enumerate(words):
-        if n and sum(1 for t in letters if t > rs + 40) >= max(1, len(letters) - 1):
+        if n and letters[0] >= rs - 200 and sum(1 for t in letters if t > rs + 40) >= max(1, len(letters) - 1):
             return n
     return None
 

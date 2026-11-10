@@ -22,5 +22,33 @@
     "folder": "https://archive.org/download/mp3quran34/",
     "source": "archive.org item mp3quran34, uploaded 2018 by mp3quran.net's own account (mp3qurandotnet), CC BY-ND 4.0; the reciter is no longer listed on mp3quran.net",
     "tareeq": "الأزرق"
+  },
+  "abderrahim-naboulsi": {
+    "riwaya": "warsh",
+    "name": "عبد الرحيم النابلسي",
+    "audio": null,
+    "folder": null,
+    "yt_playlist": "PLqi7m5ZKUQDFXfFIdtOuBRDuHgSdlFADI",
+    "yt": {"1":"bq-oeMGwfOs","2":"JaeiHIcUASc","3":"DoFLz2nOAe8","4":"rnlpdeo7E-w","5":"ah1NTM1rC3Y","6":"fwV9D7nJSHE","7":"jcNv1X9wL6s","8":"x8L2ULqrqcQ","9":"-shL6Q1pvlQ","10":"2xurEtI5e44","11":"FPD2r19rrBU","12":"TJXbIXTPV5g","13":"KM0rBSWNgFA","14":"SHVeIwGyAhE","15":"EcGVBgofHbo","16":"dgmR5eg1gWo","17":"qIZlGjHViB4","18":"hFYLv2HjOW4","19":"_73TvbsFSj0","20":"kDmv0ageG8o","21":"fDidSVx66HU","22":"RT4kRM8_RyE","23":"v44D0hNr9Hs","24":"y562_cSwHa8","25":"DhQDSGBy4Is","26":"IqOPlYxQYQ8","27":"FBwmSl3cLrM","28":"SqpJ8xa92Fw","29":"mYIqB1t5SN0","30":"pTzX8sJB0Cc","31":"KbGMWA3GYnQ","32":"pu5V6BFOXQU","33":"Zn_vpTMlMO8","34":"60X1bn9kjv0","35":"hn7PQphyPOM","36":"-EWLYwAEejo","37":"lxnfpNbL99c","38":"WwNz2_Q8omM","39":"I8qBH-uxwuI","40":"rmT4Rsy-GPI","41":"slfqmTz_cmk","42":"iWuwjjeCYUk","43":"W4x3GN6H8IM","44":"Nt9G7NFVrPo","45":"9HUo_k8XCqQ","46":"01Vu67yLMfs","47":"-svR7RzHM3c","48":"Ptj_IsPI4DM","49":"jiD46XwMFJo","50":"vjddU9S0Kns","51":"onVur9gT7HE","52":"5JQHI8cujXU","53":"5OYsJrNCWWM","54":"WgdeyHCJxEE","55":"hGf2EUiet30","56":"2A27zXUvwac","57":"V17rvTjj4zo","58":"-yYNhJT3WPA","59":"ogLWJLX-Ve8","60":"36_skmmqSgs","61":"W2o0RVucp2Q","62":"3C23uZaNobA","63":"zp1aWysbh8w","64":"sjOwSi4dkds","65":"11aWSvUtvhM","66":"SsnyjpLLIpE","67":"ZP5ahb7pqsM","68":"GepAY9XnY7U","69":"hMM8aYAHwMs","70":"n2exY9yPhdM","71":"iS7RjBoVnao","72":"_ifaFN5akPY","73":"U5vGG3Xe_uI","74":"ieV-gb7MRR0","75":"qUp4xAfXcaQ","76":"1_Vzg1msWFk","77":"ivLX2jThUDI","78":"7a80Ti84oRM","79":"ger-mbZgMgE","80":"hZel04nu7Dg","81":"aObSiqH64iM","82":"J9Vjdhm6gAo","83":"Q7m7jXGnz-Q","84":"8QNVehut0RU","85":"ZK0LlFYNvxw","86":"VwPCSq5FbqI","87":"v9gw2wmYjuM","88":"tvuDtUSb1Bg","89":"_P9NvYnGlWM","90":"XMu3rjt_GFo","91":"Q6coQNrDPTg","92":"ukiO6pmnsWY","93":"35KMueWn2gE","94":"6yvi7ONf8ZU","95":"AG0D-vYG3_4","96":"d4uLtkqJ9z4","97":"wBgTCBKzH9s","98":"u2rxnN24E3E","99":"H5-7TVyR1hY","100":"kGHzE5HzdRc","101":"5WKAGhy63Pk","102":"RVvLjFaVs-A","103":"EihMSsZjXvc","104":"CtQFdN9ULSM","105":"X346cYSFa-c","106":"j0ZwXbaUR_8","107":"7CL9jCv0_uM","108":"4ovK76XTRa0","109":"-32qd5MZOzQ","110":"y2ZNQihwqbU","111":"GQCiymHbMxw","112":"L2sD80FS2xs","113":"-kur5uYU5xg","114":"d14-AUyX6eo"},
+    "source": "YouTube, channel «أشرطة إسلامية» (Islamic tapes, UChtfpMN_Ul8CgwmYUAbQyZA), playlist «القرآن الكريم كاملا بصوت القارئ عبد الرحيم النابلسي رواية ورش عن نافع من طريق الأزرق», one video per surah, uploaded 2023-11; no licence stated (standard YouTube). archive.org has the same mushaf only by hizb/thumn (001_20230611, 31_2022022zzzzzzzzzzzzzzzzzz). No address the app can fetch by range: the files made on the VM (hosted/) must be put on the owner's storage first",
+    "tareeq": "الأزرق"
+  },
+  "laayoun-kouchi": {
+    "riwaya": "warsh",
+    "name": "العيون الكوشي",
+    "audio": "https://cdn.mp3quran.net/audio/laayoun-kouchi/r1/{s:03d}.mp3",
+    "folder": "https://cdn.mp3quran.net/audio/laayoun-kouchi/r1/",
+    "read": 16,
+    "source": "mp3quran.net read 16 (with ayah timings); word timings made 2026-10/11 by scripts/align_timings.py + build_word_timings.py. Listed here only so that crosscheck.py --repo and the listening page can be used on them",
+    "tareeq": "الأزرق",
+    "words": "laayoun-kouchi"
+  },
+  "laayoun-kouchi-v2": {
+    "riwaya": "warsh",
+    "name": "العيون الكوشي (إعادة)",
+    "audio": "https://cdn.mp3quran.net/audio/laayoun-kouchi/r1/{s:03d}.mp3",
+    "folder": "https://cdn.mp3quran.net/audio/laayoun-kouchi/r1/",
+    "source": "the same recording as laayoun-kouchi, timed again by scripts/timings for comparison (11-10: the second model flags 39 of 230 ayat of the files in the app, surahs 25 36 67 78). Published to words/laayoun-kouchi-v2, which the app does not read",
+    "tareeq": "الأزرق"
   }
 }

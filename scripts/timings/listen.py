@@ -55,7 +55,7 @@ def ayah(slug: str, key: str) -> dict:
     order = [x['a'] for x in rows]
     return {'k': key, 'words': [w for w in text.split() if LETTERS.search(w)], 'entry': cur[a], 'ok': a in ok,
             'why': review['ayat'].get(key, {}).get('why', []), 'joined': review.get('joined', {}).get(key, ''),
-            'marks': [m for m in marks if m['a'] == a], 'errors': errors, 'url': cfg['audio'].format(s=s),
+            'marks': [m for m in marks if m['a'] == a], 'errors': errors, 'url': (cfg.get('audio') or '/audio/' + slug + '/{s:03d}.mp3').format(s=s),
             'published': all(v is not None for v in next(x for x in rows if x['a'] == a)['w']),
             'prev': f'{s}:{order[order.index(a) - 1]}' if order.index(a) else None,
             'next': f'{s}:{order[order.index(a) + 1]}' if order.index(a) + 1 < len(order) else None}
@@ -77,6 +77,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if u.path == '/':
                 return self.reply(open(os.path.join(HERE, 'listen.html'), 'rb').read(), 'text/html')
+            if u.path.startswith('/audio/'):  # a recording kept on this machine only (TIMINGS_WORK/hosted): whole file
+                slug, name = u.path.split('/')[2:4]
+                f = os.path.join(os.path.expanduser(os.environ.get('TIMINGS_WORK', '~/timings-work')), 'hosted', os.path.basename(slug), os.path.basename(name))
+                return self.reply(open(f, 'rb').read(), 'audio/mpeg')
             if u.path == '/api/reciters':
                 return self.reply([{'slug': k, 'name': v['name'], 'riwaya': v['riwaya']} for k, v in reciters().items()
                                    if os.path.isdir(os.path.dirname(O.words_file(v['riwaya'], k, 1)))])

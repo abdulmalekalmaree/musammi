@@ -35,7 +35,7 @@ EARLY_MS = 500
 STABLE_MS = 600  # walk vs alone, per word onset
 MAXW_FLOOR = 7000
 SCORE_FLOOR = 0.05  # mean letter probability under which the ayah is not what is heard there
-SOFT_MS = 350  # a soft consonant before the level rises
+SOFT_LETTERS = set('فحخسشصثهزذ')  # voiceless or weak at the start of a word
 SNAP_MS = 1500  # a pause is a word's only if the word begins this near the voice's return
 SHORT_LETTERS, SHORT_DEV = 15, 1.4  # an ayah of a few letters with a long madd: ×/÷ 4
 RULES = ('after',)
@@ -47,7 +47,7 @@ def quiet_before(rel, ms: float) -> int:
     return int((rel[lo:hi] < 0).sum()) * 10
 
 
-def build_one(rel, text: str, a: int, lo: int, hi: int, spans: list[list], rule: str, extras: list[list] = ()) -> dict:
+def build_one(rel, text: str, a: int, lo: int, hi: int, spans: list[list], rule: str, extras: list[list] = (), breath_word: dict | None = None) -> dict:
     """build_word_timings.build() for one ayah, with these differences.
     g (the free time before a word) is not more than the quiet measured just before its onset: the aligner's letters
     end before the sound does, and a clip must not start inside the previous word's madd.
@@ -75,6 +75,11 @@ def build_one(rel, text: str, a: int, lo: int, hi: int, spans: list[list], rule:
         # Is it a stop between two words, and which word begins after it? (T.word_after_breath: by the letters)
         m = T.word_after_breath(spans, rs, re_)
         k = spans[m][0] if m is not None and spans[m][0] < n else None
+        if k is not None and breath_word and str(k) in breath_word and w[breath_word[str(k)]] is not None:
+            k = breath_word[str(k)]  # repair.py: the second model hears this word begin where the voice returns
+            if not rs - 3000 < w[k] < re_ + 200:
+                continue
+            w[k] = re_
         if k is None or not stops(k, quiet) or w[k] - re_ > SNAP_MS:
             continue
         prv = next((w[m] for m in range(k - 1, -1, -1) if w[m] is not None), 0)
@@ -82,9 +87,14 @@ def build_one(rel, text: str, a: int, lo: int, hi: int, spans: list[list], rule:
         if not prv < re_ < nxt:
             continue
         jumla.add(k)
-        # the word begins where the voice returns; a soft first letter (ف، س، ه…) is under the quiet threshold, so
-        # an onset the aligner hears up to 350 ms before the level rises is kept (78:20 «فكانت»: both models)
-        at = w[k] if max(rs, re_ - SOFT_MS) <= w[k] < re_ - 60 else re_
+        # The word begins where the voice returns. But a soft first letter (ف، ح، س، ص…) stays under the quiet
+        # threshold, up to 440 ms (al-Hadidi 97:5 «حتى», Benkirane 78:20 «فكانت»: both models hear it before the
+        # level rises): an onset the aligner puts inside the quiet is kept. An onset before the quiet is the
+        # aligner starting the letter in the previous word's tail: then the voice's return, 200 ms sooner for a
+        # soft letter (silence at a clip's start costs nothing, a clipped consonant does).
+        ls = T.LETTERS.findall(printed[k])
+        soft = bool(ls) and (ls[2] if len(ls) > 2 and ls[0] in 'اٱ' and ls[1] == 'ل' else ls[0]) in SOFT_LETTERS
+        at = w[k] if rs + 40 <= w[k] < re_ - 60 else max(rs + 40, re_ - (200 if soft else 0))
         w[k], g[k] = at, max(0, at - rs)
     return {'a': a, 'e': hi, 'w': w, 'g': g, 'j': sorted(jumla)}
 
@@ -182,7 +192,7 @@ def build_all(slug: str, surahs: list[int]) -> dict:
                 rows.append({'a': a, 'e': r['hi'], 'w': [r['lo']] + [None] * (len(T.printed(text)) - 1), 'g': [0] + [None] * (len(T.printed(text)) - 1), 'j': [0]})
             else:
                 extras = r.get('extras', [])
-                tried = [(rule, build_one(rel, text, a, r['lo'], r['hi'], r['words'], rule, extras)) for rule in RULES]
+                tried = [(rule, build_one(rel, text, a, r['lo'], r['hi'], r['words'], rule, extras, r.get('breath_word'))) for rule in RULES]
                 checked = [(rule, x, validate(rel, s, x, text, r['letters'] + r.get('extra_letters', 0), rate, maxw, extras)) for rule, x in tried]
                 rule, x, bad = next(((ru, x, b) for ru, x, b in checked if not b), checked[0])
                 v['rule'] = rule

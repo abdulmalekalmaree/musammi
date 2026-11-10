@@ -24,17 +24,19 @@ for k in $(seq 0 $((P - 1))); do
 done
 wait
 grep -h FAILED "$WORK"/logs/$SLUG.xc.*.log
-# short repeats where the second model disagrees, then the entries and the second model's verdict again
-for k in $(seq 0 $((P - 1))); do
-  ALIGN_THREADS=2 TIMINGS_WORK=$WORK $ALIGN "$HERE/repair.py" "$SLUG" $(split $k) > "$WORK/logs/$SLUG.repair.$k.log" 2>&1 &
+# short repeats where the second model disagrees, then the entries and the second model's verdict again; twice
+for ROUND in 1 2; do
+  for k in $(seq 0 $((P - 1))); do
+    ALIGN_THREADS=2 TIMINGS_WORK=$WORK $ALIGN "$HERE/repair.py" "$SLUG" $(split $k) > "$WORK/logs/$SLUG.repair.$k.log" 2>&1 &
+  done
+  wait
+  grep -h "FAILED" "$WORK"/logs/$SLUG.repair.*.log
+  grep -h "^total" "$WORK"/logs/$SLUG.repair.*.log | tr '\n' ' '; echo
+  TIMINGS_WORK=$WORK $ALIGN "$HERE/build.py" "$SLUG" | tee "$WORK/logs/$SLUG.build.json"
+  for k in $(seq 0 $((P - 1))); do
+    XC_THREADS=2 TIMINGS_WORK=$WORK $XC "$HERE/crosscheck.py" "$SLUG" $(split $k) --redo > "$WORK/logs/$SLUG.xc.$k.log" 2>&1 &
+  done
+  wait
+  grep -h FAILED "$WORK"/logs/$SLUG.xc.*.log
 done
-wait
-grep -h "FAILED" "$WORK"/logs/$SLUG.repair.*.log
-grep -h "^total" "$WORK"/logs/$SLUG.repair.*.log | tr '\n' ' '; echo
-TIMINGS_WORK=$WORK $ALIGN "$HERE/build.py" "$SLUG" | tee "$WORK/logs/$SLUG.build.json"
-for k in $(seq 0 $((P - 1))); do
-  XC_THREADS=2 TIMINGS_WORK=$WORK $XC "$HERE/crosscheck.py" "$SLUG" $(split $k) --redo > "$WORK/logs/$SLUG.xc.$k.log" 2>&1 &
-done
-wait
-grep -h FAILED "$WORK"/logs/$SLUG.xc.*.log
 echo "finished $SLUG: $(ls "$WORK/xc/$SLUG" | wc -l) surahs cross-checked"

@@ -19,26 +19,34 @@ only the small files below come to the repo.
 
 ```
 export TIMINGS_WORK=~/hw/night/N2/work
-scripts/timings/run_parallel.sh SLUG 7 4              # align.py in 7 processes: emissions (the slow part), walk, boundaries
-~/.venvs/hifz-align/bin/python scripts/timings/build.py SLUG        # the app's entries + the checks on the audio
-~/.venvs/asr-eval/bin/python  scripts/timings/crosscheck.py SLUG    # a second model listens to every ayah
+scripts/timings/run_parallel.sh SLUG 7 4 --prepare    # the aligner's emissions for every surah: the slow part
+scripts/timings/finish.sh SLUG 8 --redo               # walk, entries + checks, second model, repair, both again
 python3 scripts/timings/publish.py SLUG               # words files + review file, then the marks re-applied
 ```
 
-1. `align.py`: the aligner's emissions for the whole surah (kept), a walk through the surah in ~4 minute windows
-   with **no star token between ayat** (the star swallows soft words), the isti'adha and basmala as text when they are
-   heard, every ayah boundary in the middle of the measured pause, then each ayah aligned alone between its boundaries.
-2. `build.py`: w, g, j as `build_word_timings.py` makes them (jumlas = the reciter's real pauses: ≥ 300 ms of quiet,
-   ≥ 200 ms after a waqf mark; the word after the pause starts where the voice returns). Checks on the audio:
-   increasing onsets, voice in every word, no onset inside a pause, the ayah's voiced time against its letters, the
-   aligner's score, the walk and the ayah-alone alignment agreeing, a pause at each ayah boundary.
+`finish.sh` runs, for the surahs whose emissions exist:
+
+1. `align.py`: a walk through the surah in ~4 minute windows with **no star token between ayat** (the star swallows
+   soft words), the isti'adha and basmala as text when they are heard, every ayah boundary in the middle of the
+   measured pause, then each ayah aligned alone between its boundaries. A passage the reciter says twice (a breath,
+   then again from a few words back) is found in the model's own hearing and aligned as said twice.
+2. `build.py`: w, g, j as `build_word_timings.py` makes them, with a stricter idea of a breath: ≥ 300 ms of quiet
+   (≥ 200 ms after a waqf mark) with 160 ms unbroken, **and between two words by the aligner's letters** (a ص, a ف
+   or the closure of a doubled ب is quiet for 200–400 ms inside a word). Checks on the audio: increasing onsets, voice
+   in every word, no onset inside a pause, the ayah's voiced time against its letters, the walk and the ayah-alone
+   alignment agreeing, a pause at each ayah boundary.
 3. `crosscheck.py`: `Abdou/quran-asr-small` (another architecture, other training data) writes the letters it hears
    in each ayah, with times. Missing letters, a neighbour's word inside the ayah, a jumla's first word heard before
-   the pause ends, a pause given to the wrong word, a repeated passage: the ayah is doubted.
-4. `publish.py`: an ayah that passes everything is published with its word times. A doubted ayah is published with
+   its clip starts, a pause given to the wrong word, a repeated passage, a restart that is not where the timings
+   say: the ayah is doubted.
+4. `repair.py`: in the doubted ayat, at every breath, every way the reciter may have gone back (up to 6 words) is
+   tried as text said twice, and kept only if all its words are heard and the restart is where the voice returns.
+   Then 2 and 3 again (twice).
+5. `publish.py`: an ayah that passes everything is published with its word times. A doubted ayah is published with
    its boundaries only (the app plays it whole, from its start) and listed in the review file with the reason.
 
-`hear.py SLUG SURAH FROM_S TO_S` prints what the aligner hears in a stretch, `show.py SLUG SURAH` the verdicts.
+`hear.py SLUG SURAH FROM_S TO_S` prints what the aligner hears in a stretch, `show.py SLUG SURAH` the verdicts,
+`crosscheck.py SLUG SURAH… --repo` audits the words files already in the app (any reciter of `reciters.json`).
 
 ## Where the app cuts, and why a cut is a complete phrase
 
@@ -50,8 +58,10 @@ of the reciter. The fath stops at the next jumla start (`pausedCount`).
 Two things the recording itself decides:
 - **Joined ayat**: where the reciter does not stop between two ayat there is no silence to cut in. The boundary is
   put 40 ms before the next ayah's first letter; both ayat are listed under `joined` in the review file.
-- **Repeated words**: after a breath a reciter may go back a few words. The text has them once; such ayat are caught
-  by the second model (`repeat`, `onset`, `cut`) and held for a listen.
+- **Repeated words**: after a breath a reciter may go back a few words (Benkirane does in about one ayah in seven).
+  The words' times are those of the second utterance, the one that goes on, and the jumla starts at the restart; the
+  first utterance stays at the end of the stretch before it. So a clip that ends just before the restart word holds
+  the abandoned words too (the reciter's own stop), and the fath, which stops at the next jumla, stops there.
 
 ## Correcting by ear (any time, any reciter with word files)
 
@@ -72,6 +82,9 @@ page runs on the VM: `scripts/timings/listen_vm.sh up`, then `sync` pulls the ma
 ## A new reciter
 
 Add it to `reciters.json` (one file per surah; the app cuts the fath by byte range, so the published files must be
-constant bitrate and served with Range and CORS: `publish.py` prints what it found), run the four steps, add the
-reciter to `RECITERS` in `client/src/live/audio.ts` with `words` and no `read`, run `test/reciter_words.ts`.
+constant bitrate and served with Range and CORS: `publish.py` prints what it found), run the steps, add the reciter
+to `RECITERS` in `client/src/live/audio.ts` with `words` and no `read`, run `test/reciter_words.ts`.
+A recording that exists only on YouTube ("yt": surah → video id; yt-dlp on the VM, never the laptop) is re-encoded
+once per surah to `$TIMINGS_WORK/hosted/SLUG/NNN.mp3` (64 kbps mono, constant bitrate): those are the files the
+timings are of, and they must be put on storage the app can fetch before the reciter is added to the app.
 Tests of this folder: `python3 scripts/timings/test_timings.py`.
