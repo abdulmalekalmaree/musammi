@@ -20,7 +20,7 @@
 // What it cannot do: the transcription knows the Qur'an and sometimes writes the mushaf's word where he said another
 // or none («قالوا أرجه وابعث» heard as «قالوا أرجه وأخاه», his 11-09 22:52 audio, twice of twice). So it vouches only as
 // far as the first transcript itself got, and never for a word it did not write.
-import { PositionTracker, type Ayah, type HafsDiffs } from './reference';
+import { joinLetters, PositionTracker, type Ayah, type HafsDiffs } from './reference';
 import { normalizeTranscript } from '../utils/arabic';
 
 /** What the ear heard when a stretch ended: the words, and how many stretches they cover (2: the stretch before it
@@ -74,7 +74,9 @@ const COVER = 0.7; // the second transcript must hold this share of the words th
  *   (the same audio as «قالوا أرجه وأخاه وابعث في المدائن حاشرين», the whole ayah, 4 readings of 9).
  */
 export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard: string, first: FirstHearing): Opinion {
-  const said = normalizeTranscript(heard).split(' ').filter((w) => w.length >= 2);
+  // the opening letters spelled apart are one word (the tracker joins them, but only if they reach it: «ط س م» for 26:1,
+  // his 22:49 audio replayed, was dropped letter by letter here and «طسم» counted as not read)
+  const said = joinLetters(normalizeTranscript(heard)).split(' ').filter((w) => w.length >= 2);
   const no = (why: string): Opinion => ({ right: false, why, words: said.length });
   if (said.length < 2) return no('too short');
   if (said.length < Math.ceil(first.words * COVER)) return no(`short of the first hearing (${said.length} of ${first.words} words)`);

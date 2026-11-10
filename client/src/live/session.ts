@@ -429,7 +429,7 @@ export class RecitationSession {
   // ear: what the second ear heard when the stretch ended (undefined: not in yet; null: it cannot tell)
   private cuts: { m: ReturnType<PositionTracker['mark']>; at: number; began: number; of: Ayah[]; said: string; ear?: { heard?: Heard | null } }[] = [];
   // a «أعِد» waiting for the second ear's words of the last stretch (EAR_WAIT_MS): the generation's end is kept until then
-  private earWait: { timer: ReturnType<typeof setTimeout>; ended: unknown[] } | null = null;
+  private earWait: { timer: ReturnType<typeof setTimeout>; ended: unknown[]; at: number } | null = null;
   private stretchBegan = 0; // his first voiced frame since the last cut
   private redoPlayedAt = 0; // when the last «أعد» was played (not muted)
   private whyTold = false; // the facts of the last «أعد» were sent for the stretch being heard
@@ -1544,6 +1544,8 @@ export class RecitationSession {
     const redo = this.redoWord(normalizeTranscript(cleanSpoken(this.teacher)));
     if (redo && this.earOpinion() === 'wait') this.ev.onEvent('second ear: no words in time');
     const why = redo ? this.earMute() : '';
+    // what the second ear added to the time a «أعِد» takes (feedback speed is the user's first priority): kept with the session
+    this.ev.onEvent(`second ear: «أعِد» waited ${Date.now() - w.at} ms, ${why ? 'dropped' : 'played'}`);
     if (why) {
       this.mutedWhy = why;
       this.muted = true;
@@ -2014,7 +2016,7 @@ export class RecitationSession {
       const held = !this.voiced && !this.muted && !redo && this.mayQuote(norm);
       if (!this.voiced && !this.muted && !held && !this.earWait && cleanSpoken(this.teacher)) {
         // no guard vouches for the stretch and the second ear's words of it are a moment away: the «أعِد» waits for them
-        if (redo && this.earOpinion() === 'wait') this.earWait = { timer: setTimeout(() => this.earDecide(), EAR_WAIT_MS), ended: [] };
+        if (redo && this.earOpinion() === 'wait') this.earWait = { timer: setTimeout(() => this.earDecide(), EAR_WAIT_MS), ended: [], at: Date.now() };
         else this.voice(redo);
       }
     }

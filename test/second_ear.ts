@@ -65,10 +65,11 @@ const check = (label: string, ok: boolean, info: unknown) => {
 // ── 1. secondOpinion ──────────────────────────────────────────────────────────────────────────────────────────────
 {
   const ayat = rangeFrom(quran, 26, 30);
+  let ayat0 = ayat; // the range the last scene was set in
   /** The tracker's word index of the k-th word of ayah (s, a), and the first hearing a transcript `first` leaves. */
   const scene = (at: [number, number, number], first: string) => {
     const t = new PositionTracker();
-    t.setRange(ayat, false, mushaf.diffs);
+    t.setRange(at[1] < 30 ? (ayat0 = rangeFrom(quran, 26, 1)) : (ayat0 = ayat), false, mushaf.diffs);
     t.matched = 6;
     t.startAt(quran.find((x) => x.s === at[0] && x.a === at[1]), at[2]);
     const m = t.mark();
@@ -117,6 +118,11 @@ const check = (label: string, ok: boolean, info: unknown) => {
   s = scene([26, 42, 0], 'قالوا يا موسى إما أن تلقي وإما أن نكون نحن الملقين');
   o = secondOpinion(ayat, mushaf.diffs, s.at, 'قالوا يا موسى إما أن تلقي وإما أن نكون نحن الملقين', s.first);
   check('words of another surah where 26:42 is due: no', !o.right, o);
+  // 26:1 «طسٓمٓ» written «طس» by the live transcript, «ط س م» (letters apart) by the second ear (22:49 replayed, 35 s): the
+  // letters are one word, read right
+  s = scene([26, 1, 0], 'طس تلك آيات الكتاب المبين');
+  o = secondOpinion(ayat0, mushaf.diffs, s.at, 'ط س م تلك آيات الكتاب المبين', s.first);
+  check('«ط س م» in the second transcript: the opening letters are one word, «طسم», read right', o.right && o.words === 5, o);
   // a second transcript that heard less than the first
   s = scene([26, 61, 0], 'فلما تراءى الجمعان قال أبو موسى إنا لمدركون');
   o = secondOpinion(ayat, mushaf.diffs, s.at, 'فلما تراءى الجمعان', s.first);
@@ -263,6 +269,7 @@ const two = (text: string): Heard => ({ text, stretches: 2 });
   t.ear.land(two('فأتبعوهم مشرقين فلما تراءى الجمعان قال أصحاب موسى إنا لمدركون'));
   await tick();
   check('…its words come and read right: not played, and the generation ends then', !t.teacher.length && t.muted().startsWith('muted (second ear: followed)') && !t.s.earWait && gens() === g0 + 1, { muted: t.muted(), gens: gens() - g0 });
+  check('…and how long the «أعد» waited is kept with the session', t.events.some((e) => /^second ear: «أعِد» waited \d+ ms, dropped$/.test(e)), t.events.filter((e) => e.includes('waited')));
 }
 {
   const t = session([26, 60]);
@@ -284,6 +291,8 @@ const two = (text: string): Heard => ({ text, stretches: 2 });
   while (t.s.earWait && realNow() - t0 < 2000) await sleep(20);
   const waited = realNow() - t0;
   check('…no word from the ear: the «أعد» plays after half a second, no later', t.teacher.length === 1 && waited >= 400 && waited < 900 && t.events.includes('second ear: no words in time'), { waited, teacher: t.teacher });
+  // (the session's clock here is the test's own, which only frames move: the half second itself is measured above)
+  check('…the wait is kept with the session, played', t.events.some((e) => /^second ear: «أعِد» waited \d+ ms, played$/.test(e)), t.events.filter((e) => e.includes('waited')));
   t.ear.land(two('فأتبعوهم مشرقين فلما تراءى الجمعان قال أصحاب موسى إنا لمدركون'));
   await tick();
   check('…and words that come after that change nothing', t.teacher.length === 1 && !t.muted(), { teacher: t.teacher, muted: t.muted() });
