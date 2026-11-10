@@ -11,9 +11,11 @@ const TIMING = 'https://www.mp3quran.net/api/v3/ayat_timing';
 export interface Reciter {
   name: string;
   folder: string;
-  read?: number; // mp3quran timing id; none: whole surahs only
+  read?: number; // mp3quran timing id; none: the ayah times come from the word timings, or whole surahs only
   words?: string; // word timings: client/public/riwayat/<riwaya>/words/<words>/NNN.json (scripts/build_word_timings.py; a surah
   // without a file plays from the ayah start). Every reciter with timings is being aligned on crop-vm (2026-11-06).
+  // A recording mp3quran has no ayah timings for (2026-11-10: Benkirane…) has only these files, made from the audio
+  // alone and corrected by ear (scripts/timings/README.md): each entry's first onset and end are the ayah's.
 }
 
 // Murattal only (no mujawwad). The first is the default: the shortest recording among the best-known reciters
@@ -25,6 +27,8 @@ export const RECITERS: Record<RiwayaKey, Reciter[]> = {
     { name: 'عبد الباسط عبد الصمد', folder: CDN + 'abdulbasit-abdulsamad/r2/' },
     { name: 'عمر القزابري', folder: CDN + 'omar-kazabri/r1/', read: 80, words: 'omar-kazabri' }, // user, 2026-10-29
     { name: 'ياسين الجزائري', folder: CDN + 'yassen-jazairi/r1/', read: 14, words: 'yassen-jazairi' },
+    // no ayah timings on mp3quran: ayah and word times from the audio alone (scripts/timings, owner 2026-11-10)
+    { name: 'عبد المجيب بنكيران', folder: CDN + 'abdelmoujib-benkirane/r1/', words: 'abdelmoujib-benkirane' },
   ],
   qaloon: [{ name: 'علي الحذيفي', folder: CDN + 'ali-hudhaifi/r2/', read: 75, words: 'ali-hudhaifi' }],
   hafs: [
@@ -60,7 +64,7 @@ export interface Span {
 /** The recordings of a riwaya, for the teacher: the default first, and which play whole surahs only. */
 export function recitersText(key: RiwayaKey): string {
   const list = RECITERS[key];
-  return list.map((r, i) => r.name + (i === 0 && list.length > 1 ? ' (الافتراضي)' : '') + (r.read ? '' : ' (السور كاملة فقط)')).join('، ');
+  return list.map((r, i) => r.name + (i === 0 && list.length > 1 ? ' (الافتراضي)' : '') + (r.read || r.words ? '' : ' (السور كاملة فقط)')).join('، ');
 }
 
 const timings = new Map<string, Promise<{ ayah: number; start_time: number; end_time: number }[]>>();
@@ -71,6 +75,21 @@ export async function ayahSpan(key: RiwayaKey, surah: number, from: number, to: 
   const r = asked ?? RECITERS[key][0];
   const url = r.folder + String(surah).padStart(3, '0') + '.mp3';
   if (!r.read) {
+    // no mp3quran timings: the ayah's start and end are in the recording's word timings (first onset, end)
+    const words = await surahWords(key, r, surah);
+    if (words?.length) {
+      const a = words.find((x) => x.a === from);
+      const b = words.find((x) => x.a === Math.min(Math.max(to, from), words[words.length - 1].a));
+      if (!a || !b) return { error: 'لا توجد هذه الآية في التسجيل' };
+      // an ayah with no time at all is missing from the published file itself (Benkirane 13:15–26): never played
+      // across, the student would follow a recitation that skips ayat (scripts/timings/reciters.json "absent")
+      const gone = words.filter((x) => x.a >= a.a && x.a <= b.a && x.w[0] == null).map((x) => x.a);
+      if (gone.length || a.w[0] == null) {
+        const which = gone.length > 1 ? `الآيات ${gone[0]}–${gone[gone.length - 1]}` : `الآية ${gone[0] ?? from}`;
+        return { error: `${which} من هذه السورة ليست في تسجيل ${r.name} (نقص في الملف المنشور نفسه)؛ تُشغَّل بقارئ آخر.` };
+      }
+      return { url, start: from === 1 ? 0 : a.w[0]! / 1000, end: b.e / 1000, reciter: r.name, missing: !asked };
+    }
     if (from > 1) return { error: `لا توجد توقيتات الآيات لتسجيل ${r.name}؛ يمكن تشغيل السورة كاملة من أولها فقط، أو هذه الآيات بقارئ آخر.` };
     return { url, start: 0, end: Infinity, reciter: r.name, missing: !asked };
   }
@@ -136,6 +155,7 @@ export function wordsSpan(
   const j = list.findIndex((x) => x.a === (to?.ayah ?? from.ayah));
   if (i < 0 || j < i) return null;
   const A = list[i], B = list[j];
+  if (list.slice(i, j + 1).some((x) => x.w[0] == null)) return null; // not in the recording (ayahSpan says so)
   let k = Math.max(0, Math.min(from.word ?? 0, A.w.length - 1));
   if (at === 'jumla') k = jumlaOf(A, k).first;
   while (k > 0 && A.w[k] == null) k--; // a word with no time: from the one before it
