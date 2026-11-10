@@ -30,9 +30,9 @@ import { riwayaOf, type RiwayaKey } from './riwayat';
 import { frameLevel, holdsStopWord, StopListener } from './stopword';
 import { asked, askedRange, partRange, PART_NAME, type Athman, type Played } from './requests';
 import { QUIET, QuietGain, SALAT_GAIN } from './quiet';
-import { similarAyah, twinSlip, warmTwins } from './similar';
+import { similarAyah, twinSlip, twinWording, warmTwins } from './similar';
 import { bestHits, findPhrase } from './phrase';
-import { secondOpinion, type Ear, type Heard, type Opinion } from './ear';
+import { secondOpinion, type Ear, type FirstHearing, type Heard, type Opinion } from './ear';
 
 /** The mushaf of one riwaya, as the session needs it. */
 export interface MushafData {
@@ -1568,7 +1568,16 @@ export class RecitationSession {
     const from = mine.length - e.heard.stretches;
     if (j < 0 || from < 0 || j < from) return null;
     const win = mine.slice(from);
-    const first = t.heardSince(win[0].m, win.slice(1).map((c) => c.m.trail));
+    const first: FirstHearing = t.heardSince(win[0].m, win.slice(1).map((c) => c.m.trail));
+    // a word it wrote in another's place that is the wording of an ayah reading like his: the slip itself, which the
+    // second reading does not make good
+    for (const x of t.strayedSince(win[0].m)) {
+      const a = t.ayahAt(x.due);
+      const b = a && twinWording(this.deps.mushaf.quran, a, x.before, x.said);
+      if (!b) continue;
+      first.twin = `«${x.said}» for «${t.wordAt(x.due)?.text ?? ''}», the wording of ${b.s}:${b.a}`;
+      break;
+    }
     // the window's first cut is a cut like those inside it: a word the first hearing lost there, which the ear's reading of
     // the stretch before heard as the mushaf has it, is not left out (his place is after it)
     const before = mine[from - 1]?.ear?.heard?.text;

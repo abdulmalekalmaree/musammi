@@ -884,6 +884,20 @@ export class PositionTracker {
     return { words: this.trail.length - from, reach, passed };
   }
 
+  /** Since the mark: the words he said that were followed nowhere, each with the word of the mushaf due when it was said
+   *  (the one after the last word followed before it) and the word he said just before it. The second ear's reading is
+   *  held against these where one is a similar ayah's own word (session.ts earOpinion). */
+  strayedSince(m: { at?: number; trail?: number }): { said: string; due: number; before: string }[] {
+    const out: { said: string; due: number; before: string }[] = [];
+    let due = m.at ?? this.ptr;
+    for (let i = m.trail ?? this.trail.length; i < this.trail.length; i++) {
+      const k = this.trail[i];
+      if (k >= 0) due = k + 1;
+      else if (this.said[i]) out.push({ said: this.said[i], due, before: i > 0 ? this.said[i - 1] : '' });
+    }
+    return out;
+  }
+
   /** How many words of the range from `at` (0–2) a reading that ends in `words` holds as the mushaf has them, right after
    *  the word before `at`: the second ear's reading of the stretch before its window (ear.ts), when the first hearing lost
    *  the word(s) at that cut (22:52 replayed, 166 s: «…إنا رسول | العالمين | فاتيا فرعون فقولا»: «رب» lost at the cut, his

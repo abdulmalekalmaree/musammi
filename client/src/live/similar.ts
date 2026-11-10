@@ -8,7 +8,12 @@ import type { Ayah } from './reference';
 /** A word without the particle it carries («فلأقطعن» / «لأقطعن», «ليغفر» / «يغفر», «بربنا» / «ربنا»), so the twins of
  *  two surahs meet. */
 const stem = (w: string) => w.replace(/^[وف](?=.{3})/, '').replace(/^[بل](?=.{4})/, '');
-const tokens = (x: Ayah) => normalizeTranscript(x.c || x.t).split(' ').filter((w) => w.length >= 2).map(stem);
+const tokenized = new WeakMap<Ayah, string[]>(); // (an ayah's words, once: the scans below read every ayah)
+const tokens = (x: Ayah) => {
+  let t = tokenized.get(x);
+  if (!t) tokenized.set(x, (t = normalizeTranscript(x.c || x.t).split(' ').filter((w) => w.length >= 2).map(stem)));
+  return t;
+};
 
 // How rare a word is in the mushaf (log of ayat / ayat holding it): «ضير» tells, «قالوا» hardly does.
 const weights = new WeakMap<Ayah[], Map<string, number>>();
@@ -83,6 +88,24 @@ export function twinSlip(quran: Ayah[], due: Ayah, done: Ayah | null | undefined
   const next = quran[i + 1], prev = quran[i - 1];
   if (next && next.s === to.s && next !== due && twins(quran, due, next)) return 'before';
   if (done && prev && prev.s === to.s && prev !== done && twins(quran, done, prev)) return 'after';
+  return null;
+}
+
+/**
+ * The word he said (`said`, right after `before`) where `ayah` has another: is it the wording of an ayah that reads
+ * like it? That ayah, when it has `said` right after `before` and `ayah` has not the word at all («…وقومه ماذا تعبدون»,
+ * al-Ṣāffāt 85, said for 26:70 «…وقومه ما تعبدون»). A transcript does not come by such a word by chance: it is the slip
+ * between the two ayat itself. Null: no such ayah.
+ */
+export function twinWording(quran: Ayah[], ayah: Ayah, before: string, said: string): Ayah | null {
+  const w = stem(normalizeTranscript(said)), b = stem(normalizeTranscript(before));
+  const A = tokens(ayah);
+  if (w.length < 2 || !b || A.includes(w) || !A.includes(b)) return null;
+  for (const x of quran) {
+    if (x === ayah) continue;
+    const B = tokens(x);
+    if (B.some((t, i) => i > 0 && t === w && B[i - 1] === b) && twins(quran, ayah, x)) return x;
+  }
   return null;
 }
 

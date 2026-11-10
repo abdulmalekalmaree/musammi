@@ -14,7 +14,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { RecitationSession } from '../client/src/live/session';
 import { PositionTracker, rangeFrom } from '../client/src/live/reference';
-import { twinSlip } from '../client/src/live/similar';
+import { twinSlip, twinWording } from '../client/src/live/similar';
 import { normalizeTranscript as n } from '../client/src/utils/arabic';
 const g = globalThis as any;
 g.WebSocket = { OPEN: 1 };
@@ -40,13 +40,16 @@ const check = (label: string, ok: boolean, info: unknown) => {
 };
 
 /** A session started cold: `tool` is a call of the model's, `read(sec, …pieces)` a stretch said, cut, and its transcript
- *  back (one call a piece, as Google sends them), `reply` the model's answer, `silent` a generation with none. */
-function session() {
+ *  back (one call a piece, as Google sends them), `reply` the model's answer, `silent` a generation with none.
+ *  `withEar`: a second ear whose reading of the next stretch is set with `ear(text, stretches)`. */
+function session(withEar = false) {
   const events: string[] = [], sent: any[] = [], teacher: string[] = [];
   const ev: any = new Proxy({}, {
     get: (_t, k) => (k === 'onEvent' ? (e: string) => events.push(e) : k === 'onTeacher' ? (t: string) => teacher.push(t) : () => {}),
   });
-  const s: any = new RecitationSession({ mushaf } as any, ev);
+  let heard: { text: string; stretches: number } | null = null;
+  const fake = { feed() {}, warm() {}, rest() {}, close() {}, cut: () => Promise.resolve(heard) };
+  const s: any = new RecitationSession({ mushaf, ear: withEar ? fake : undefined } as any, ev);
   s.ws = { readyState: 1, bufferedAmount: 0, send: (x: string) => sent.push(JSON.parse(x)), close() {} };
   s.ready = true;
   s.lastActiveAt = Date.now();
@@ -104,8 +107,10 @@ function session() {
     return p ? `${p.ayah.s}:${p.ayah.a}:${p.word}` : null;
   };
   const redo = () => events.filter((e) => e.startsWith('«أعِد» on')).at(-1) ?? '';
-  return { s, events, notes, read, hear, say, stop, reply, silent, tool, fath, at, redo, teacher };
+  const ear = (text: string, stretches = 1) => (heard = { text, stretches });
+  return { s, events, notes, read, hear, say, stop, reply, silent, tool, fath, at, redo, teacher, ear };
 }
+const tick = () => new Promise((r) => setTimeout(r, 0));
 const has = (events: string[], start: string) => events.filter((e) => e.startsWith(start));
 
 // ── the rule itself, on the mushaf (similar.ts twinSlip) ──
@@ -283,6 +288,35 @@ const has = (events: string[], start: string) => events.filter((e) => e.startsWi
   check('…then 26:69 again and the slip: «أعِد» played, on 26:70', r.played && /سورة الشعراء، الآية 70/.test(t.redo()), t.redo());
   const p = t.s.place();
   check('…the next session starts at 26:70 (the session kept 26:72)', p?.s === 26 && p.a === 70, p);
+}
+
+// ── the similar ayah's own word, written by the first hearing, is not made good by the second ear ──
+// (the replays of 12:41: «…وقومه ماذا تعبدون», al-Ṣāffāt 85's wording, said for 26:70 «…وقومه ما تعبدون» at 74 and 86 s; the
+// second ear, given «واتل عليهم نبأ إبراهيم» again as its lead, wrote «ما تعبدون», and the «أعِد» was dropped)
+{
+  const due = ayah(26, 70);
+  check('twinWording: «ماذا» after «وقومه» at 26:70 is al-Ṣāffāt 85\'s wording', twinWording(quran, due, 'وقومه', 'ماذا')?.s === 37 && twinWording(quran, due, 'وقومه', 'ماذا')?.a === 85, twinWording(quran, due, 'وقومه', 'ماذا')?.a);
+  check('twinWording: a garbled word there («مذا») is no ayah\'s wording', twinWording(quran, due, 'وقومه', 'مذا') === null, null);
+  check('twinWording: nor the ayah\'s own word', twinWording(quran, due, 'وقومه', 'ما') === null, null);
+  const mk = async (first: string, second: string) => {
+    const t = session(true);
+    await t.tool('open_mushaf', { surah: 26, ayah: 69 });
+    t.ear('واتل عليهم نبا ابراهيم');
+    t.read(3, 'واتل عليهم نبأ إبراهيم.');
+    await tick();
+    t.silent();
+    t.ear(`واتل عليهم نبا ابراهيم ${second}`, 2);
+    t.read(5, first);
+    await tick();
+    const r = t.reply('أعِد');
+    return { r, ear: t.events.filter((e) => e.startsWith('second ear')).at(-1) ?? '' };
+  };
+  let x = await mk('إذ قال لأبيه وقومه ماذا تعبدون', 'اذ قال لابيه وقومه ما تعبدون');
+  check('«ماذا تعبدون» in the first hearing, «ما تعبدون» in the second: the «أعِد» is played', x.r.played && !x.r.muted && /wording of 37:85/.test(x.ear), x);
+  x = await mk('إذ قال لأبيه وقومه مذا تعبدون', 'اذ قال لابيه وقومه ما تعبدون');
+  check('a garbled word in the first hearing, the ayah read right in the second: not played, as before', !x.r.played && /second ear: followed/.test(x.r.muted), x);
+  x = await mk('إذ قال لأبيه وقومه ما تعبدون', 'اذ قال لابيه وقومه ما تعبدون');
+  check('26:70 read right in both: not played', !x.r.played && /^muted/.test(x.r.muted), x);
 }
 
 // ── the tracker alone: the head of a stretch read from an ayah's first word behind him, the rest nowhere ──
