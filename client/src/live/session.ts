@@ -1312,8 +1312,12 @@ export class RecitationSession {
     const from = this.guardFrom();
     if (!from) return '';
     const r = this.tracker.since(from);
+    // a last run of a word or two, the mushaf's own, taken up from an ayah's beginning behind him («فأتبعوهم مشرقين»,
+    // back at 26:60), with nothing wrong before it
+    if (!r.broke && r.pass >= 1 && r.pass <= 2 && this.tracker.shortClean(r.pass) && this.tracker.pendingFits()) return 'short';
     if (r.words < 3 || r.brk >= 0 || r.pass < 3 || !this.tracker.pendingFits()) return '';
-    return r.broke ? 'corrected' : 'followed';
+    // put right: the run that mended it must have come up to where he had got to (all he said wrong is behind him)
+    return !r.broke ? 'followed' : r.caught ? 'corrected' : '';
   }
 
   /** A second «أعد» in the same breath: the stretch it judges was already being said when the first one played, and
@@ -1808,6 +1812,8 @@ export class RecitationSession {
         // what this «أعد» was about: the stretches it judged (not their last piece alone) and the word to go back to
         const back = this.praying ? null : this.backTo();
         this.redoFacts = back?.heard ? back : this.lastStretch;
+        // (kept with the session: what the «أعد» fell on as the app saw it, for whoever checks it against the audio)
+        if (back) this.ev.onEvent(`«أعِد» on «${back.heard.slice(-60)}»${back.missed ? `: back to «${back.missed}» (${back.where})` : ': nothing of the mushaf left unread'}`);
         if (this.redoFacts) this.redos.push({ at: Date.now(), ...this.redoFacts });
         this.ev.onVerdict?.('redo');
         this.missed();
@@ -2284,7 +2290,11 @@ export class RecitationSession {
     if (moved && !short) return; // he went there on purpose: follow him
     const name = this.deps.mushaf.surahs.find((x) => x.no === to.s)?.name_ar ?? '';
     // Could he have read what was left out? Time his words do not explain, or heard words that matched nothing.
-    const unmatched = this.skipUnmatched;
+    // (heard words that matched nothing, in the last two stretches: counted since the model's last generation they went
+    // back a minute when it stayed silent, and doubted a skip they had nothing to do with: the 11-10 replay of 23:16,
+    // 26:66 left out, «5 heard words unmatched», no «أعد»)
+    const c = this.cuts.at(-2) ?? this.cuts.at(-1);
+    const unmatched = c && c.of === this.tracker.ayat ? Math.min(this.skipUnmatched, this.tracker.unfollowedSince(c.m)) : this.skipUnmatched;
     const timeEnough = leftWords > 0 && spare >= need;
     if (timeEnough || unmatched >= SKIP_UNMATCHED || lost) {
       this.ev.onEvent(`skip doubted: ${leftWords} words left out, ${spare.toFixed(1)}s unexplained (${need.toFixed(1)}s would hold them), ${unmatched} heard words unmatched${lost ? `, the connection lost ${Math.round((Date.now() - this.lostAt) / 1000)}s ago` : ''}`);

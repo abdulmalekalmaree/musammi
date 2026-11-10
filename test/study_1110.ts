@@ -301,6 +301,53 @@ function session(at: [number, number, number?]) {
   check('inside 26:51, similar=true → Taha 72', u.played.length === 1 && / طه 72$/.test(u.played[0].replace(/\s+«.*$/, '')), u.played);
 }
 {
+  // 23:14 at 56–60 s (and its replay): after «أعد» at 26:64, «فأتبعوهم مشرقين» (26:60, two words) → «أعد» again
+  const t = session([26, 63]);
+  t.read(10, text(26, 63));
+  t.silent();
+  t.read(3, text(26, 64));
+  t.silent();
+  t.read(2.5, 'فأتبعوهم مشرقين.');
+  const p = t.s.tracker.position();
+  check('«فأتبعوهم مشرقين» alone: he is back at 26:60 (two words, an ayah\'s beginning behind him)', p?.ayah.a === 61 && p.word === 0, p && { a: p.ayah.a, w: p.word });
+  const r = t.reply('أعِد');
+  check('…and a «أعد» on it is not played (short)', !r.played && r.muted.startsWith('muted (short)'), r);
+}
+{
+  // 22:52 at 459 s: 26:35 «…في المدائن حاشرين», then 26:54 «إن هؤلاء لشرذمة قليلون», which follows 26:53 «…في المدائن
+  // حاشرين»: a slide between two endings, followed in silence as a deliberate move
+  const t = session([26, 35]);
+  t.read(7, text(26, 34));
+  t.silent();
+  t.read(6, text(26, 35));
+  t.silent();
+  t.read(5, 'إن هؤلاء لشرذمة قليلون');
+  const ev = t.events.filter((e) => /^(moved|skip) /.test(e));
+  check('26:35 → 26:54 after the twin ending «في المدائن حاشرين»: a skip, not a move', ev.some((e) => e.startsWith('skip 26:35→26:54')) && !ev.some((e) => e.startsWith('moved')), ev);
+  check('…and the teacher is told', t.notes().some((x) => /انتقل في سورة الشعراء من نحو الآية 35 إلى نحو الآية 54/.test(x)), t.notes().slice(-1)[0]?.slice(0, 160));
+  // a real move: a finished ayah, then the beginning of another whose neighbour does not end like it
+  const u = session([26, 35]);
+  u.read(7, text(26, 34));
+  u.silent();
+  u.read(6, text(26, 35));
+  u.silent();
+  u.read(6, text(26, 61));
+  const eu = u.events.filter((e) => /^(moved|skip) /.test(e));
+  check('26:35 → 26:61 (no twin ending): a move, as before', eu.some((e) => e.startsWith('moved 26:35→26:61')), eu);
+}
+{
+  // the replay of 23:16: 26:65, then 26:67 «إن في ذلك لآية» (26:66 «ثم أغرقنا الآخرين» left out); three unfollowed words
+  // a minute before, the model silent since: the skip was «doubted» on them
+  const t = session([26, 63]);
+  t.read(10, text(26, 63));
+  t.read(3, 'وازلفناثا كذا كذا');
+  t.read(4, text(26, 64));
+  t.read(5, text(26, 65));
+  t.read(4, 'إن في ذلك لآية وما كان');
+  const ev = t.events.filter((e) => /^skip/.test(e));
+  check('26:66 left out: asked as a skip, not doubted on unfollowed words of three stretches before', ev.some((e) => e.startsWith('skip 26:65→26:67')) && !ev.some((e) => e.startsWith('skip doubted')), ev);
+}
+{
   // the tracker alone: the trail and since()
   const t = new PositionTracker();
   t.setRange(rangeFrom(quran, 26, 63), false, mushaf.diffs);
