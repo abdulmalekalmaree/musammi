@@ -251,6 +251,11 @@ const forced = (t: number, again = false) => {
   const g = s.guardFrom();
   let why: string = s.breathNotSlip() ? 'breath' : s.followedNotSlip() ? 'followed' : g && s.tracker.shortRight(g) ? 'short' : s.rereadRight() || s.sameBreath();
   let ear = '';
+  // (what the ear made of it even when a guard drops it: FORCE_EAR=1)
+  if (why && process.env.FORCE_EAR) {
+    const o = s.earOpinion();
+    ear = o === 'wait' ? 'wait' : !o ? 'none' : `${o.right ? 'right' : 'not right'} (${o.why}) «${o.heard.slice(-80)}»`;
+  }
   if (!why) {
     const o = s.earOpinion();
     if (o === 'wait' && !again) {
