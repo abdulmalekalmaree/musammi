@@ -136,7 +136,8 @@ else:
     after = [[0, 90_200, 92_000], [1, 92_500, 94_000]]
     check('a skip between two ayat by their words is their boundary', T.skip_between('x', 2, before, after) == (30_000, 90_000))
     check('even when the walk stretched the word next to it across (5:10 «وعد» began before the hole)', T.skip_between('x', 2, before, [[0, 29_700, 91_000], [1, 92_500, 94_000]]) == (30_000, 90_000)
-          and T.skip_between('x', 2, [[0, 20_000, 24_000], [1, 25_000, 91_000]], after) == (30_000, 90_000))
+          and T.skip_between('x', 2, [[0, 20_000, 24_000], [1, 25_000, 91_000]], after) == (30_000, 90_000)
+          and T.skip_between('x', 2, before, [[0, 29_000, 29_600], [1, 29_700, 90_800], [2, 91_000, 92_000]]) == (30_000, 90_000))
     check('not when the next ayah\'s words are inside it, nor for two ayat after it', T.skip_between('x', 2, before, [[0, 40_000, 41_000], [1, 50_000, 60_000]]) is None
           and T.skip_between('x', 2, [[0, 91_000, 92_000], [1, 93_000, 94_000]], [[0, 95_000, 96_000], [1, 97_000, 98_000]]) is None)
     wdir = tempfile.mkdtemp()

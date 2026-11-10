@@ -89,12 +89,12 @@ def skip(slug: str, s: int) -> list[tuple[int, int]]:
 
 def skip_between(slug: str, s: int, prev: list[list], nxt: list[list], slack: int = 1000) -> tuple[int, int] | None:
     """The skipped stretch that lies between two ayat by the walk's word spans ([word, start, end, …] of each): every
-    word of the one before but its last starts before the skip, every word of the one after but its first starts
-    after it (1 s of slack). The words next to it are not looked at: the walk may stretch one across the skip
-    (al-Nabulsi 5:10's «وَعَدَ» began in the pause before the hole, its other letters after it), and the boundary
-    went there, so the whole skip fell inside 5:10. The boundary is then the skip itself."""
-    p_ref = prev[-2][1] if len(prev) > 1 else prev[0][1]
-    n_ref = nxt[1][1] if len(nxt) > 1 else nxt[0][2]
+    word of the one before but its last starts before the skip, every word of the one after but its first ends after
+    it (1 s of slack). The walk may put a word's first letters before a hole and the rest after it (al-Nabulsi 5:10:
+    «وَعَدَ» 314.7–315.4 s, «اَ۬للَّهُ» 315.5–496.3 s, the hole 315.6–495.8 s), and the boundary went there, so the
+    whole skip fell inside 5:10. The boundary is then the skip itself."""
+    p_ref = max(w[1] for w in prev[:-1]) if len(prev) > 1 else prev[0][1]
+    n_ref = min(w[2] for w in nxt[1:]) if len(nxt) > 1 else nxt[0][2]
     return next(((a, b) for a, b in skip(slug, s) if p_ref <= a + slack and a < b and b - slack <= n_ref), None)
 
 
