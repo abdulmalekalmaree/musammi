@@ -28,7 +28,7 @@ import { namesAnEnd, pausedCount, phraseSpan, recitationSpan, reciterOf, RECITER
 import { FathPlayer } from './fath';
 import { riwayaOf, type RiwayaKey } from './riwayat';
 import { frameLevel, holdsStopWord, StopListener } from './stopword';
-import { asked, askedRange, type Played } from './requests';
+import { asked, askedRange, partRange, PART_NAME, type Athman, type Played } from './requests';
 
 /** The mushaf of one riwaya, as the session needs it. */
 export interface MushafData {
@@ -37,6 +37,7 @@ export interface MushafData {
   surahs: SurahInfo[];
   diffs: HafsDiffs;
   toHafs: Record<string, number>;
+  athman?: Athman; // the hizb's eighths (requests.ts partRange); none for a riwaya not built yet
 }
 
 export type SessionState = 'connecting' | 'listening' | 'reconnecting' | 'closed';
@@ -148,8 +149,8 @@ const isTalk = (said: string) => TALK.test(said) || REQUEST.test(said) || ASKING
 // A lesson (talqin in steps): the gap between two playbacks of «خمس مرات», and how long after his last words the next
 // step may start (he may still be finishing the step; the teacher's «أعد» may still come).
 const REPEAT_GAP_MS = 1500;
-const LESSON_NEXT_MS = 1800;
-const LESSON_HOLDS = 3; // readings of a step held for words not followed before it goes on anyway // a request that holds for the requests after it («…تضيف ثلاث آيات أخرى… وهكذا», 2026-11-03 16:04)
+const LESSON_NEXT_MS = 1800; // a request that holds for the requests after it («…تضيف ثلاث آيات أخرى… وهكذا», 2026-11-03 16:04)
+const LESSON_HOLDS = 3; // readings of a step held for words not followed, before it goes on anyway
 const QUICK_TOOLS = new Set(['open_mushaf', 'show_ayah', 'set_riwaya', 'prayer_mode', 'play_recitation', 'set_option', 'play_reciter', 'session_review']);
 // Settings the reciter changes by voice (set_option): kept here for the session, by the app when saved.
 export type OptionName = 'reciter' | 'text' | 'voice' | 'ayat_per_play' | 'screen';
@@ -2479,9 +2480,13 @@ export class RecitationSession {
             args.from_ayah = same[0].a;
             args.to_ayah = same[same.length - 1].a;
           }
-          const fit = askedRange(args, want, this.lastPlayed, (s) => m.surahs.find((x) => x.no === s)?.ayah_count ?? 0, this.current?.s);
+          const ayahCount = (s: number) => m.surahs.find((x) => x.no === s)?.ayah_count ?? 0;
+          // «حفظني ربع الحزب», «اقرأ الحزب 5», «الثمن التالي»: the mushaf's own division (user 2026-11-09), from his place
+          const part = !run && !onPage.length && want.part && !String(args.from_words ?? '').trim() ? this.partAsked(want, args, ayahCount) : null;
+          const partNote = part ? this.partNote(part, want) : '';
+          const fit = askedRange(args, part ? { times: want.times } : want, this.lastPlayed, ayahCount, this.current?.s);
           if (fit.fixed.length) this.ev.onEvent(`asked «${said.trim().slice(0, 50)}»: ${fit.fixed.join(', ')}`);
-          const counted = fit.fixed.some((f) => f.startsWith('ayat'));
+          const counted = !!part || fit.fixed.some((f) => f.startsWith('ayat'));
           const talqin = !run && (!!want.talqin || args.talqin === true || String(args.talqin) === 'true');
           // from_words: found by the client (audio.ts)
           const r = run
@@ -2491,12 +2496,12 @@ export class RecitationSession {
           else {
             const played = r.ayat.length ? { s: r.ayat[0].s, from: r.ayat[0].a, to: r.ayat[r.ayat.length - 1].a } : null;
             if (played) this.lastPlayed = played;
-            const step = this.lessonFor(played, talqin, want.chunk, fit.times, args.reciter);
+            const step = this.lessonFor(played, talqin, want.chunk, fit.times, args.reciter, part?.to_ayah);
             this.playMushaf(r.span.url, r.span.start, r.span.end, r.label, !holdsStopWord(r.ayat), r.ayat, r.span.reciter, fit.times);
             const missing = r.span.missing ? `ليس في التطبيق تسجيل لـ«${args.reciter}» برواية ${riwayaOf(m.key).short}، فأخبره بذلك. ` : '';
             const what = played ? `الآيات ${played.from}${played.to > played.from ? '–' + played.to : ''} ` : '';
             const times = fit.times > 1 ? ` ${fit.times} مرات متتالية في هذا الاستدعاء الواحد (لا تستدعِه مرة أخرى للتكرار)` : '';
-            response = { result: `${missing}${r.note}يُتلى الآن ${what}بصوت ${r.span.reciter} برواية ${riwayaOf(m.key).short}${times}. اسكت حتى ينتهي.${step}` };
+            response = { result: `${missing}${partNote}${r.note}يُتلى الآن ${what}بصوت ${r.span.reciter} برواية ${riwayaOf(m.key).short}${times}. اسكت حتى ينتهي.${step}` };
           }
         } else if (c.name === 'set_option') {
           response = await this.setOption(String(args.name), String(args.value ?? ''), args.save === true || String(args.save) === 'true');
@@ -2704,14 +2709,41 @@ export class RecitationSession {
   // ── a lesson: talqin in steps (requests.ts reads the steps from his words) ──
   /** A playback asked for (play_recitation): starts a lesson («حفّظني…»), moves it (a step heard again, or «التالية»),
    *  or ends it (another surah). Returns what the model is told about it. */
-  private lessonFor(played: Played | null, talqin: boolean, chunk: number | undefined, times: number, reciter?: string): string {
+  /** The hizb part he asked for, put into play_recitation's place arguments: hizb N, else the part his place is in (the
+   *  last played with «التالي»), else the place the model named. A lesson's first step is its size from the part's start. */
+  private partAsked(want: ReturnType<typeof asked>, args: Record<string, any>, ayahCount: (s: number) => number) {
+    const m = this.deps.mushaf;
+    const lp = this.lastPlayed;
+    const here = this.current ?? (Number(args.surah) ? { s: Number(args.surah), a: Number(args.from_ayah) || 1 } : undefined);
+    const at = want.next && lp ? { s: lp.s, a: lp.to } : here;
+    const p = partRange(m.athman ?? [], want.part!, { hizb: want.hizb, at, next: want.next }, ayahCount);
+    if (!p) return null;
+    const chunk = want.chunk && !p.from_word ? Math.min(p.to_ayah, p.from_ayah + want.chunk - 1) : 0;
+    Object.assign(args, { surah: p.s, from_ayah: p.from_ayah, from_word: p.from_word, to_ayah: chunk || p.to_ayah, to_word: chunk && chunk < p.to_ayah ? undefined : p.to_word });
+    this.ev.onEvent(`asked ${want.part}${want.hizb ? ' ' + want.hizb : ''} → hizb ${p.hizb} #${p.nth}: ${p.s}:${p.from_ayah}${p.from_word ? '@' + p.from_word : ''}–${p.to_ayah}${p.to_word ? '@' + p.to_word : ''}${p.rest ? ` +${p.rest.map((r) => r.s).join(',')}` : ''}`);
+    return p;
+  }
+
+  /** What the teacher is told of the part: which it is, and the surahs it runs on into (played one at a time). */
+  private partNote(p: NonNullable<ReturnType<RecitationSession['partAsked']>>, want: ReturnType<typeof asked>): string {
+    const name = (s: number) => this.deps.mushaf.surahs.find((x) => x.no === s)?.name_ar ?? String(s);
+    const which = want.part === 'hizb' ? `الحزب ${p.hizb}` : `${PART_NAME[want.part!].split(' ')[0]} ${p.nth} من الحزب ${p.hizb}`;
+    const r = p.rest ?? [];
+    const end = r.at(-1);
+    const rest = !end
+      ? ''
+      : ` ويتمّ في ${r.length > 1 ? `السور من ${name(r[0].s)} إلى ${name(end.s)}` : `سورة ${name(end.s)}`}${end.to_ayah < (this.deps.mushaf.surahs.find((x) => x.no === end.s)?.ayah_count ?? 0) ? ` (إلى الآية ${end.to_ayah} منها)` : ''}: إذا انتهى هذا التشغيل وأراد البقية فاستدعِ play_recitation لكل سورة منها.`;
+    return `هذا ${which} في مصحف الرواية (يبدأ من سورة ${name(p.s)} الآية ${p.from_ayah}).${rest} `;
+  }
+
+  private lessonFor(played: Played | null, talqin: boolean, chunk: number | undefined, times: number, reciter?: string, last?: number): string {
     const L = this.lesson;
     if (!played) return '';
     const name = this.deps.mushaf.surahs.find((x) => x.no === played.s)?.name_ar ?? '';
     if (talqin || (L && L.s === played.s)) {
       if (L) clearTimeout(L.timer);
       const size = chunk ?? (L && L.s === played.s && !talqin ? L.size : played.to - played.from + 1);
-      const end = this.deps.mushaf.surahs.find((x) => x.no === played.s)?.ayah_count ?? played.to;
+      const end = last ?? this.deps.mushaf.surahs.find((x) => x.no === played.s)?.ayah_count ?? played.to; // a part: its end
       this.lesson = { s: played.s, size, end, from: played.from, to: played.to, times, reciter: reciter || L?.reciter, waiting: false, hitsFrom: 0, redoAt: 0, redoPos: 0, heard: '' };
       if (!L || talqin) this.ev.onEvent(`lesson ${played.s}:${played.from}–${played.to}, steps of ${size}${times > 1 ? ` ×${times}` : ''}`);
       return `\nهذا درس تلقين في سورة ${name}، خطوةً خطوة (${size === 1 ? 'آية آية' : size + ' آيات في كل خطوة'}): بعد التشغيل يعيدها هو من حفظه فاحكم عليها كالتلاوة: «أعِد» على الخطأ، ولا كلمة إذا أصاب. إذا أعادها كلها صواباً شغّل التطبيق الخطوة التالية بنفسه وتصلك ملاحظة: لا تستدعِ play_recitation لها، ولا تَعِده بها. وإن طلب سماع الخطوة ثانية فاستدعِه لها نفسها.`;
