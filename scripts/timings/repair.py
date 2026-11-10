@@ -11,8 +11,8 @@ to 6 after). A try is the ayah's letters with that passage twice, aligned betwee
 only if every word of both utterances is heard (letter probability ≥ 0.10; a word that is not there scores ≈ 0), the
 first utterance still sounds before the breath and the second begins where the voice returns. The best such try over
 all the ayah's breaths (the one that leaves the least voice unexplained under the other words) replaces the ayah's
-words in raw/; build.py and crosscheck.py are then run again, and the second model must hear the restart's first words where
-the timings say the voice returns (crosscheck «restart»).
+words in raw/; build.py and crosscheck.py are then run again, and the second model must hear the restart's first
+words where the timings say the voice returns (crosscheck «restart»).
 A repeat of the ayah's own words that the walk had found is looked for again the same way (the walk places some a
 word or two off). Where nothing changes and the second model first hears the word before a breath just as the voice
 returns, the breath is given to that word ("breath_word"). An ayah after whose last word the second model hears more
