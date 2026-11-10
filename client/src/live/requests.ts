@@ -9,6 +9,8 @@ export interface Asked {
   chunk?: number; // «ثلاث آيات ثلاث آيات», «ثلاث آيات في كل مرة», «آية آية»: the ayat of each step of a lesson
   talqin?: boolean; // he wants to memorise: he repeats each step after it plays («حفّظني», «أريد أن أحفظ», «لقّنّي»)
   next?: boolean; // «التالية», «الموالية», «اللي من بعدها», «ما بعدها», «زيد…»
+  prev?: boolean; // «التي قبلها», «السابقة», «اللي قبلها»
+  similar?: boolean; // «الآية التي تشبهها في سورة طه», «نظيرتها في الأعراف»: the counterpart of the ayah he is at
   page?: boolean; // «من أول الصفحة», «الصفحة من أولها»
   stop?: boolean; // «يكفي», «حسبك», «صافي», «باراكا», «توقف»
 }
@@ -71,7 +73,13 @@ export function asked(said: string): Asked {
   else if (out.ayat && /(في |ف)?كل (مره|خطره|مقطع|تشغيل|نوبه)/.test(t)) out.chunk = out.ayat;
   if (out.chunk && !out.ayat) out.ayat = out.chunk;
   out.talqin = /(^| )(حفظني|احفظني|حفظلي|تحفظني|تحفظاني|تحفظوني|حفظوني|لقني|لقنني|نحفظ|احفظ|اتبعك|نتبعك)( |$)|(^| )(اريد|بغيت|نبغي|ابغي) (ان )?(احفظ|نحفظ)/.test(t) || undefined;
-  if (/(^| )(التاليه|التالي|الموالية|الموالي|الموالييه|بعدها|زيد|زد)( |$)/.test(t)) out.next = true;
+  // «وليس التي بعدها», «لا، ليست التالية»: said to refuse the next one, not to ask for it (11-09 23:09: after Taha 72
+  // played for «التي تشبهها», «…وليس التي بعدها» got 73). Not a bare «لا»: «لا، التي بعدها» asks for it.
+  const NEXT = '(التاليه|التالي|الموالية|الموالي|المواليه|الموالييه|بعدها|زيد|زد)';
+  const refused = new RegExp(`(^| )(و|ف)?(ليس|ليست|ماشي|مش|غير) ((ال)?(تي|لي|اللي|التي) )?(من )?${NEXT}( |$)`).test(t);
+  if (!refused && new RegExp(`(^| )${NEXT}( |$)`).test(t)) out.next = true;
+  if (/(^| )(قبلها|السابقه|السابق|اللي قبل|التي قبل)( |$)/.test(t) && !out.next) out.prev = true;
+  if (/(^| )(تشبهها|تشبهه|تشبه|يشبهها|شبيهتها|الشبيهه|المشابهه|المتشابهه|متشابهتها|نظيرتها|نظيرها|مثيلتها|تقابلها|مقابلها)( |$)/.test(t)) out.similar = true;
   if (/(اول|بدايه|اللول) (ال)?صفحه|(ال)?صفحه (من )?(اولها|بدايتها|اللول|الاول)/.test(t)) out.page = true;
   if (/(^| )(يكفي|حسبك|صافي|باراكا|باركه|بركا|توقف|انتهيت|سالينا)( |$)/.test(t)) out.stop = true;
   for (const k of Object.keys(out) as (keyof Asked)[]) if (out[k] === undefined) delete out[k];
@@ -116,6 +124,11 @@ export function askedRange(args: PlaceArgs, want: Asked, last: Played | null, ay
   if (want.next && last && (!Number(args.surah) || Number(args.surah) === last.s)) {
     n = want.chunk ?? want.ayat ?? last.to - last.from + 1;
     from = last.to + 1;
+    out.surah = last.s;
+  } else if (want.prev && last && last.from > 1 && (!Number(args.surah) || Number(args.surah) === last.s)) {
+    n = want.chunk ?? want.ayat ?? last.to - last.from + 1;
+    from = Math.max(1, last.from - n);
+    n = Math.min(n, last.from - from);
     out.surah = last.s;
   } else if (want.chunk || want.ayat) {
     n = (want.chunk ?? want.ayat)!;
