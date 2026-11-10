@@ -87,6 +87,13 @@ def skip(slug: str, s: int) -> list[tuple[int, int]]:
     return [(int(a), int(b)) for a, b in reciters().get(slug, {}).get('skip', {}).get(str(s), [])]
 
 
+def skip_between(slug: str, s: int, prev_end: float, next_start: float, slack: int = 1000) -> tuple[int, int] | None:
+    """The skipped stretch that lies between two ayat by the walk's words (the last word's end, the next ayah's first
+    onset; 1 s of slack for a rough span): the boundary is then the skip itself, wherever the walk put it (al-Nabulsi
+    5:6 | 5:10: in the pause before the skip, so the whole skip fell inside 5:10)."""
+    return next(((a, b) for a, b in skip(slug, s) if prev_end - slack <= a < b <= next_start + slack), None)
+
+
 def skip_bounds(slug: str, s: int, lo: float, hi: float) -> tuple[float, float, bool]:
     """An ayah's [lo, hi] next to a skipped stretch: a boundary that falls inside one (the walk puts it in the middle
     of the "pause") moves to the skip's edge, so the ayah before ends where the skip starts and the one after begins

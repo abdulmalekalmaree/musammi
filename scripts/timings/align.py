@@ -431,8 +431,13 @@ def run(slug: str, s: int) -> dict:
     rough, info = S.walk()
     B, P = S.bounds(rough, info)
     rows = []
+    span = [[round(B[i]), round(B[i + 1])] for i in range(S.n)]
+    for i in range(1, S.n):  # a skipped stretch between two ayat (reciters.json "skip"): it is their boundary
+        sk = rough[i - 1] and rough[i] and T.skip_between(slug, s, rough[i - 1][-1][2], rough[i][0][1])
+        if sk:
+            span[i - 1][1], span[i][0] = sk
     for i, a in enumerate(S.ayat):
-        lo, hi, inside = T.skip_bounds(slug, s, round(B[i]), round(B[i + 1]))
+        lo, hi, inside = T.skip_bounds(slug, s, *span[i])
         row = {'a': a['a'], 'lo': lo, 'hi': hi, 'pause_lo': P[i], 'pause_hi': P[i + 1], 'letters': S.nlet[i], 'rough': rough[i]}
         if inside:  # reciters.json "skip" cuts this ayah: held (build.py "align:"), the skip must be moved
             row['error'] = 'a skipped stretch (reciters.json "skip") lies inside the ayah'
