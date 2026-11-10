@@ -118,8 +118,11 @@ class Surah:
         log-probability of the whole path (every frame, blanks included: which text explains the audio best)."""
         import torchaudio.functional as TF
         f0, f1 = max(0, int(lo_ms / self.fms)), min(self.em.shape[0], int(hi_ms / self.fms) + 1)
-        if len(tokens) > f1 - f0 - 2:
-            raise ValueError(f'{len(tokens)} letters in {f1 - f0} frames')
+        # CTC needs a frame per letter and a blank between two equal letters in a row: short of that, torchaudio raises
+        # a RuntimeError that the callers' ValueError guard missed (al-Hadidi 2: a repair try lost the whole surah)
+        need = len(tokens) + sum(1 for a, b in zip(tokens, tokens[1:]) if a == b)
+        if need > f1 - f0 - 2:
+            raise ValueError(f'{len(tokens)} letters ({need} frames with the blanks between repeats) in {f1 - f0} frames')
         labels, scores = TF.forced_align(self.em[f0:f1].unsqueeze(0), self.torch.tensor([tokens], dtype=self.torch.int32), blank=0)
         sp = TF.merge_tokens(labels[0], scores[0].exp())
         assert len(sp) == len(tokens), (len(sp), len(tokens))

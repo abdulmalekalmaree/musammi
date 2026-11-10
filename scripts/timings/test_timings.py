@@ -225,6 +225,20 @@ else:
     check('v2 clips not heard: kept', KS.decide(late, ok2, v2e, bad, None)[0] is False)
     check('v1 late but v2 farther from the second model, v1 clips right: kept', KS.decide(late, {**ok2, 'onset_diffs': [0, 500, 500]}, v2e, good, good)[0] is False)
     import align as AL
+    try:
+        import torch
+    except ImportError:
+        print('skipped the CTC length check: no torch here')
+    else:
+        fake = AL.Surah.__new__(AL.Surah)
+        fake.fms, fake.torch = 20.0, torch
+        fake.em = torch.zeros(10, 5)  # 10 frames
+        try:
+            fake.fa(0, 180, [1, 1, 1, 1, 2, 3])  # 6 letters, 9 frames with the blanks between the repeats
+            said = 'no error'
+        except ValueError as e:
+            said = str(e)
+        check('letters that cannot fit (blanks between repeats counted): a ValueError, which every caller handles', 'frames' in said, said)
     check('opening letters are one word (one start, every name\'s letters)', AL.Surah.one_per_word([(0, 'ya'), (0, 'sin'), (1, 'walquran')]) == [(0, 'yasin'), (1, 'walquran')])
 
 print('FAILED' if fails else 'all passed')
