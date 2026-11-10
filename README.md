@@ -314,7 +314,7 @@ test/                   data checks: node test/verify_warsh_logic.js
   human reviewers read what it receives and use it to improve its products; with billing enabled it does not
   ([Gemini API terms](https://ai.google.dev/gemini-api/terms)). Google requires users to be 18 or older.
 - **Your key** stays in your browser and is sent only to Google.
-- **Your sessions** stay on your phone. Only the owner's own sessions (private link) are saved to the owner's Cloudflare account, with their audio.
+- **Your sessions** stay on your phone (the start screen says so). Only the owner's own sessions (private link) are saved to the owner's Cloudflare account, with their audio, the browser's capabilities and the phone's model.
 
 ## Status and roadmap
 

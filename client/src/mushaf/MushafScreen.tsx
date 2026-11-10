@@ -40,6 +40,7 @@ interface Props {
   needsKey: boolean;
   history: unknown[];
   geminiKey: string | null;
+  localOnly: string; // with a Gemini key alone: where the sessions are kept (this phone only)
   onKey: () => void;
   sheets: React.ReactNode;
   renderHistory: (onClose: () => void) => React.ReactNode;
@@ -137,6 +138,7 @@ export const MushafScreen: React.FC<Props> = (p) => {
             <p className="faint">وبصوتك: «أخفِ الكتابة»، و«شغّل ما قلت» إن اعترضتَ على «أعِد»، و«راجع الجلسة»، و«ارجع إلى الكلام» لشاشة المُسَمِّع.</p>
             {p.history.length > 0 && <button className="link" onClick={() => setSheet('history')}>الجلسات السابقة ({p.history.length})</button>}
             <button className="link" onClick={() => { setSheet(null); p.onKey(); }}>{p.geminiKey ? 'مفتاح Gemini' : 'أدخل مفتاح Gemini'}</button>
+            {p.localOnly && <p className="faint">{p.localOnly}</p>}
             <a className="link" href="/guide">دليل البدء</a>
             <button className="link" onClick={() => { setSheet(null); p.onTalk(); }}>شاشة الكلام (المُسَمِّع بروايته الثماني)</button>
           </div>
