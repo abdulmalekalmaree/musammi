@@ -114,6 +114,8 @@ function session(at: [number, number, number?]) {
   // he reads it right from the fath on: followed there, and the place moves on
   t.read(6, 'قال لهم موسى', 'ألقوا ما أنتم ملقون');
   t.silent();
+  t.read(1, 'افتح');
+  check('…a second «افتح» after reading it gives what follows (26:43), not the same words again', n(t.fath()).startsWith(n('fath? (طلب القارئ الفتح) فالقوا حبالهم')), t.fath());
   t.read(8, 'فألقوا حبالهم وعصيهم', 'وقالوا بعزة فرعون إنا لنحن الغالبون');
   const q = t.s.tracker.position();
   check('…then 26:42–43 read right in pieces are followed from there', q?.ayah.a === 44 && q.word === 0, q && { a: q.ayah.a, w: q.word });

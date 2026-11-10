@@ -422,6 +422,7 @@ export class PositionTracker {
       return { hit, start, end: j, at, said, per };
     };
     const took = (f: { at: number[]; said: string[]; per: number[] }) => {
+      if (this.slipFrom >= 0 && f.at.includes(this.slipFrom)) this.slipFrom = -1; // read again from where he left it
       this.hits.push(...f.at);
       f.at.forEach((k, i) => this.heardFarsh(f.said[i], k));
       // the stretch's words on the trail: each where it was placed (its pieces, already there, are taken back first)
@@ -676,6 +677,9 @@ export class PositionTracker {
         if (best > this.ptr) this.jumps++;
         this.ptr = best + 1;
         this.matched++;
+        // the word he had to go back to, read right: his place is his place again (the second «افتح» of 23:02 gave the
+        // first one's words: he had read them in between, word by word)
+        if (best === this.slipFrom && !this.strays(w, best)) this.slipFrom = -1;
       }
     }
     // a word or two tell nothing; otherwise the place must explain the stretch (words matched here and there
