@@ -416,5 +416,30 @@ function session(at: [number, number, number?]) {
   r = t.since(m);
   check('…going back and reading through it mends the break', r.broke && r.brk === -1 && r.pass >= 5, r);
 }
+{
+  // 23:14 replayed, 26–31 s: after a «أعد» on 26:63, «…كالطود العظيم», then back to the ayah's middle «أن اضرب بعصاك الحجر»
+  // (the slip itself: «الحجر» for «البحر»). Three words of four fit the slip's own ayah; the word loop alone took «أن»
+  // to 26:67's «إن», and the «corrected» guard could not see him put it right in the same breath.
+  const t = new PositionTracker();
+  t.setRange(rangeFrom(quran, 26, 60), false, mushaf.diffs);
+  t.matched = 6;
+  t.startAt(quran.find((x) => x.s === 26 && x.a === 63), 0);
+  t.feed('فأوحينا إلى موسى أن اضرب بعصاك البحر فانفلق فكان كل فرق ');
+  t.slipAt(t.at() - 4); // the «أعد»: back to «فانفلق»
+  t.feed('كالطود العظيم ');
+  t.feed('ان اضرب بعصاك الحجر ');
+  const p = t.position();
+  // (26:63: فأوحينا إلى موسى أن اضرب بعصاك | البحر: «البحر» is the word due)
+  check('after «أعد», «أن اضرب بعصاك الحجر» is placed back at 26:63, «البحر» due, not at 26:67', p?.ayah.a === 63 && p.word === 6, p && `${p.ayah.s}:${p.ayah.a}:${p.word}`);
+  // ...and with no «أعد» before it, three words of four behind are not enough to move him back
+  const u = new PositionTracker();
+  u.setRange(rangeFrom(quran, 26, 60), false, mushaf.diffs);
+  u.matched = 6;
+  u.startAt(quran.find((x) => x.s === 26 && x.a === 63), 0);
+  u.feed('فأوحينا إلى موسى أن اضرب بعصاك البحر فانفلق فكان كل فرق كالطود العظيم ');
+  u.feed('ان اضرب بعصاك الحجر ');
+  const q = u.position();
+  check('…no «أعد» before it: the rule of four words stands', !(q?.ayah.a === 63 && q.word === 6), q && `${q.ayah.s}:${q.ayah.a}:${q.word}`);
+}
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);

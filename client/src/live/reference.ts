@@ -533,7 +533,10 @@ export class PositionTracker {
         const f = fits(k);
         if (f.hit > back.hit) back = f;
       }
-      if (enough(back) && back.hit >= best.hit) {
+      // (here three words of four do: going back to the slip's own ayah is what he does after «أعد», and the word loop
+      // alone took «أن اضرب بعصاك الحجر», back at 26:63, to the «إن» of 26:67: 11-09 23:14 replayed, 31 s)
+      const backEnough = enough(back) || (back.start >= 0 && back.hit >= 3 && back.hit >= ws.length * 0.7);
+      if (backEnough && back.hit >= best.hit) {
         this.ptr = this.reached = back.end; // what he read in the similar ayah was never reached
         this.slipFrom = -1;
         took(back);
