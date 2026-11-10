@@ -30,7 +30,7 @@ import { riwayaOf, type RiwayaKey } from './riwayat';
 import { frameLevel, holdsStopWord, StopListener } from './stopword';
 import { asked, askedRange, partRange, PART_NAME, type Athman, type Played } from './requests';
 import { QUIET, QuietGain, SALAT_GAIN } from './quiet';
-import { similarAyah } from './similar';
+import { similarAyah, twinSlip } from './similar';
 import { bestHits, findPhrase } from './phrase';
 import { secondOpinion, type Ear, type Heard, type Opinion } from './ear';
 
@@ -214,6 +214,11 @@ const UNFOLLOWED = '(تلاوة لم أتابعها)'; // recitation followed no
 const UNWRITTEN = '(كلامٌ لم يُكتب)'; // his line on the screen when he spoke and Google wrote nothing
 const BACK_AYAT = 5; // ayat kept behind his place when a range is opened where he goes on from
 const REDO_HOLD_MS = 20000; // after «أعد» he repeats from his place: an unannounced open_mushaf elsewhere is the slip itself
+// His place holds against a place found elsewhere that reads like it (twinSlip) once this many of his words were
+// followed there (a lesson's step sets 6); and he has read on at that other place, so that it is a move after all, when
+// a later stretch brought this many more words with none followed at his place.
+const HELD_WORDS = 3;
+const READ_ON_WORDS = 4;
 // In salat the voice is low. A gain stage for it (SALAT_GAIN in quiet.ts) is off since N5's live re-check (11-10):
 // Gemini heard his quiet prayer better as recorded than raised.
 // His own voice, played back when he disputes a correction: the last two minutes of what the teacher hears stay on the
@@ -531,6 +536,12 @@ export class RecitationSession {
   // A quick restart goes on from the ayah the last session stopped in: until he moves on from it, opening a similar
   // ayah elsewhere that he did not announce is a slip into a mutashabih (session 12:55: Yunus 75 for al-Muʾminun 45).
   private anchor: Ayah | null = null;
+  // His words were found elsewhere while he was followed at his place, where memory slides to in the passage that reads
+  // like it (similar.ts twinSlip): a slip, not a move. His place stays (the «أعِد», the fath and the next session come
+  // from it) and this keeps the other place: reading on there for another stretch makes it a move after all.
+  // (2026-11-10 12:41: 26:69, then «إذ جاء ربه بقلب سليم», al-Ṣāffāt 84: placed there after 4 words followed, and for a
+  // minute a false «أعِد» and two fath came from al-Ṣāffāt.) cut, seen, matched: the stretch and the tracker then.
+  private twin: { to: Ayah; of: Ayah[]; cut: number; seen: number; matched: number } | null = null;
   /** Index in tracker.ayat of the last ayah whose text the teacher has (the reference sent with open_mushaf, a
    *  resume or a note): as he nears it, the next ayat are sent, or the teacher judges past the end of its text
    *  (2026-10-30 07:19: «أعد» on every stretch after 23:70, «ليس من الآيات», «أتممت السورة»). */
@@ -686,6 +697,38 @@ export class RecitationSession {
     }
     if (announced || target.a === 1 || Math.abs(target.id - anchor.id) <= 3) return false;
     return readsLike(this.deps.mushaf.quran, anchor, target);
+  }
+
+  /** His words are found at `target` (the locator), or the model opens it unannounced (`named`: it may name the ayah
+   *  before the one he read), while he is followed at a place: a slip into the passage that reads like his place
+   *  (twinSlip), not a move? Returns how it stands there, or '' for a move. Not a slip: nothing of his followed here yet
+   *  (the place was a guess: a resume, a remembered page, the model's first hearing), a surah's opening, a place in
+   *  the open range (the tracker itself tells a skip from a move there), an exam; nor once he has read on there for
+   *  another stretch with nothing followed here. */
+  private twinOf(target: Ayah, named = false, followed = this.tracker.matched): string {
+    const t = this.tracker;
+    const q = this.deps.mushaf.quran;
+    const due = t.current();
+    if (!due || this.exam || followed < HELD_WORDS || target.a === 1 || t.ayat.includes(target)) return '';
+    if (this.twin && this.twin.of !== t.ayat) this.twin = null; // another range was opened since
+    const c = this.twin;
+    if (c && c.to.s === target.s && target.id >= c.to.id - 1 && target.id <= c.to.id + 4) {
+      const unfollowed = t.seen - c.seen - (t.matched - c.matched);
+      if (this.cutCount > c.cut && unfollowed >= READ_ON_WORDS && t.matched - c.matched <= 1) {
+        this.ev.onEvent(`read on at ${target.s}:${target.a} after the slip there (${unfollowed} words, none followed at ${due.s}:${due.a}): a move`);
+        this.twin = null;
+        return '';
+      }
+      return `more of the slip at ${c.to.s}:${c.to.a}`;
+    }
+    const done = t.lastDone();
+    let how = twinSlip(q, due, done, target);
+    const next = q[q.indexOf(target) + 1];
+    if (!how && named && next?.s === target.s) how = twinSlip(q, due, done, next);
+    if (!how) return '';
+    this.twin = { to: target, of: t.ayat, cut: this.cutCount, seen: t.seen, matched: t.matched };
+    return how === 'instead' ? `the twin of ${due.s}:${due.a}, his place` : how === 'before' ? `the ayah before the twin of ${due.s}:${due.a}, his place`
+      : `what follows the twin of ${done?.s}:${done?.a}, which he finished`;
   }
 
   stop() {
@@ -1929,7 +1972,13 @@ export class RecitationSession {
           else if (t.trim().split(/\s+/).length >= 2 && !(Date.now() - this.redoPlayedAt < REDO_HOLD_MS && !isTalk(plain(t)))) this.reciting = false;
           // in salat, or before his place is confirmed (he reads far from where the range was opened), or with no
           // place at all (02:43: no resume, three right stretches of 19:49–50, nothing placed)
-          if (ayahWords.trim() && !talkBack && (this.praying || (!this.exam && (!this.tracker.ayat.length || this.tracker.matched < 6)))) this.findPlace(ayahWords);
+          // ...or after a slip into a similar passage, whatever was followed before: reading on there is a move
+          if (ayahWords.trim() && !talkBack && (this.praying || (!this.exam && (!this.tracker.ayat.length || this.tracker.matched < 6 || this.twin?.of === this.tracker.ayat)))) this.findPlace(ayahWords, before.matched);
+        }
+        // his words read at his place again: the slip into the similar passage is over (what was heard of it too)
+        if (got >= 2 && this.twin) {
+          this.twin = null;
+          if (!this.praying) this.unplaced = [];
         }
         if (this.lesson?.waiting) this.lesson.heard += t + ' ';
         if (this.exam && ayahWords.trim()) this.examElsewhere(ayahWords); // common words may move the tracker a little: judge the stretch
@@ -2404,7 +2453,8 @@ export class RecitationSession {
     else this.noteOnReopen = note;
   }
 
-  private findPlace(chunk: string) {
+  /** `followed`: his words followed in the open range before this chunk. */
+  private findPlace(chunk: string, followed = this.tracker.matched) {
     const m = this.deps.mushaf;
     this.remember(chunk);
     this.locator ??= new MushafLocator(m.quran);
@@ -2413,6 +2463,18 @@ export class RecitationSession {
     const at = found?.ayah;
     if (!found || !at) return;
     if (!this.praying && this.slipFromAnchor(at, false)) return; // a mutashabih of where he stopped: the teacher says «أعد»
+    // ...or of the place he is followed at: his place stays, and the teacher judges by its text (no note: the words do
+    // not read there, which is all it needs to know)
+    const was = this.twin?.of === this.tracker.ayat ? this.twin : null;
+    const twin = this.praying ? '' : this.twinOf(at, false, followed);
+    if (twin) {
+      if (this.twin !== was) this.ev.onEvent(`slip ${at.s}:${at.a} (${twin}): not placed`);
+      this.reciting = true; // recitation, though not his place's: what he says next is cut at his breath, not as talk
+      return;
+    }
+    // (his place is confirmed: from here only the place he read on at after a slip there is followed; any other move
+    // is the teacher's to open, as before)
+    if (!this.praying && this.tracker.ayat.length && this.tracker.matched >= 6 && !(was && !this.twin)) return;
     const range = rangeFrom(m.quran, at.s, at.a, 3);
     this.exam = null;
     this.anchor = null;
@@ -2671,6 +2733,7 @@ export class RecitationSession {
           const cur = this.tracker.current();
           const redoWord = this.lastSaid.word;
           const sinceRedo = Date.now() - this.lastSaid.at;
+          let twin = '';
           if (range.length && !announced && cur && redoWord && sinceRedo < REDO_HOLD_MS && Math.abs(range[0].id - cur.id) > 3) {
             // He repeats after «أعد»: the place the model now hears is the slip itself (2026-11-02 19:52: six open_mushaf
             // to 16:79 after a right «أعد» at 24:40, then a fath from 16:79 and the next sessions resumed there).
@@ -2687,9 +2750,19 @@ export class RecitationSession {
             response = {
               result: `لم يُفتح. أنهى الجلسة السابقة قبل قليل في سورة ${name}، الآية ${anchor.a}، وما قرأه الآن يشبه سورة ${other}، الآية ${range[0].a} (متشابه): فهي زلة. قل «أعِد» فقط، واحكم بنص سورة ${name} الذي معك. وإن قال صراحة إنه يريد سورة ${other} فاستدعِ open_mushaf مرة أخرى مع announced=true.`,
             };
+          } else if (range.length && !announced && cur && !this.praying && (twin = this.twinOf(range[0], true))) {
+            // He is followed at his place and what the model now hears stands, in a passage that reads like it, where
+            // memory slides to (2026-11-10 12:41: «إذ جاء ربه بقلب سليم» after 26:69): the slip itself, not a move.
+            const name = m.surahs.find((x) => x.no === cur.s)?.name_ar ?? '';
+            const other = m.surahs.find((x) => x.no === range[0].s)?.name_ar ?? '';
+            this.ev.onEvent(`slip ${range[0].s}:${range[0].a} (${twin}): not opened`);
+            response = {
+              result: `لم يُفتح. هو يقرأ في سورة ${name}، الآية ${cur.a}، وما قرأه الآن من سورة ${other}، نحو الآية ${range[0].a}، وهو موضع يشبه موضعه (متشابه): فهي زلة إلى المتشابه لا انتقال. قل «أعِد» فقط، واحكم بنص سورة ${name} الذي معك. وإن قال صراحة إنه يريد سورة ${other} فاستدعِ open_mushaf مرة أخرى مع announced=true.`,
+            };
           } else if (range.length) {
             if (announced) this.endLesson('he recites');
             this.anchor = null;
+            this.twin = null;
             this.exam = null;
             this.tracker.setRange(range, false, m.diffs);
             this.refUntil = range.length - 1;
