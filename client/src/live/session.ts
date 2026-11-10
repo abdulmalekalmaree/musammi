@@ -21,7 +21,7 @@
 //   2026-11-10, N4). A mode or riwaya switch therefore hands over into a new context, told where we are (contextNote).
 
 import { DEFAULT_PAUSES, PauseSegmenter } from './pauses';
-import { readRunAfter, type ReadRun, type FarshHeard, formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, sim, skeletonAr, skeletonLatin, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
+import { joinLetters, readRunAfter, type ReadRun, type FarshHeard, formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, sim, skeletonAr, skeletonLatin, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
 import { normalizeTranscript } from '../utils/arabic';
 import { libraryNote, riwayaBrief } from './prompt';
 import { namesAnEnd, pausedCount, phraseSpan, recitationSpan, reciterOf, RECITERS, recitersText, surahWords, type AyahWords, type Span } from './audio';
@@ -1516,7 +1516,12 @@ export class RecitationSession {
     if (j < 0 || from < 0 || j < from) return null;
     const win = mine.slice(from);
     const first = t.heardSince(win[0].m, win.slice(1).map((c) => c.m.trail));
-    return { ...secondOpinion(t.ayat, this.deps.mushaf.diffs, win[0].m.at, e.heard.text, first), heard: e.heard.text };
+    // the window's first cut is a cut like those inside it: a word the first hearing lost there, which the ear's reading of
+    // the stretch before heard as the mushaf has it, is not left out (his place is after it)
+    const before = mine[from - 1]?.ear?.heard?.text;
+    const lost = before ? t.heardOn(win[0].m.at, joinLetters(normalizeTranscript(before)).split(' ').filter((w) => w.length >= 2)) : 0;
+    const o = secondOpinion(t.ayat, this.deps.mushaf.diffs, win[0].m.at + lost, e.heard.text, first);
+    return { ...o, why: lost && o.right ? `${o.why}, +${lost} at the cut` : o.why, heard: e.heard.text };
   }
 
   /** The second ear read those stretches right: the «أعِد» is not played (the reason). '' when it did not, or cannot

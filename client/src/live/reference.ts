@@ -862,6 +862,18 @@ export class PositionTracker {
     return { words: this.trail.length - from, reach, passed };
   }
 
+  /** How many words of the range from `at` (0–2) a reading that ends in `words` holds as the mushaf has them, right after
+   *  the word before `at`: the second ear's reading of the stretch before its window (ear.ts), when the first hearing lost
+   *  the word(s) at that cut (22:52 replayed, 166 s: «…إنا رسول | العالمين | فاتيا فرعون فقولا»: «رب» lost at the cut, his
+   *  place left at «رب», and the ear's own window began with «العالمين»; its reading of the stretch before ended «رسول رب»). */
+  heardOn(at: number, words: string[]): number {
+    for (let k = 2; k >= 1; k--) {
+      if (at < 1 || at + k > this.words.length || words.length < k + 1) continue;
+      if (words.slice(-(k + 1)).every((w, i) => this.exactly(w, at - 1 + i))) return k;
+    }
+    return 0;
+  }
+
   /** A whole ayah left out between two words the word loop followed one after the other (a short one: the loop looks
    *  14 words ahead), the new place read on in order for two more words: reported like a stretch placed further on, and
    *  the session's voice tells whether he said it and the transcript lost it (11-09 campaign: al-Kouchi's 18:3

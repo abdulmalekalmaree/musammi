@@ -123,12 +123,34 @@ const check = (label: string, ok: boolean, info: unknown) => {
   s = scene([26, 1, 0], 'طس تلك آيات الكتاب المبين');
   o = secondOpinion(ayat0, mushaf.diffs, s.at, 'ط س م تلك آيات الكتاب المبين', s.first);
   check('«ط س م» in the second transcript: the opening letters are one word, «طسم», read right', o.right && o.words === 5, o);
+  // 26:15 «…إنا رسول رب العالمين», then back to its start «فاتيا فرعون فقولا» (22:52 replayed, 166 s): the second reading got as
+  // far as the first one and went back over words it had read right
+  s = scene([26, 15, 6], 'العالمين فاتيا فرعون فقولا');
+  o = secondOpinion(ayat0, mushaf.diffs, s.at, 'العالمين فاتيا فرعون فقولا', s.first);
+  check('a reading that got as far as the first one, then went back to the ayah\'s start and read on right: it reads right', o.right, o);
+  o = secondOpinion(ayat0, mushaf.diffs, s.at, 'فاتيا فرعون فقولا', s.first);
+  check('…but one that never got there does not', !o.right && /stops before|short of/.test(o.why), o);
   // a second transcript that heard less than the first
   s = scene([26, 61, 0], 'فلما تراءى الجمعان قال أبو موسى إنا لمدركون');
   o = secondOpinion(ayat, mushaf.diffs, s.at, 'فلما تراءى الجمعان', s.first);
   check('a second transcript shorter than the first one: no', !o.right && /short of/.test(o.why), o);
   o = secondOpinion(ayat, mushaf.diffs, s.at, 'فلما تراءى الجمعان قال أصحاب موسى إنا لمدركون', s.first);
   check('«أبو موسى» in the first, «أصحاب موسى» in the second (23:10, 193 s): it reads right', o.right, o);
+}
+
+// heardOn: the words a reading ending so holds from `at`, right after the word before it
+{
+  const t = new PositionTracker();
+  t.setRange(rangeFrom(quran, 26, 15), false, mushaf.diffs); // (Warsh's 26:15 is «فَاتِيَا فِرْعَوْنَ…»)
+  t.matched = 6;
+  t.startAt(quran.find((x) => x.s === 26 && x.a === 15), 0);
+  t.feed('فاتيا فرعون فقولا إنا رسول ');
+  const at = t.at(); // «رَبِّ»
+  const w = (x: string) => n(x).split(' ');
+  check('heardOn: «…رسول رب» holds the one word at his place', t.heardOn(at, w('فقولا إنا رسول رب')) === 1, t.heardOn(at, w('فقولا إنا رسول رب')));
+  check('heardOn: «…رسول رب العالمين» holds two', t.heardOn(at, w('إنا رسول رب العالمين')) === 2, t.heardOn(at, w('إنا رسول رب العالمين')));
+  check('heardOn: «…إنا رسول» holds none (it ends where his place is)', t.heardOn(at, w('فقولا إنا رسول')) === 0, t.heardOn(at, w('فقولا إنا رسول')));
+  check('heardOn: «رب» after another word than the one before his place holds none', t.heardOn(at, w('فقولا إنا رب')) === 0, t.heardOn(at, w('فقولا إنا رب')));
 }
 
 // ── 2. the session ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -255,6 +277,30 @@ const two = (text: string): Heard => ({ text, stretches: 2 });
   await t.read(4, two('فأوحينا إلى موسى أن اضرب بعصاك الحجر'), 'أن اضرب بعصاك الحجر');
   t.reply('أعِد');
   check('«الحجر» for «البحر», heard so by the second ear too: played', t.teacher.length === 1 && !t.muted(), { teacher: t.teacher, muted: t.muted() });
+}
+{
+  // 22:52 replayed, 166 s: «…فقولا إنا رسول | العالمين | …», «رب» lost by the live transcript at the cut, so his place
+  // stays at «رب» and «العالمين» reads as «رب» passed over; the ear's window begins at that cut, and its reading of the
+  // stretch before ended «…رسول رب»: the word is heard, the stretches read right
+  const t = session([26, 15]);
+  await t.read(4, { text: 'فاتيا فرعون فقولا إنا رسول رب', stretches: 1 }, 'فاتيا فرعون فقولا إنا رسول');
+  t.silent();
+  await t.read(2, two('فقولا إنا رسول رب العالمين'), 'العالمين');
+  t.silent();
+  await t.read(4, two('العالمين أن أرسل معنا بني إسرائيل'), 'أن أرسل معنا بني إسرائيل');
+  t.reply('أعِد');
+  check('a word the live transcript lost at the window\'s first cut, heard by the ear just before: «أعد» not played', !t.teacher.length && t.muted().startsWith('muted (second ear: followed, +1 at the cut)'), { teacher: t.teacher, muted: t.muted(), ear: t.events.filter((e) => e.startsWith('second ear')) });
+}
+{
+  // …and when the ear did not hear it either, it is left out for both: played
+  const t = session([26, 15]);
+  await t.read(4, { text: 'فاتيا فرعون فقولا إنا رسول', stretches: 1 }, 'فاتيا فرعون فقولا إنا رسول');
+  t.silent();
+  await t.read(2, two('فقولا إنا رسول العالمين'), 'العالمين');
+  t.silent();
+  await t.read(4, two('العالمين أن أرسل معنا بني إسرائيل'), 'أن أرسل معنا بني إسرائيل');
+  t.reply('أعِد');
+  check('…the ear\'s reading before it lacks «رب» too: played', t.teacher.length === 1 && !t.muted(), { teacher: t.teacher, muted: t.muted(), ear: t.events.filter((e) => e.startsWith('second ear')) });
 }
 {
   // the ear's words are still on their way when the «أعد» comes: it waits for them, the generation's end with it

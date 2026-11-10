@@ -90,7 +90,9 @@ export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard:
   if (r.brk >= 0) return no(`not read: «${t.printed(r.brk, r.brk + 1)}»`);
   if (r.pass < Math.min(3, said.length)) return no('no run of right words at the end');
   if (r.broke && !r.caught) return no('put right, but not up to where he had got');
-  if (t.at() < first.reach) return no(`stops before «${t.printed(first.reach - 1, first.reach)}», which the first hearing has`);
+  // (as far as it got: a reading that went back over its words afterwards heard them, 22:52 replayed at 166 s: «العالمين |
+  // فاتيا فرعون فقولا», back to the ayah's start after «أعد»)
+  if (t.heardSince(m).reach < first.reach) return no(`stops before «${t.printed(first.reach - 1, first.reach)}», which the first hearing has`);
   if (first.passed >= 0) return no(`the first hearing has «${t.printed(first.passed, first.passed + 1)}» passed over`);
   return { right: true, why: r.broke ? 'corrected' : 'followed', words: said.length };
 }
