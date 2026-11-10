@@ -51,6 +51,12 @@ function recite(q: QuietGain, r: number, seconds: number, room = 0.0005, audible
   const o2 = recite(q, 0.03, 10);
   check('a soft phrase in a normal session does not switch it on', !q.on && o2.every((x) => !x.flip), { level: q.level.toFixed(3) });
 }
+// 1b. A normal session that starts softly (3 s at 0.01, then 0.05: n-2310 live, switched on at 4 s by the first build)
+{
+  const q = new QuietGain();
+  const o = [...recite(q, 0.01, 3), ...recite(q, 0.05, 60)];
+  check('a soft start of a normal session does not switch it on', o.every((x) => !x.flip), { level: q.level.toFixed(3) });
+}
 // 2. A quiet voice (0.01, his late-night sessions): switched on after the warm-up, raised towards his normal level.
 {
   const q = new QuietGain();

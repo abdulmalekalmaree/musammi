@@ -15,7 +15,7 @@ export const QUIET = {
   voice: 0.004, // a frame above this and 3× the floor is voice (the segmenter's own 0.012 misses a whisper)
   floorX: 3,
   alpha: 0.02, // per voiced frame: about 5 s of voice
-  warm: 20, // voiced frames before it may switch on
+  warm: 50, // voiced frames (5 s) before it may switch on: a normal session's soft start switched it on at 4 s (n-2310)
   engage: 0.022, // his level under this: on
   release: 0.04, // over this: off
   target: 0.07, // his normal level (the median of his normal sessions' voiced frames is 0.04–0.12)
@@ -68,7 +68,9 @@ export class QuietGain {
       const voiced = rms > Math.max(QUIET.voice, this.floor * QUIET.floorX);
       if (voiced) {
         this.n++;
-        this.lg = this.n === 1 ? Math.log(rms) : this.lg * (1 - QUIET.alpha) + Math.log(rms) * QUIET.alpha;
+        // a plain mean over the first 5 s of voice, then the slow average: the first breath alone decides nothing
+        const a = Math.max(QUIET.alpha, 1 / this.n);
+        this.lg = this.lg * (1 - a) + Math.log(rms) * a;
         const level = Math.exp(this.lg);
         if (this.n >= QUIET.warm) {
           if (!this.on && level < QUIET.engage) (this.on = true), (flip = 'on');
