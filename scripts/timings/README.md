@@ -55,6 +55,14 @@ python3 scripts/timings/publish.py SLUG               # words files + review fil
    range across it (`audio.ts ayahSpan`) rather than play a recitation that skips ayat. A run of three ayat or more
    that the second model does not hear as their text is printed and listed as `suspect_runs`: that is how such a gap
    shows. After changing `absent` for a surah: `SURAHS=13 finish.sh SLUG 1 --redo`, then `publish.py`.
+   A stretch of the file that is not one reading of the text goes under `"skip": {"2": [[3464730, 4401670]]}` (ms in
+   the file, from a pause before one ayah to the pause before another): a passage the file has twice (al-Hadidi
+   al-Baqara, two tape sides joined with 2:126–167 on both), a slip the reciter then read again (al-Hadidi 11:12–13 →
+   Yunus 10:39–41 → 11:12 again), the voice around a hole of zeros whose cut ayat are `absent` (al-Nabulsi al-Ma'ida,
+   seven holes). Every reader of the audio sees it as digital silence (`tlib.db`, `tlib.decode`, the emissions in
+   `align.Surah`); the ayah before ends at its start, the one after begins at its end (`tlib.skip_bounds`). In the
+   app's file this is a gap of minutes between two ayat, and `audio.ts` never plays across one (`SEAM_MS`, `seamIn`):
+   one clip would replay or drop minutes. `test/reciter_words.ts` fails on a gap over 30 s with no skip under it.
 
 `hear.py SLUG SURAH FROM_S TO_S` prints what the aligner hears in a stretch, `show.py SLUG SURAH` the verdicts,
 `crosscheck.py SLUG SURAH… --repo` audits the words files already in the app (any reciter of `reciters.json`).
@@ -114,3 +122,18 @@ Tests of this folder: `python3 scripts/timings/test_timings.py` (the correction 
 - **A gap in the published file**: Benkirane's al-Ra'd goes from 13:14 straight to the last words of 13:26 and ends in
   290 s of zeros. Aligned as complete, 30 of its 44 ayat were wrong (and held). Now `absent`; digital silence is always
   quiet (`tlib.rel_of`: where zeros fill the ±30 s window the local threshold was the silence itself).
+- **A passage twice in the file, or a slip kept in it** (al-Hadidi 2 and 11, 2026-11-10): the walk squeezes the text
+  over the extra audio (2:168–229 over about 100 ayat of recitation, all held, with wrong boundaries). Shown by
+  `suspect_runs`; the second model's hearing in 20 s windows says what is there; then `"skip"`.
+- **Holes of zeros inside a file** (al-Nabulsi 5 from YouTube, 7 holes): `suspect_runs` caught two; the other five cut
+  one or two ayat each. Scan every recording for zero runs over 1 s inside the file before trusting it.
+
+## al-Kouchi: v2 swapped in where clearly better (2026-11-10)
+
+The app's al-Kouchi word files (v1, the older route) were audited whole (`crosscheck.py laayoun-kouchi --repo`):
+1541 of 6214 ayat flagged, mostly a jumla clip that starts after its first word is heard (a quiet ص/ف/closure taken for
+a breath). The re-timing `laayoun-kouchi-v2` was audited the same way. Where v1 is flagged for a late or wrong onset
+or pause, v2 has word times, the same audit flags nothing in v2, and v2 agrees with the second model at least as well,
+v2's entry replaces v1's (840 ayat); the list, with v1's entry to put back, is
+`scripts/timings/review/warsh/laayoun-kouchi-swap.json` (made by `kouchi_swap.py`, once, on the v1 files).
+Ayah playback for al-Kouchi still uses mp3quran's ayah times (`read: 16`); the swap changes jumla and word clips only.
