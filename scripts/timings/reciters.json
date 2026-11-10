@@ -24,7 +24,9 @@
     "folder": "https://archive.org/download/mp3quran34/",
     "source": "archive.org item mp3quran34, uploaded 2018 by mp3quran.net's own account (mp3qurandotnet), CC BY-ND 4.0; the reciter is no longer listed on mp3quran.net",
     "tareeq": "الأزرق",
-    "skip": {"2": [[3464730, 4401670]], "11": [[212955, 321580]]},
+    "absent": {"2": [[226, 228]]},
+    "absent_note": "2: after 2:226 «… إن كن يؤمن بالله واليوم الآخر» (6038.0 s) the file goes on with 2:229 «وإذا طلقتم النساء فبلغن أجلهن فأمسكوهن» (6038.4 s): the rest of 2:226 and 2:227–228 are not in it. Heard by the second model on 11-10; not listened to by a person",
+    "skip": {"2": [[3464730, 4401670], [6011725, 6038215]], "11": [[212955, 321580]]},
     "skip_note": "2: two tape sides joined with an overlap: after 2:167 «إنه لكم عدو مبين» (3464.5 s) the file goes back to 2:126 «وإذ يرفع إبراهيم القواعد» and reads 2:126–167 again, then 2:168 «إنما يأمركم…» begun and restarted (4401.4–4402.0 s); the second copy is left out. 11: the reciter goes from 11:13 «…إن كنتم صادقين» on into Yunus 10:39–41 «بل كذبوا بما لم يحيطوا بعلمه … أنا بريء مما تعملون» (the mutashabih 11:13 / 10:38), then reads 11:12–13 again (321.6 s); his first reading of 11:12–13 and the slip are left out. Found by the second model (suspect_runs 2:168-229, 11:14-16) and by its hearing in 5–20 s windows on 11-10; not listened to by a person"
   },
   "abderrahim-naboulsi": {

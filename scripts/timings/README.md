@@ -125,6 +125,8 @@ Tests of this folder: `python3 scripts/timings/test_timings.py` (the correction 
 - **A passage twice in the file, or a slip kept in it** (al-Hadidi 2 and 11, 2026-11-10): the walk squeezes the text
   over the extra audio (2:168–229 over about 100 ayat of recitation, all held, with wrong boundaries). Shown by
   `suspect_runs`; the second model's hearing in 20 s windows says what is there; then `"skip"`.
+  One fault can hide another: once 2:126–167 was skipped, `suspect_runs` showed 2:226-285, a cut with no zeros (after
+  2:226 «… واليوم الآخر» the file goes on with 2:229, so 2:226–228 are absent). Publish again after every skip.
 - **Holes of zeros inside a file** (al-Nabulsi 5 from YouTube, 7 holes): `suspect_runs` caught two; the other five cut
   one or two ayat each. Scan every recording for zero runs over 1 s inside the file before trusting it.
 
