@@ -18,7 +18,7 @@ import tlib as T  # noqa: E402
 def main():
     slug = sys.argv[1]
     n = {'surahs': 0, 'ayat': 0, 'words': 0, 'passed': 0, 'doubted': 0, 'words_published': 0, 'with_repeat': 0, 'repeat_passed': 0,
-         'boundaries': 0, 'boundaries_in_pause': 0, 'jumla_starts': 0}
+         'boundaries': 0, 'boundaries_in_pause': 0, 'jumla_starts': 0, 'onsets_moved': 0}
     why: dict[str, int] = {}
     diffs, lead_quiet, pause_len, hours = [], [], [], 0.0
     only = [int(x) for x in sys.argv[2:]]
@@ -28,7 +28,9 @@ def main():
             continue
         rows = json.load(open(paths[0]))
         rep = json.load(open(paths[1]))
-        xc = {e['a']: e for e in json.load(open(paths[2]))['ayat']}
+        xc_all = json.load(open(paths[2]))
+        xc = {e['a']: e for e in xc_all['ayat']}
+        n['onsets_moved'] += xc_all.get('moved', 0)
         n['surahs'] += 1
         hours += rep['info']['ms'] / 3.6e6
         for x, v in zip(rows, rep['ayat']):

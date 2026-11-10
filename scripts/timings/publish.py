@@ -32,7 +32,7 @@ def main():
     # the aligner's entry of every marked ayah and of its neighbours (a boundary mark moves them) is kept for the marks
     marked = {(m['s'], m['a'] + d) for m in O.load(O.marks_file(riwaya, slug), {'marks': []})['marks'] for d in (-1, 0, 1)}
     review = {'reciter': slug, 'riwaya': riwaya, 'name': cfg['name'], 'made': time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime()), 'ayat': {}, 'joined': {}}
-    stats = {'surahs': 0, 'ayat': 0, 'passed': 0, 'doubted': 0, 'joined_boundaries': 0, 'why': {}, 'missing_surahs': [], 'per_surah': {}}
+    stats = {'surahs': 0, 'ayat': 0, 'passed': 0, 'doubted': 0, 'joined_boundaries': 0, 'onsets_moved': 0, 'repeats': 0, 'why': {}, 'missing_surahs': [], 'per_surah': {}}
     mp3 = {}
     for s in range(1, 115):
         paths = [T.path(k, slug, s, 'json') for k in ('out', 'rep', 'xc')]
@@ -41,7 +41,10 @@ def main():
             continue
         rows = json.load(open(paths[0]))
         rep = json.load(open(paths[1]))
-        xc = {e['a']: e for e in json.load(open(paths[2]))['ayat']}
+        xc_all = json.load(open(paths[2]))
+        xc = {e['a']: e for e in xc_all['ayat']}
+        stats['onsets_moved'] += xc_all.get('moved', 0)  # crosscheck.settle: a hamza left in the madd before it
+        stats['repeats'] += sum(1 for v in rep['ayat'] if v.get('extras'))
         review.setdefault('calibration', rep['calibration'])
         m = T.meta(slug, s).get('mp3', {})
         mp3[s] = m
