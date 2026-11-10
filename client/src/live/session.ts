@@ -382,6 +382,7 @@ export class RecitationSession {
   private deadDrops = 0; // reconnects for a deaf connection since it last answered
   private salatGain = 1;
   private quiet = new QuietGain(); // outside salat: a quiet voice raised (quiet.ts)
+  private lifted: Float32Array | null = null; // this frame raised for the segmenter only (QUIET.toGemini off)
   private wordEnd = 0; // the recorded word («أعِد») plays until then (outCtx time): its echo is not his voice
   private salatRms = 0; // running RMS of his voiced frames in salat
   private youHits = 0; // tracker.hits.length when the stretch began: its own hits come after
@@ -906,8 +907,8 @@ export class RecitationSession {
 
   // ── mic & turns ────────────────────────────────────────────────────────
   /** In salat the stream to Gemini is raised to the replay's level: a gain that brings his voiced frames to −20 dBFS,
-   *  at most ×8, lowered at once on a loud frame so nothing clips. Outside salat only a voice that stays quiet is raised
-   *  (quiet.ts). The recording (recorder.ts) keeps what the mic heard. */
+   *  at most ×8, lowered at once on a loud frame so nothing clips. Outside salat a voice that stays quiet is raised
+   *  (quiet.ts) for the segmenter only, unless QUIET.toGemini. The recording (recorder.ts) keeps what the mic heard. */
   private raise(f32: Float32Array): number {
     if (!this.praying) {
       this.salatGain = 1;
@@ -916,12 +917,17 @@ export class RecitationSession {
       const ctx = this.outCtx;
       const end = Math.max(this.playEnd, this.wordEnd);
       const audible = !!(this.mushafAudio || this.fathClip || this.myVoice) || (!!ctx && end > 0 && ctx.currentTime < end + 0.5);
-      const flip = this.quiet.process(f32, audible);
+      // Live, the raised stream made Google write less, not more (N5 report: 2 of 3 runs of a quiet Fajr came back with
+      // no word at all): only the segmenter hears it raised, so a whisper is still cut at his pauses and judged.
+      const lifted = QUIET.toGemini ? f32 : f32.slice();
+      const flip = this.quiet.process(lifted, audible);
+      this.lifted = QUIET.toGemini ? null : lifted;
       if (flip === 'on') this.ev.onEvent(`quiet voice: gain ×${Math.min(QUIET.max, QUIET.target / this.quiet.level).toFixed(1)} (level ${this.quiet.level.toFixed(3)})`);
       if (flip === 'off') this.ev.onEvent(`quiet voice: off (level ${this.quiet.level.toFixed(3)})`);
-      return this.quiet.last;
+      return this.quiet.on ? this.quiet.gain : 1;
     }
     this.quiet.skip();
+    this.lifted = null;
     let sum = 0;
     let peak = 0;
     for (let i = 0; i < f32.length; i++) {
@@ -1024,12 +1030,13 @@ export class RecitationSession {
     // the tracker as the session starts: the first stretch is judged against it like every other (the guards had no
     // mark before the first cut, so a «أعد» on the first stretch was never checked)
     this.lastCut ??= this.tracker.mark();
-    const cut = this.seg.feed(pcm, 16000, deaf);
+    const lifted = this.lifted;
+    const cut = this.seg.feed(lifted ? Int16Array.from(lifted, (v) => Math.max(-1, Math.min(1, v)) * 0x7fff) : pcm, 16000, deaf);
     this.ev.onLevel(this.seg.level);
     this.reportLink(now);
     this.micMax = Math.max(this.micMax, this.seg.level);
     if (++this.micFrames % 300 === 0) {
-      this.ev.onEvent(`mic max=${this.micMax.toFixed(3)} ${gain > 1 ? `gain=×${gain.toFixed(1)} ` : ''}${this.ready ? '' : 'not-ready '}${this.closing ? 'held' : 'open'}`);
+      this.ev.onEvent(`mic max=${this.micMax.toFixed(3)} ${gain > 1 ? `${this.lifted ? 'seg-' : ''}gain=×${gain.toFixed(1)} ` : ''}${this.ready ? '' : 'not-ready '}${this.closing ? 'held' : 'open'}`);
       this.micMax = 0;
     }
     if (this.seg.speaking && !deaf) {

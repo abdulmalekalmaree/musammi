@@ -160,21 +160,22 @@ function session() {
   const evq = on.events.filter((e) => e.startsWith('quiet voice'));
   check('the event: «quiet voice: gain ×N»', evq.length === 1 && /^quiet voice: gain ×\d+\.\d \(level 0\.00\d\)$/.test(evq[0]), evq);
   const loud = on.sent.reduce((m, a) => Math.max(m, rms(a, 32767)), 0);
-  check('the whisper goes out at about his normal level', loud > 0.05 && loud < 0.075, { loud: loud.toFixed(3) });
+  check('Gemini hears the whisper as it is (QUIET.toGemini off)', !QUIET.toGemini && loud < 0.0085, { loud: loud.toFixed(4) });
+  check('the mic event says the gain is the segmenter\'s', on.events.some((e) => /^mic max=.* seg-gain=×\d/.test(e)), on.events.filter((e) => e.startsWith('mic max')).slice(-1));
 }
-// 7. While the teacher's answer plays (playEnd ahead), the quiet session's mic goes out as heard: the echo is not raised.
+// 7. While the teacher's answer plays (playEnd ahead), the quiet session's mic is not raised: its echo is no voice.
 //    The same for the recorded «أعد» (sayWord: no playEnd, its own wordEnd).
 for (const what of ['answer', 'word']) {
   const { s, sent } = session();
   for (let t = 0; t < 200; t++) s.onMic(frame(t % 25 < 20 ? 0.01 : 0.0005)), (s.closing = false), (s.lastActiveAt = Date.now());
-  if (what === 'answer') check('session: the quiet voice is on', s.quiet.on, {});
+  for (let t = 0; t < 5; t++) s.onMic(frame(0.01)), (s.lastActiveAt = Date.now());
+  if (what === 'answer') check('session: the quiet voice is on, raised for the segmenter', s.quiet.on && rms(s.lifted) > 0.05 && rms(sent.at(-1)!, 32767) < 0.011, { seg: rms(s.lifted).toFixed(3), sent: rms(sent.at(-1)!, 32767).toFixed(4) });
   s.outCtx.currentTime = 1;
   if (what === 'answer') (s.playEnd = 5), (s.spoken = { text: 'قال الشيخ كلاما طويلا', t0: 0 }); // a long answer
   else s.wordEnd = 1.6;
-  const n0 = sent.length;
-  for (let t = 0; t < 10; t++) s.onMic(frame(0.07)), (s.lastActiveAt = Date.now());
-  const outs = sent.slice(n0).map((a) => rms(a, 32767));
-  check(`session: the echo of ${what === 'answer' ? 'an answer' : '«أعد»'} goes out as heard`, outs.length > 0 && outs.every((r) => Math.abs(r - 0.07) < 0.002), { outs: outs.map((r) => r.toFixed(3)) });
+  const outs: number[] = [];
+  for (let t = 0; t < 10; t++) s.onMic(frame(0.07)), (s.lastActiveAt = Date.now()), outs.push(rms(s.lifted ?? [0]));
+  check(`session: the echo of ${what === 'answer' ? 'an answer' : '«أعد»'} reaches the segmenter as heard`, outs.length > 0 && outs.every((r) => Math.abs(r - 0.07) < 0.002), { outs: outs.map((r) => r.toFixed(3)) });
 }
 // 8. In salat the salat stage works (as before), and leaving it the quiet stage starts from ×1.
 {

@@ -1,5 +1,5 @@
-// A quiet voice outside salat (user 2026-11-09: whispering, a low voice, a weak mic) is raised before it reaches Gemini
-// and the segmenter, as salat's gain stage does. Pure (no DOM): 100 ms Float32 frames, raised in place.
+// A quiet voice outside salat (user 2026-11-09: whispering, a low voice, a weak mic) is raised, as salat's gain stage
+// does, for the segmenter (so a whisper is cut at his pauses and judged); for Gemini only with QUIET.toGemini. Pure (no DOM): 100 ms Float32 frames, raised in place.
 //
 // The thresholds come from his recorded sessions (archive/campaign-2026-11-10/N5-quiet-voice.md): his normal voice's
 // voiced frames have a median RMS of 0.035–0.19, the quiet sessions (Fajr, late night, whispering) 0.006–0.025, and in
@@ -22,6 +22,9 @@ export const QUIET = {
   max: 8, // as in salat
   hold: 4, // frames after a voiced one still raised
   limit: 0.95, // no sample over this: a loud frame lowers the gain at once
+  // The raised voice goes to Gemini too? Live harness 11-10 (N5): no better words on his quiet audio and twice no word
+  // at all (the 11-09 campaign's gain experiment found the same): off, the segmenter alone hears it raised.
+  toGemini: false,
 };
 
 export class QuietGain {
@@ -63,6 +66,7 @@ export class QuietGain {
     let target = 1;
     if (audible) {
       this.hold = 0;
+      this.applied = 1; // at once, no ramp: the echo's first frame is not raised either
     } else {
       this.floor = rms < this.floor ? this.floor * 0.9 + rms * 0.1 : this.floor * 0.998 + rms * 0.002;
       const voiced = rms > Math.max(QUIET.voice, this.floor * QUIET.floorX);
