@@ -135,13 +135,44 @@
   color: var(--parchment);
 }
 
-/* The ayah's end: the number in Eastern digits, which the riwaya's KFGQPC font draws inside its own ornament,
-   centred (user 2026-11-08 22:53), 30% larger (user 2026-11-08: «الزخرفات أكبر… والرقم داخلها أكبر»). */
+/* The ayah's end: the font's own ornament (۝) with the number in plain digits, both in one SVG (MushafView
+   AyahNumber), 30% larger (user 2026-11-08: «الزخرفات أكبر… والرقم داخلها أكبر»). The span keeps the text baseline the
+   line's flexbox aligns on; the SVG is the box the glyph had as text (0.793em up, 0.207em down). */
+@font-face {
+  font-family: 'Ayah Digits';
+  src: url(/fonts/ayah-digits.woff2) format('woff2');
+  font-display: block;
+}
+
 .num {
   color: var(--ink);
   display: inline-block;
   font-size: 1.3em;
   line-height: 1;
+}
+
+.num svg {
+  width: 0.779em;
+  height: 1em;
+  vertical-align: -0.207em;
+  overflow: visible;
+}
+
+.num text {
+  fill: currentColor;
+  font-kerning: none;
+}
+
+.num .o {
+  font-family: var(--quran);
+  font-size: 1000px;
+  text-anchor: middle;
+}
+
+.num .d {
+  font-family: 'Ayah Digits', 'Amiri', serif;
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 
 /* hidden: only the words recited right are written; the rest keep their place */

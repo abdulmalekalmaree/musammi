@@ -17,6 +17,8 @@
 //   connection is closed and a new one resumes with the handle. Verified live 2026-10-29: the handle names the
 //   whole session (3.8-live sends one, at setup, and never another) and resuming it restores the latest context;
 //   a second connection is refused while the first is open («session is already connected to an existing client»).
+// - A resumed session keeps the system instruction and the tools it was opened with: the new token's are ignored (probe
+//   2026-11-10, N4). A mode or riwaya switch therefore hands over into a new context, told where we are (contextNote).
 
 import { DEFAULT_PAUSES, PauseSegmenter } from './pauses';
 import { readRunAfter, type ReadRun, type FarshHeard, formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, sim, skeletonAr, skeletonLatin, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
@@ -269,6 +271,27 @@ const ECHO_AFTER_S = 5; // his transcript comes when the stretch closes, so its 
 // of the answer's (his short courtesy in its words, «بارك الله فيك», is his).
 const LATE_ECHO_S = 15, LATE_ECHO_WORDS = 8, LATE_ECHO_COVER = 0.7;
 const ECHO_SHARE = 0.85; // of the words heard, so many are the teacher's own (not 4 of 5: «جزاك الله خيرا يا شيخ» was his)
+// The teacher speaks or judges only with what it needs (N4, 2026-11-10; probes archive/campaign-2026-11-10/N4-skills-data.md):
+// - A note that asks for no reply, sent as realtimeInput text while no activity is open, is a user turn of its own and
+//   brought a generation 7 of 7 times on gemini-3.8-live («Understood.», «---»): it makes no reply «asked», so an answer to
+//   it on nothing is muted. Not sent as clientContent (turnComplete=false): silent 9 of 9, but one sent while the reply to
+//   the stretch was pending (where most notes go: the transcript comes at the cut) left the next spoken turn unheard,
+//   «<no speech detected>» 2 of 2 (N4 probes 3 and 4). Inside an open activity a note is text of that turn.
+const SILENT_NOTE = /لا تقل شيئاً/;
+// - A resumed session keeps the prompt and the tools it was opened with: a new token's systemInstruction and tools are ignored
+//   (probe: the resumed session answered by the first prompt and called a tool the new one did not declare). After a mode or a
+//   riwaya switch the handover therefore starts a new context, and the context note carries the place and its text.
+// - The mushaf text the model judges by is the riwaya's, sent in this context (REFERENCE TEXT…): without it a «أعد» is a guess.
+// - A question the app has the data for («أين بقيت؟» → past_sessions, «راجع الجلسة» → session_review) is answered from the
+//   tool or from the app's note, never from memory (11-06: «في أي آية بقيت» answered without past_sessions).
+const DATA_ASKS: { rx: RegExp; tool: 'past_sessions' | 'session_review' }[] = [
+  { rx: /(^| )(اين|فين|وين|في اي (ايه|سوره|موضع|صفحه)) ?(بقيت|وقفت|وصلت|توقفت|انتهيت|كنت)( |$).*(اخر مره|المره (الماضيه|السابقه|الفايته)|الجلسه (الماضيه|السابقه)|البارح|امس)|(^| )(فين|وين) (بقيت|وقفت|وصلت)( |$)|(^| )في اي ايه بقيت( |$)/, tool: 'past_sessions' },
+  { rx: /(^| )(راجع الجلسه|ما (هي )?اخطائي|اين وصلنا|فين وصلنا)( |$)/, tool: 'session_review' },
+];
+const DATA_ASK_MS = 15000;
+// a reply that says a setting was changed, after the tool refused it (11-09 22:51: «تم الانتقال إلى شاشة الكلام», nothing changed)
+const SAYS_DONE = /^(حسنا |طيب |تمام )?(تم|تمت|صار|صارت|عادت|عاد|انتقلت|انتقلنا|اخفيت|اظهرت|فتحت|غيرت|ضبطت|حولت)( |$)/;
+const DUP_TOOL_MS = 30000; // the same call again with nothing said since: not run again
 
 // The model sometimes "says" placeholders instead of staying silent: <no speech>, {pause}, *صمت تام*, <!-- … -->, ___, and
 // an unclosed «<! السكوت» (requests test 11-09: written and spoken on the lesson's turns)
@@ -511,6 +534,17 @@ export class RecitationSession {
   private riwayaAsked = false;
   private prefReciter = ''; // the default reciter for playback and the fath (set_option)
   private voiceScale = 1; // the teacher's volume (set_option voice)
+  // What the model has in this context (N4, see SILENT_NOTE): the riwaya whose mushaf text it was given, whether the prompt
+  // it was opened with is no longer the session's (a mode or riwaya switch: the next handover starts a new context), a
+  // question waiting for its data, the last refused tool, the last call run (a repeat on nothing is not run again).
+  private refMissing = false; // this context has no mushaf text of the session's riwaya (a new context after a drop, a switch)
+  private promptStale = '';
+  private everUp = false;
+  private genAt = 0; // when the generation now streaming began
+  private dataAsk: { tool: 'past_sessions' | 'session_review'; at: number; called: boolean } | null = null;
+  private toolFailed: { name: string; error: string; at: number } | null = null;
+  private lastCall = { key: '', at: 0 };
+  private dupToolAt = 0;
 
   constructor(private deps: SessionDeps, private ev: SessionEvents) {
     for (const [k, v] of Object.entries(deps.options ?? {})) if (v) this.applyOption(k as OptionName, v);
@@ -697,6 +731,12 @@ export class RecitationSession {
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error('تعذّر الاتصال بخدمة Gemini Live (لا جواب)')), handover ? HANDOVER_TRY_MS : CONNECT_MS);
     });
+    // the prompt and tools of the session changed (mode, riwaya): a resumed context would keep the old ones (see SILENT_NOTE)
+    if (this.promptStale && this.resumeHandle) {
+      this.ev.onEvent(`new context: ${this.promptStale} (a resumed session keeps its first prompt and tools)`);
+      this.resumeHandle = null;
+    }
+    const fresh = !this.resumeHandle;
     try {
       const { token, model } = await Promise.race([this.deps.getToken(this.resumeHandle, this.deps.mushaf.key), timeout]);
       if (this.stopped || seq !== this.connectSeq) return; // ended meanwhile: no new socket
@@ -723,11 +763,19 @@ export class RecitationSession {
               this.ready = true;
               this.connectedAt = Date.now();
               this.switching = false; // so that reopen() below opens the new connection's turn
+              const first = !this.everUp;
+              this.everUp = true;
+              if (fresh) {
+                if (!first) this.refMissing = true; // a new context has no mushaf text until a note or open_mushaf gives it
+                this.promptStale = '';
+                this.lastCall = { key: '', at: 0 };
+              }
               this.ev.onState('listening');
               // Open the first stretch (or resume after a reconnect, flushing what was held).
               this.closing = true;
               this.reopen();
-              if (this.connEpoch && !handover) this.afterReconnect();
+              // after a drop (the context may lack the last moments), or a handover into a new context: where we are
+              if (!first && (!handover || fresh)) this.afterReconnect(handover && fresh);
               resolve();
               return;
             }
@@ -890,6 +938,7 @@ export class RecitationSession {
     this.voiced = this.muted = this.genHadAudio = false;
     this.pending = [];
     this.fathPending = this.afterTool = this.toolPending = false;
+    this.lastCall = { key: '', at: 0 }; // a call on the next connection is never a repeat of one made on this
     this.stretchMark = this.lastCut = this.stretchFrom = this.judgedTo = null;
     this.cuts = [];
     this.finishYou();
@@ -898,12 +947,16 @@ export class RecitationSession {
 
   /** The new connection's turn is open (activityStart, then the held audio). Its context may be new (no handle,
    *  or one refused) or may lack the last moments, and nothing says which: tell the model where we are. */
-  private afterReconnect() {
+  private afterReconnect(handedOver = false) {
+    const note = this.contextNote(handedOver);
     if (this.closing) {
-      this.ev.onEvent('reconnect: turn not open, no context note'); // a text outside a turn would be answered
+      // a text outside a turn would be answered: the note waits for the next turn (it was dropped, and a new context then
+      // judged with no place and no mushaf text; N4 2026-11-10)
+      this.noteOnReopen = [this.noteOnReopen, note, ...this.afterDrop].filter(Boolean).join('\n');
+      this.afterDrop = [];
+      this.ev.onEvent('reconnect: turn not open, context note at the next turn');
       return;
     }
-    const note = this.contextNote();
     if (note) this.send({ realtimeInput: { text: note } });
     for (const n of this.afterDrop) this.send({ realtimeInput: { text: n } });
     this.afterDrop = [];
@@ -914,7 +967,7 @@ export class RecitationSession {
   }
 
   /** What a new context needs to go on from here: salat, the open exam question, or the place and its text. */
-  private contextNote(): string {
+  private contextNote(handedOver = false): string {
     const m = this.deps.mushaf;
     const short = riwayaOf(m.key).short;
     const parts: string[] = [];
@@ -930,6 +983,8 @@ export class RecitationSession {
       const next = this.tracker.at() > 0 ? `، والكلمات التالية: «${this.tracker.nextPhrase()}»` : '';
       parts.push(`${this.reciting ? 'يقرأ الآن في' : 'آخر موضع فُتح'}: سورة ${name}، الآية ${at.a} بعدّ ${short}${next}. هذا نصّه المرجعي فاحكم به:\n${ref}`);
     }
+    // a handover into a new context (the mode or the riwaya changed) is not a drop, and that context has none of the talk so far
+    if (handedOver) return `(ملاحظة آلية من التطبيق: هذا اتصال جديد بالجلسة نفسها، بتعليماتها الجديدة؛ ما مضى منها عند session_review. تابع من حيث كنّا، ولا تقل شيئاً بسبب هذه الملاحظة.${parts.length ? ' ' + parts.join(' ') : ''})`;
     if (!parts.length) return '';
     return `(ملاحظة آلية من التطبيق: انقطع الاتصال ثم عاد. تابع من حيث كنّا، ولا تقل شيئاً بسبب هذه الملاحظة. ${parts.join(' ')})`;
   }
@@ -937,9 +992,14 @@ export class RecitationSession {
   private send(obj: unknown) {
     // ے is how the KFGQPC Warsh/Qaloon fonts write a final ya (فِے = فِي, ~3000 words): the model does not read it as
     // one, and spoke «شُرَكَآءِے» (41:46) as «شركاؤو». The screen keeps the mushaf's own letter.
+    const text = (obj as { realtimeInput?: { text?: string } })?.realtimeInput?.text;
+    // a note that may be answered opens the «asked» window; one that wants no reply does not (see SILENT_NOTE)
+    if (text && !SILENT_NOTE.test(text)) this.noteAt = Date.now();
     const s = JSON.stringify(obj);
-    if ((obj as { realtimeInput?: { text?: string } })?.realtimeInput?.text) this.noteAt = Date.now();
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(s.includes('ے') ? s.replaceAll('ے', 'ي') : s);
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(s.includes('ے') ? s.replaceAll('ے', 'ي') : s);
+      if (this.refMissing && s.includes(`REFERENCE TEXT (KFGQPC، رواية ${riwayaOf(this.deps.mushaf.key).short})`)) this.refMissing = false;
+    }
   }
 
   // ── mic & turns ────────────────────────────────────────────────────────
@@ -1219,6 +1279,15 @@ export class RecitationSession {
     // false, 3 on his own audio, no injected error caught so)
     // (the resume note counts as no question here: the bare «أعد» at 4.6 s came right after it)
     if (redo && !this.everFollowed && !this.tracker.matched && !this.exam && !this.afterTool && !this.fathPending) return 'nothing followed yet';
+    // a «أعد» with no mushaf text of this riwaya in its context (a new context, a riwaya switch before open_mushaf): judged
+    // from memory, which leans to Hafs
+    if (redo && !this.exam && this.refMissing) return 'no reference';
+    // a question the app holds the data for, answered before the tool was called: from memory (the app's note follows)
+    if (this.dataAsk && !this.dataAsk.called && Date.now() - this.dataAsk.at < DATA_ASK_MS && !redo) return `no data: ${this.dataAsk.tool}`;
+    // the tool refused the change and the reply says it is done
+    if (this.toolFailed && Date.now() - this.toolFailed.at < ASKED_MS && !redo && SAYS_DONE.test(norm)) return `tool failed: ${this.toolFailed.name}`;
+    // a call repeated on nothing (not run again): its reply has nothing to say
+    if (this.dupToolAt && Date.now() - this.dupToolAt < ASKED_MS && !redo && this.heardWords === 0) return 'repeated tool';
     // the same remark again, with hardly anything new heard
     const recent = Date.now() - this.lastSaid.at < REPEAT_MS;
     if (recent && redo && this.lastSaid.word === redo && this.heardWords < 3) return 'repeat'; // 2 words tell nothing either (00:34 213 s «كائن لا», 15:52 313 s «شر مكانا»: both false)
@@ -1639,7 +1708,9 @@ export class RecitationSession {
     }
     if (msg.toolCall?.functionCalls) {
       const names: string[] = msg.toolCall.functionCalls.map((c: { name: string }) => c.name);
-      this.ev.onEvent('tool ' + names.join(','));
+      // with its arguments: 11-09 22:51 logged «tool set_option» twice and nothing tells what the model asked for
+      const args = msg.toolCall.functionCalls.map((c: { args?: unknown }) => (c.args && Object.keys(c.args).length ? JSON.stringify(c.args).slice(0, 80) : '')).filter(Boolean);
+      this.ev.onEvent('tool ' + names.join(',') + (args.length ? ' ' + args.join(' ') : ''));
       this.toolWaitMs = names.every((n) => QUICK_TOOLS.has(n)) ? 2500 : 8000;
       // a lookup can take seconds: no timer may reopen the turn (that would cancel the answer)
       this.afterTool = true;
@@ -1748,6 +1819,7 @@ export class RecitationSession {
           this.whyTold = true; // once a stretch (it comes in pieces: each one sent the note again)
           this.explainRedo();
         }
+        this.askedData(asks, youWords, talk);
         if (PLAY_ME.test(plain(this.you).trim()) && youWords <= 6 && talk && this.judgedAudio) {
           const sec = this.playMyVoice('طلب القارئ');
           if (sec) {
@@ -1767,6 +1839,7 @@ export class RecitationSession {
         if (words.length) this.ev.onVerdict?.(words.some((w) => !w.ok) ? 'doubt' : 'right');
       } else if (/\p{L}{2,}/u.test(t)) this.heardLatin(t);
     }
+    if (!this.genAt && (sc.outputTranscription?.text || sc.modelTurn?.parts?.length)) this.genAt = Date.now();
     for (const part of sc.modelTurn?.parts ?? []) {
       if (part.inlineData?.data) {
         clearTimeout(this.idleTimer);
@@ -1822,6 +1895,7 @@ export class RecitationSession {
       if (this.muted) this.ev.onEvent(`muted${this.mutedWhy ? ' (' + this.mutedWhy + ')' : ''}: ` + said);
       else if (this.wordPlayed) this.teacherSaid(WORDS[this.wordPlayed].text); // the word alone: what was played
       else if (said) this.teacherSaid(said);
+      this.answeredAsk(said);
       if (!this.muted && said) this.lastSaid = { text: normalizeTranscript(said), at: Date.now(), word: redo };
       this.markJudged(); // a silent generation accepted the stretch: what he asks to hear next is after it
       // a «أعد» (played or muted) answered the stretches so far: a later one is about what comes after (a silent
@@ -2074,7 +2148,18 @@ export class RecitationSession {
     this.anchor = null;
     this.tracker.setRange([]);
     this.current = null;
+    // the model has the old riwaya's text and prompt: no «أعد» until the new text is sent, and a new context at the next quiet
+    // moment brings the new riwaya's prompt (a resumed one would keep the old)
+    this.refMissing = true;
+    this.promptChanged(`riwaya ${next.key}`);
     return next;
+  }
+
+  /** The prompt or the tools of the session changed (riwaya, mode): the token minted now carries the new ones, and only a new
+   *  context takes them, so the next handover (due at the next quiet moment) drops the resumption handle. */
+  private promptChanged(why: string) {
+    this.promptStale = why;
+    if (this.connectedAt) this.connectedAt = Math.min(this.connectedAt, Date.now() - HANDOVER_MS); // handoverDue at the next quiet moment
   }
 
   /** The riwaya badge was tapped: the teacher and the recorded mushaf stop, and nothing he says reaches the teacher
@@ -2111,7 +2196,8 @@ export class RecitationSession {
 
   /** The screen changed between the conversation and the mushaf page (set_option screen, or the buttons): the mode's
    *  own rules hold here at once (never a fath, «أعِد» alone in salat), the teacher is told, and the mode's prompt and
-   *  tools come with the next handover, due at the next quiet moment. The page's writing needs no catching up: the app
+   *  tools come with the next handover, due at the next quiet moment, into a new context (promptChanged: a resumed one
+   *  keeps its first prompt and tools). The page's writing needs no catching up: the app
    *  keeps it in both modes. Returns the note: sent here for a button, carried in the tool's answer for the voice. */
   setMode(mode: 'mushaf' | undefined, how: 'voice' | 'button'): string {
     const note = mode === 'mushaf' ? NOTE_MUSHAF : NOTE_TALK;
@@ -2119,7 +2205,7 @@ export class RecitationSession {
     this.deps.mode = mode;
     this.ev.onEvent(`screen ${mode ?? 'talk'} (${how})`);
     if (mode === 'mushaf') this.fath.stop(); // a fath under way has no place on the page
-    if (this.connectedAt) this.connectedAt = Math.min(this.connectedAt, Date.now() - HANDOVER_MS); // handoverDue at the next quiet moment
+    this.promptChanged(`screen ${mode ?? 'talk'}`); // the mode's prompt and tools: a new context at the next quiet moment
     if (how === 'button') {
       if (this.ready && !this.closing) this.send({ realtimeInput: { text: note } });
       else this.noteOnReopen = note;
@@ -2243,6 +2329,49 @@ export class RecitationSession {
     return `الجلسة منذ ${min} دقيقة. ما قُرئ: ${read}. ${now}\n${redos}\n(هذه وقائع التطبيق: اذكرها كما هي، باختصار؛ وما لم تسمعه أنت بوضوح فلا تزد عليه حكماً.)`;
   }
 
+  /** A generation is done. The tool answer or the note it replied to is answered now, so a later reply on nothing is no
+   *  answer to them (11-09 22:51: «تم الانتقال…» answered set_option, then «كيف يمكنني مساعدتك الآن؟» 7 s later on nothing
+   *  played as «asked»). A question the app holds the data for, muted because the model answered it from memory, gets the
+   *  data now: the model answers that note. */
+  private answeredAsk(said: string) {
+    const at = this.genAt;
+    this.genAt = 0;
+    if (said && !this.muted && at) {
+      // a reply that began after the tool's answer is that answer; one after a note, only when nothing of his came since
+      // (else it is the reply to his words, and the note's may still follow a generation later)
+      if (this.toolAt && this.toolAt <= at) this.toolAt = 0;
+      if (this.noteAt && this.noteAt <= at && this.heardWords === 0) this.noteAt = 0;
+    }
+    const ask = this.dataAsk;
+    if (ask && !ask.called && this.muted && this.mutedWhy.startsWith('no data')) {
+      this.dataAsk = null;
+      this.sendAskData(ask.tool);
+    }
+  }
+
+  private sendAskData(tool: 'past_sessions' | 'session_review') {
+    this.ev.onEvent(`data note: ${tool}`);
+    const text =
+      tool === 'past_sessions'
+        ? `(ملاحظة آلية من التطبيق: سأل عن موضعه أو أخطائه في الجلسات السابقة، وهذا سجلّها على هذا الجهاز، الأحدث أولاً: ${this.deps.pastSessions() || 'لا توجد جلسات سابقة على هذا الجهاز.'} أجبه منه وحده في جملة قصيرة، ولا تذكر موضعاً ليس فيه.)`
+        : `(ملاحظة آلية من التطبيق: طلب مراجعة الجلسة، وهذه وقائعها من سجلّ التطبيق: ${this.sessionReview()} أجبه منها وحدها باختصار.)`;
+    this.send({ realtimeInput: { text } });
+  }
+
+  /** His talk asks what only a tool knows («أين بقيت آخر مرة؟», «راجع الجلسة»): a reply before that tool is called is muted
+   *  (whyMute «no data») and the app sends the data instead. */
+  private askedData(heard: string, words: number, talk: boolean) {
+    if (!talk || words > 10) return;
+    const said = heard.replace(/[؟?!.،,:]/g, ' ').replace(/\s+/g, ' ').trim();
+    const ask = DATA_ASKS.find((d) => d.rx.test(said)) ??
+      // «أين بقيت؟» before anything was read in this session is about the last one
+      (!this.everFollowed && /(^| )(اين|فين|وين) ?(بقيت|وقفت|وصلت)( |$)/.test(said) ? { tool: 'past_sessions' as const } : undefined);
+    if (ask && !(this.dataAsk?.tool === ask.tool && Date.now() - this.dataAsk.at < DATA_ASK_MS)) {
+      this.dataAsk = { tool: ask.tool, at: Date.now(), called: false };
+      this.ev.onEvent(`asks ${ask.tool}: «${said.slice(0, 40)}»`);
+    }
+  }
+
   /** He asks why the last «أعد»: the model answers from what was written and the mushaf, or admits it may have misheard. */
   private explainRedo() {
     const f = this.redoFacts;
@@ -2348,9 +2477,24 @@ export class RecitationSession {
     for (const c of calls) {
       const args = c.args ?? {};
       let response: Record<string, unknown> = { result: 'ok' };
+      if (this.dataAsk?.tool === c.name) this.dataAsk.called = true;
+      // the same call again with nothing said since (11-09 22:51: set_option twice, 14 s apart, on silence): not run again
+      const key = c.name + JSON.stringify(args);
+      const repeat = key === this.lastCall.key && Date.now() - this.lastCall.at < DUP_TOOL_MS && this.heardWords === 0 &&
+        this.voiceSinceGen < UNHEARD_VOICE_MS && ['set_option', 'set_riwaya', 'open_mushaf', 'show_ayah', 'prayer_mode'].includes(c.name);
+      this.lastCall = { key, at: Date.now() };
+      if (repeat) {
+        this.ev.onEvent(`tool ${c.name} repeated on nothing: not run`);
+        this.dupToolAt = Date.now();
+        responses.push({ id: c.id, name: c.name, response: { result: 'تمّ هذا قبل لحظات، ولم يقل القارئ شيئاً بعده: لا تُعِده، ولا تقل شيئاً.' } });
+        continue;
+      }
       try {
         const m = this.deps.mushaf;
-        if (c.name === 'session_review') {
+        // the talk screen's tools are still declared on the page until the handover's new context (a resumed one keeps them)
+        if (this.onPage && (c.name === 'tafsir' || c.name === 'set_riwaya')) {
+          response = { error: c.name === 'tafsir' ? 'لا تفسير في وضع المصحف' : 'وضع المصحف بورش وحدها؛ الروايات الأخرى في شاشة الكلام («ارجع إلى الكلام»)' };
+        } else if (c.name === 'session_review') {
           this.ev.onEvent(`session review: ${this.runs.length} runs, ${this.redos.length} «أعد»`);
           response = { result: this.sessionReview() };
         } else if (c.name === 'play_reciter') {
@@ -2493,6 +2637,12 @@ export class RecitationSession {
       } catch (err) {
         response = { error: String(err) };
       }
+      // refused: nothing changed, and the model is told so in words it cannot read as done
+      if (response.error) {
+        this.toolFailed = { name: c.name, error: String(response.error), at: Date.now() };
+        this.ev.onEvent(`tool ${c.name} refused: ${String(response.error).slice(0, 80)}`);
+        response = { ...response, result: `لم يتمّ شيء ولم يتغيّر شيء: ${String(response.error)}. لا تقل إنه تمّ.` };
+      }
       responses.push({ id: c.id, name: c.name, response });
     }
     if (epoch !== this.connEpoch) {
@@ -2580,8 +2730,8 @@ export class RecitationSession {
       set = /low|منخفض|خافت|اخفض/.test(set) ? 'low' : /loud|high|مرتفع|عال|ارفع/.test(set) ? 'loud' : /normal|عادي|وسط/.test(set) ? 'normal' : '';
       if (!set) return { error: 'القيمة: low أو normal أو loud' };
     } else if (n === 'screen') {
-      // «الوضع العادي» is his name for the conversation (11-09 22:51: asked twice, «لم يتم شيء»)
-      set = /mushaf|مصحف|صفح|page/.test(set) ? 'mushaf' : /talk|كلام|حوار|محادث|conversation|chat|عادي|normal|default|مسمع|تسميع/.test(set) ? 'talk' : '';
+      // «انتقل إلى الوضع العادي» (11-09 22:51, from the page: asked twice, «لم يتم شيء»): the conversation is the ordinary screen
+      set = /mushaf|مصحف|صفح|page/.test(set) ? 'mushaf' : /talk|كلام|حوار|محادث|conversation|chat|normal|default|regular|عادي|الرئيسي|مسمع|تسميع/.test(set) ? 'talk' : '';
       if (!set) return { error: 'لم تتغيّر الشاشة. القيمة: mushaf أو talk (talk: شاشة الكلام، «الوضع العادي»)' };
       save = false; // this session: the address the app was opened or installed from decides the next time
       if (set === 'mushaf' && m.key !== 'warsh') switched = await this.applyRiwaya('warsh');
