@@ -46,6 +46,7 @@ export interface RiwayaData {
   surahs: SurahMeta[];
   diffs: Record<string, [string, string][]>; // words read differently from Hafs, by "surah:ayah"
   toHafs: Record<string, number>; // "surah:ayah" → Hafs global ayah id
+  athman: [number, number, number][]; // the hizb's eighths [surah, ayah, word] (scripts/build_athman.py); [] if not built
 }
 
 let current: RiwayaKey = DEFAULT_RIWAYA;
@@ -69,8 +70,10 @@ export function loadRiwaya(key: RiwayaKey): Promise<RiwayaData> {
       get<SurahMeta[]>(key, 'surahs.json'),
       get<Record<string, [string, string][]>>(key, 'diff.json', {}),
       get<Record<string, number>>(key, 'to_hafs.json', {}),
-    ]).then(([quran, surahs, diffs, toHafs]) => {
-      const d = { key, quran, surahs, diffs, toHafs };
+      // only Warsh has it yet: a missing file is the app's index.html (SPA fallback), not JSON
+      get<[number, number, number][]>(key, 'athman.json', []).then((x) => (Array.isArray(x) ? x : []), () => []),
+    ]).then(([quran, surahs, diffs, toHafs, athman]) => {
+      const d = { key, quran, surahs, diffs, toHafs, athman };
       loaded.set(key, d);
       return d;
     });

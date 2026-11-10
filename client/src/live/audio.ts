@@ -223,6 +223,7 @@ export interface RecitationArgs {
   from_words?: string;
   to_words?: string;
   from_word?: number; // 1-based
+  to_word?: number; // 1-based, inclusive, of to_ayah: a hizb part that ends inside an ayah (requests.ts partRange)
   start_at?: string;
   reciter?: string;
 }
@@ -285,8 +286,8 @@ export async function recitationSpan(
       note = `ليست «${phrase}» حيث قيل؛ وجدتُها في سورة ${nameOf(hit.ayah.s)} الآية ${hit.ayah.a}. `;
     s = hit.ayah.s;
     from = { ayah: hit.ayah.a, word: hit.word };
-  } else if (Number(args.from_word) > 1 && fromAyah) {
-    from = { ayah: fromAyah, word: Number(args.from_word) - 1 };
+  } else if ((Number(args.from_word) > 1 || Number(args.to_word) > 0) && fromAyah) {
+    from = { ayah: fromAyah, word: Math.max(0, Number(args.from_word) - 1 || 0) };
   } else {
     // whole ayat, as before
     const a = fromAyah || 1;
@@ -303,7 +304,8 @@ export async function recitationSpan(
       .sort((a, b) => a.last.ayah.id - b.last.ayah.id || a.last.word - b.last.word);
     if (after.length) to = { ayah: after[0].last.ayah.a, word: after[0].last.word };
     else note += `لم أجد «${endPhrase}» بعد موضع البدء، فيُتلى إلى آخر الآية. `;
-  } else if (toAyah > from.ayah) to = { ayah: upTo(from.ayah) };
+  } else if (Number(args.to_word) > 0) to = { ayah: Math.max(toAyah, from.ayah), word: Number(args.to_word) - 1 };
+  else if (toAyah > from.ayah) to = { ayah: upTo(from.ayah) };
   const at: StartAt = args.start_at === 'jumla' ? 'jumla' : 'word';
   const span = await phraseSpan(m.key, s, from, to, { reciter: args.reciter, at });
   if ('error' in span) return span;

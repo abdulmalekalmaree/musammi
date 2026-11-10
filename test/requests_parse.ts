@@ -43,6 +43,22 @@ const cases: [string, Asked][] = [
   ['صافي باركة، الله يجازيك بخير', { stop: true }],
   ['الله يحفظك أ الشيخ', {}],
   ['حفظك الله، شغل سورة الملك', {}],
+  // the hizb and its parts (user 2026-11-09: «حفظني ربع الحزب» / «اقرأ الحزب 5»)
+  ['حفظني ربع الحزب', { talqin: true, part: 'rub' }],
+  ['اقرأ الحزب 5', { part: 'hizb', hizb: 5 }],
+  ['اقرأ لي الحزب الخامس والعشرين', { part: 'hizb', hizb: 25 }],
+  ['قرا ليا الحزب الحادي عشر', { part: 'hizb', hizb: 11 }],
+  ['شغل حزب ستين', { part: 'hizb', hizb: 60 }],
+  ['حفظني الحزب 60 ثلاث آيات ثلاث آيات', { talqin: true, part: 'hizb', hizb: 60, ayat: 3, chunk: 3 }],
+  ['شغل التمن التالي', { part: 'thumn', next: true }],
+  ['أسمعني ثمن الحزب', { part: 'thumn' }],
+  ['اقرأ نصف الحزب الأول', { part: 'nisf', hizb: 1 }],
+  ['قرا ليا النص د الحزب', { part: 'nisf' }],
+  ['اقرأ الربع الذي أنا فيه', { part: 'rub' }],
+  ['حفظني ربع الحزب ثلاث آيات ثلاث آيات', { talqin: true, part: 'rub', ayat: 3, chunk: 3 }],
+  ['اقرأ الحزب ثلاث مرات', { part: 'hizb', times: 3 }],
+  ['اقرأ سورة الأحزاب', {}],
+  ['شغل أربع آيات من سورة الملك', { ayat: 4 }],
 ];
 for (const [said, want] of cases) {
   const got = asked(said);

@@ -9,11 +9,12 @@
 // Run:   node /tmp/hw/lesson.mjs   (from the repo root; exit 1 on a failure)
 import { existsSync, readFileSync } from 'node:fs';
 import { cleanSpoken, RecitationSession, type MushafData } from '../client/src/live/session.ts';
-import { askedRange, asked } from '../client/src/live/requests.ts';
+import { askedRange, asked, partRange } from '../client/src/live/requests.ts';
+import { normalizeTranscript } from '../client/src/utils/arabic.ts';
 
 const R = 'client/public/riwayat/warsh/';
 const j = (f: string) => JSON.parse(readFileSync(R + f, 'utf8'));
-const mushaf: MushafData = { key: 'warsh', quran: j('quran.json'), surahs: j('surahs.json'), diffs: j('diff.json'), toHafs: {} };
+const mushaf: MushafData = { key: 'warsh', quran: j('quran.json'), surahs: j('surahs.json'), diffs: j('diff.json'), toHafs: {}, athman: j('athman.json') };
 const g = globalThis as any;
 g.WebSocket = { OPEN: 1 };
 g.document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} };
@@ -243,6 +244,40 @@ await played();
 check('…he reads 6 again from its start: 7–9 plays', plays.join() === span(78, 7, 9), plays.join(' ') + ' | ' + events.slice(-14).join(' | '));
 S.endLesson('test');
 
+// 3d. user 2026-11-09 (C's question 5: «يوقف»): words of the step left out and no «أعد»: the step is held until he
+// reads them, the teacher told which; read again, the next step plays
+{
+  plays.length = 0;
+  r = await call('play_recitation', { surah: 78, from_ayah: 1, to_ayah: 3 }, 'حفظني سورة النبأ ثلاث آيات في كل مرة');
+  await played();
+  plays.length = 0;
+  sent.length = 0;
+  S.noteOnReopen = '';
+  await reads(78, 1, 3, '', 2); // «الذي هم» of 78:3 left out, the teacher silent
+  await sleep(5000);
+  const told = [...sent.map((m) => m.realtimeInput?.text ?? ''), S.noteOnReopen].find((t) => /لم يُكتب مما أعاده/.test(t)) ?? '';
+  check('78: two words of 1–3 left out, no «أعد»: held, nothing plays', plays.length === 0 && events.some((e) => e.startsWith('lesson: held 78:1–3 (1/3)')), plays.join(' ') + ' | ' + events.slice(-4).join(' | '));
+  check('…the teacher told which words', /الذي هم/.test(normalizeTranscript(told)), told.slice(0, 120));
+  S.finishYou(); // the stretch is cut: his line is written
+  check('…his line shows them in doubt', lines.some((l) => l.words?.some((w: any) => !w.ok && normalizeTranscript(w.t) === 'الذي')), JSON.stringify(lines.slice(-2).map((l) => l.words?.filter((w: any) => !w.ok))));
+  await reads(78, 3, 3);
+  await sleep(2500);
+  await played();
+  check('…he reads 78:3 again whole: 4–6 plays', plays.join() === span(78, 4, 6), plays.join(' ') + ' | ' + events.slice(-6).join(' | '));
+  S.endLesson('test');
+  // the transcript never writes the words: after three held readings the step goes on
+  r = await call('play_recitation', { surah: 78, from_ayah: 1, to_ayah: 3 }, 'حفظني سورة النبأ ثلاث آيات في كل مرة');
+  await played();
+  plays.length = 0;
+  for (let i = 0; i < 4 && !plays.length; i++) {
+    await reads(78, i ? 3 : 1, 3, '', 2);
+    await sleep(i ? 2500 : 5000);
+    await played();
+  }
+  check('…three readings held, the fourth goes on', plays.join() === span(78, 4, 6) && events.some((e) => e.startsWith('lesson: held 78:1–3 (3/3)')), plays.join(' ') + ' | ' + events.filter((e) => e.startsWith('lesson')).slice(-5).join(' | '));
+  S.endLesson('test');
+}
+
 // 3a. «من أول الصفحة»: the page he has open (mushaf mode), from its first ayah to its last
 {
   const p = mushaf.quran.find((x) => x.s === 67 && x.a === 13)!.p;
@@ -253,6 +288,49 @@ S.endLesson('test');
   await played();
   check(`«من أول الصفحة» → page ${p}: 67:${on[0].a}–${on.at(-1)!.a}`, plays.join() === span(67, on[0].a, on.at(-1)!.a), plays.join(' '));
   S.shownPage = 0;
+}
+
+// 3c. the hizb and its parts, from the mushaf's division (athman.json; user 2026-11-09)
+{
+  const A = mushaf.athman!;
+  const count = (s: number) => mushaf.surahs.find((x) => x.no === s)?.ayah_count ?? 0;
+  check('athman.json: 480 athman, 60 ahzab, hizb 2 at 2:75, hizb 60 at 87:1', A.length === 480 && A[8].join() === '2,75,1' && A[472].join() === '87,1,1');
+  const p1 = partRange(A, 'rub', { at: { s: 2, a: 84 } }, count);
+  check('the rub\' he is in at 2:84: 2:75–2:90 (two athman), hizb 2\'s first', p1?.s === 2 && p1.from_ayah === 75 && !p1.from_word && p1.to_ayah === 90 && !p1.to_word && p1.hizb === 2 && p1.nth === 1, JSON.stringify(p1));
+  const p0 = partRange(A, 'thumn', { at: { s: 2, a: 84 } }, count);
+  check('the thumn he is in at 2:84 (its start): 2:75 to 2:84 before its «۞» (word 14)', p0?.from_ayah === 75 && p0.to_ayah === 84 && p0.to_word === 14 && p0.nth === 1, JSON.stringify(p0));
+  const p2 = partRange(A, 'thumn', { at: { s: 2, a: 84 }, next: true }, count);
+  check('the next thumn: from 2:84 word 15 «وَإِنْ يَّاتُوكُمُ» to 2:90', p2?.from_ayah === 84 && p2.from_word === 15 && p2.to_ayah === 90 && !p2.to_word && p2.nth === 2, JSON.stringify(p2));
+  const p3 = partRange(A, 'thumn', { at: { s: 2, a: 195 } }, count);
+  check('the thumn at 2:195 ends before «فَمَن لَّمْ يَجِدْ» (word 44)', p3?.from_ayah === 188 && p3.to_ayah === 195 && p3.to_word === 44, JSON.stringify(p3));
+  const p4 = partRange(A, 'hizb', { hizb: 60 }, count);
+  check('hizb 60: 87:1 to 87\'s end, then 88–114 in rest', p4?.s === 87 && p4.from_ayah === 1 && p4.to_ayah === count(87) && p4.rest?.length === 27 && p4.rest.at(-1)!.s === 114 && p4.rest.at(-1)!.to_ayah === count(114), JSON.stringify({ ...p4, rest: p4?.rest?.length }));
+  const p5 = partRange(A, 'nisf', { hizb: 5 }, count);
+  check('«نصف الحزب الخامس»: the first half of hizb 5, 2:251–2:281 (athman 33–36)', p5?.s === 2 && p5.from_ayah === A[32][1] && p5.to_ayah === A[36][1] - 1 && p5.hizb === 5, JSON.stringify(p5));
+  check('no athman (another riwaya): null', partRange([], 'hizb', { hizb: 5 }, count) === null && partRange(A, 'rub', {}, count) === null);
+
+  // in the session: «حفظني ربع الحزب» at 2:84 → a lesson over the rub' 2:75–84, steps of 3
+  S.current = { s: 2, a: 84 };
+  events.length = 0;
+  plays.length = 0;
+  r = await call('play_recitation', { surah: 2, from_ayah: 84 }, 'حفظني ربع الحزب ثلاث آيات ثلاث آيات');
+  check('«حفظني ربع الحزب» at 2:84: the rub\' 2:75–2:90, first step 75–77', events.some((e) => e.startsWith('asked rub → hizb 2 #1: 2:75–90')) && /ربع 1 من الحزب 2/.test(r.result ?? '') && /الآيات 75–77/.test(r.result ?? ''), (r.result ?? r.error) + ' | ' + events.filter((e) => e.startsWith('asked')).join(' | '));
+  check('…the lesson ends at the rub\'s end (90), not the surah\'s', S.lesson?.s === 2 && S.lesson.from === 75 && S.lesson.to === 77 && S.lesson.end === 90, JSON.stringify(S.lesson && { s: S.lesson.s, from: S.lesson.from, to: S.lesson.to, end: S.lesson.end }));
+  S.stopMushaf();
+  S.endLesson('test');
+  // «اقرأ الحزب 60»: al-A'la plays, the teacher is told the hizb goes on in 88–114
+  events.length = 0;
+  r = await call('play_recitation', { surah: 87, from_ayah: 1 }, 'اقرأ الحزب 60');
+  check('«اقرأ الحزب 60»: 87 whole, the rest named', events.some((e) => /^asked hizb 60 → hizb 60 #1: 87:1–19 \+88,/.test(e)) && /الحزب 60/.test(r.result ?? '') && normalizeTranscript(r.result ?? '').includes('ويتم في السور من الغاشيه الي الناس'), (r.result ?? r.error) + ' | ' + events.filter((e) => e.startsWith('asked')).join(' | '));
+  S.stopMushaf();
+  // «الثمن التالي» after 2:75–84: from inside 2:84
+  S.lastPlayed = { s: 2, from: 75, to: 84 };
+  events.length = 0;
+  r = await call('play_recitation', { surah: 2, from_ayah: 85 }, 'شغل التمن التالي');
+  check('«التمن التالي» after 75–84: 2:84 from word 15 to 2:90, no error', !r.error && events.some((e) => e.startsWith('asked thumn → hizb 2 #2: 2:84@15–90')), (r.result ?? r.error) + ' | ' + events.filter((e) => e.startsWith('asked')).join(' | '));
+  await played();
+  S.current = null;
+  S.lastPlayed = null;
 }
 
 // 3b. a tap (or «حسبك») during a step: his turn to repeat it

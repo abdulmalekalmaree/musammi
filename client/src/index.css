@@ -16,6 +16,7 @@
   --ink-glow: color-mix(in srgb, var(--ink) 35%, transparent);
   --doubt: #8f9ac2; /* a word not followed: a cool grey-blue, unlike any riwaya's ink */
   --miss: #e0675f; /* the «أعد» (the mushaf page's miss colour) */
+  --hafs-ink: #8fc9a3; /* Hafs's ink (riwayat.ts): letters read the Hafs way in a session of another riwaya */
   --ui: 'Tajawal', 'Cairo', 'Noto Sans Arabic', system-ui, sans-serif;
   --kufi: 'Reem Kufi', 'Tajawal', sans-serif;
   --quran: 'Mushaf-warsh', 'Amiri', serif;
@@ -370,6 +371,11 @@ button {
 .line.you .dim {
   color: var(--doubt);
   opacity: 0.75;
+}
+
+/* the letter or two of a word he read the Hafs way (a robust farsh), in Hafs's own ink; his repeat rewrites it */
+.line.you .riwaya-diff {
+  color: var(--hafs-ink);
 }
 
 .line.you.live::after {

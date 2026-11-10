@@ -28,7 +28,8 @@ import { namesAnEnd, pausedCount, phraseSpan, recitationSpan, reciterOf, RECITER
 import { FathPlayer } from './fath';
 import { riwayaOf, type RiwayaKey } from './riwayat';
 import { frameLevel, holdsStopWord, StopListener } from './stopword';
-import { asked, askedRange, type Played } from './requests';
+import { asked, askedRange, partRange, PART_NAME, type Athman, type Played } from './requests';
+import { QUIET, QuietGain, SALAT_GAIN } from './quiet';
 
 /** The mushaf of one riwaya, as the session needs it. */
 export interface MushafData {
@@ -37,6 +38,7 @@ export interface MushafData {
   surahs: SurahInfo[];
   diffs: HafsDiffs;
   toHafs: Record<string, number>;
+  athman?: Athman; // the hizb's eighths (requests.ts partRange); none for a riwaya not built yet
 }
 
 export type SessionState = 'connecting' | 'listening' | 'reconnecting' | 'closed';
@@ -53,6 +55,8 @@ export interface ShownCard {
 export interface YouWord {
   t: string;
   ok: boolean;
+  at?: number; // its place in the mushaf (ayah id × 1000 + printed word; 999: the ayah's number): a repeat rewrites it
+  d?: [number, number][]; // heard in Hafs's form: the letters of t that differ, marked in place (user 2026-11-09)
 }
 // What the tracker makes of the stretch as it goes: every word followed; a word not followed (a doubt, not a verdict: the
 // transcription errs too); nothing followed (talk); the «أعد» played on it.
@@ -147,6 +151,7 @@ const isTalk = (said: string) => TALK.test(said) || REQUEST.test(said) || ASKING
 // step may start (he may still be finishing the step; the teacher's «أعد» may still come).
 const REPEAT_GAP_MS = 1500;
 const LESSON_NEXT_MS = 1800; // a request that holds for the requests after it («…تضيف ثلاث آيات أخرى… وهكذا», 2026-11-03 16:04)
+const LESSON_HOLDS = 3; // readings of a step held for words not followed, before it goes on anyway
 const QUICK_TOOLS = new Set(['open_mushaf', 'show_ayah', 'set_riwaya', 'prayer_mode', 'play_recitation', 'set_option', 'play_reciter', 'session_review']);
 // Settings the reciter changes by voice (set_option): kept here for the session, by the app when saved.
 export type OptionName = 'reciter' | 'text' | 'voice' | 'ayat_per_play' | 'screen';
@@ -199,16 +204,15 @@ const UNHEARD_VOICE_MS = 2000;
 const UNFOLLOWED = '(تلاوة لم أتابعها)'; // recitation followed nowhere in the mushaf: never Google's letters
 const UNWRITTEN = '(كلامٌ لم يُكتب)'; // his line on the screen when he spoke and Google wrote nothing
 const REDO_HOLD_MS = 20000; // after «أعد» he repeats from his place: an unannounced open_mushaf elsewhere is the slip itself
-// In salat the voice is low. The phone's recording of 2026-11-04 06:08 (mic max 0.01–0.11) gave Gemini nothing in 6 of 6
-// replays; the same audio normalised to −20 dBFS (×8) was heard in 5 of 6 (archive/scratch-2026-11-06/replay/README.md).
-const SALAT_TARGET_RMS = 0.1; // −20 dBFS, on his voiced frames
-const SALAT_MAX_GAIN = 8;
+// In salat the voice is low. A gain stage for it (SALAT_GAIN in quiet.ts) is off since N5's live re-check (11-10):
+// Gemini heard his quiet prayer better as recorded than raised.
 // His own voice, played back when he disputes a correction: the last two minutes of what the teacher hears stay on the
 // phone (never sent anywhere; the R2 recording is the owner's separate path), and the audio the last reply was about is
 // played through the speaker with the mic kept from Gemini meanwhile (user 2026-11-06).
 const TAPE_S = 120;
 const TAPE_BEFORE = 1600 * 3; // 300 ms before the first voiced frame of a stretch
 const JUDGED_MAX_S = 30;
+const GAP_SHOWN = 4; // words left out at a stretch's start, after the last one followed, still written (in doubt)
 // «شغّل ما قلت» / «أسمعني ما قلت» / «ماذا سمعت؟» — not «ماذا قلت» (also «what did you say») nor «أسمعني» alone (a playback request)
 // «شغّل تلاوتي / صوتي / قراءتي» too: 15:52 333 s got play_recitation (the recorded reciter) instead of his voice
 const PLAY_ME = /(^| )((شغل|اسمعني|سمعني|اعد) (ما|الذي) (قلت|قرات|تلوت)|(شغل|اسمعني|سمعني|اعد) (تلاوتي|صوتي|قراءتي|قراتي)|(ماذا|ما الذي|ما) سمعت|اسمعني صوتي)( |$)/;
@@ -403,6 +407,9 @@ export class RecitationSession {
   private lastAliveAt = 0; // the last transcript (any text), generation end or tool call: the connection hears and answers
   private deadDrops = 0; // reconnects for a deaf connection since it last answered
   private salatGain = 1;
+  private quiet = new QuietGain(); // outside salat: a quiet voice raised (quiet.ts)
+  private lifted: Float32Array | null = null; // this frame raised for the segmenter only (QUIET.raise 'segmenter')
+  private wordEnd = 0; // the recorded word («أعِد») plays until then (outCtx time): its echo is not his voice
   private salatRms = 0; // running RMS of his voiced frames in salat
   private youHits = 0; // tracker.hits.length when the stretch began: its own hits come after
   private youOnTrack = false; // the tracker followed him before this stretch
@@ -414,6 +421,13 @@ export class RecitationSession {
   // the recitation the last «أعد» was about: after his «لماذا أعد؟» the last judged audio is that question, and the
   // replay played it instead of what was judged (2026-11-08 00:34: «لكن لم يكن ذلك من القراءة بل كلاماً عادياً»)
   private redoAudio: { from: number; to: number; at: number } | null = null;
+  // the last judged window that was recitation: «شغّل صوتي» after talk (no «أعد» before it) played the talk, «كلاماً
+  // عادياً» (user 11-09); the words followed in the window being judged, where the last followed chunk came, and the
+  // words heard after it that nothing followed (talk at the window's end)
+  private recitedAudio: { from: number; to: number; at: number } | null = null;
+  private judgedFollowed = 0;
+  private followedPos = 0;
+  private talkAfter = 0;
   private myVoice: AudioBufferSourceNode | null = null; // his recording playing
   private lastStretch: { heard: string; printed: string; where: string } | null = null; // the stretch last cut, as heard and as printed
   private redoFacts: { heard: string; printed: string; where: string } | null = null; // the stretch the last «أعد» fell on
@@ -494,7 +508,9 @@ export class RecitationSession {
   // A lesson under way («حفّظني ثلاث آيات ثلاث آيات»): the app holds it, not the model's memory. Each step plays, he repeats
   // it, and when he has read it to its end with no «أعد» the app plays the next step itself (campaign 2026-11-09: the
   // model played one ayah and never went on). waiting: the step has played and his repetition is awaited.
-  private lesson: { s: number; size: number; end: number; from: number; to: number; times: number; reciter?: string; waiting: boolean; hitsFrom: number; redoAt: number; redoPos: number; heard: string; timer?: ReturnType<typeof setTimeout> } | null = null;
+  // turn: the tracker's range and hits when his turn began; holds: his readings held for words not followed (user
+  // 2026-11-09, «يوقف»), held: the hits then, and the words named to the teacher
+  private lesson: { s: number; size: number; end: number; from: number; to: number; times: number; reciter?: string; waiting: boolean; hitsFrom: number; redoAt: number; redoPos: number; heard: string; timer?: ReturnType<typeof setTimeout>; turn?: { ayat: Ayah[]; hits: number }; holds?: number; held?: { hits: number; words: string } } | null = null;
   // mushaf mode: the tracker's hits already written, and those of the stretch not yet judged (a «أعد» takes them back)
   private hitsSeen = 0;
   private hitsOf: Ayah[] | null = null;
@@ -962,14 +978,31 @@ export class RecitationSession {
   }
 
   // ── mic & turns ────────────────────────────────────────────────────────
-  /** In salat the stream to Gemini is raised to the replay's level: a gain that brings his voiced frames to −20 dBFS,
-   *  at most ×8, lowered at once on a loud frame so nothing clips. The recording (recorder.ts) keeps what the mic heard. */
+  /** In salat, with SALAT_GAIN.on (off by default, N5), the stream to Gemini is raised: a gain that brings his voiced
+   *  frames to −20 dBFS, at most ×8, lowered at once on a loud frame so nothing clips. Outside salat a voice that stays quiet is raised
+   *  (quiet.ts) only when QUIET.raise says so (by default it is measured and named, not raised). The recording (recorder.ts) keeps what the mic heard. */
   private raise(f32: Float32Array): number {
     if (!this.praying) {
       this.salatGain = 1;
       this.salatRms = 0;
-      return 1;
+      // outside salat a quiet voice is raised too (quiet.ts), never while something plays (its echo)
+      const ctx = this.outCtx;
+      const end = Math.max(this.playEnd, this.wordEnd);
+      const audible = !!(this.mushafAudio || this.fathClip || this.myVoice) || (!!ctx && end > 0 && ctx.currentTime < end + 0.5);
+      // Live, a raised stream made Google write less, not more, whether Gemini heard it or only the segmenter (N5
+      // report): by default (QUIET.raise 'none') the stage measures and names a quiet voice, and raises nothing.
+      const toGemini = QUIET.raise === 'gemini';
+      const lifted = toGemini ? f32 : f32.slice();
+      const flip = this.quiet.process(lifted, audible);
+      this.lifted = QUIET.raise === 'segmenter' ? lifted : null;
+      const would = `×${Math.min(QUIET.max, QUIET.target / this.quiet.level).toFixed(1)}`;
+      if (flip === 'on') this.ev.onEvent(`quiet voice: ${QUIET.raise === 'none' ? `level ${this.quiet.level.toFixed(3)}, not raised (would be ${would})` : `gain ${would} (level ${this.quiet.level.toFixed(3)})`}`);
+      if (flip === 'off') this.ev.onEvent(`quiet voice: off (level ${this.quiet.level.toFixed(3)})`);
+      return this.quiet.on && QUIET.raise !== 'none' ? this.quiet.gain : 1;
     }
+    this.quiet.skip();
+    this.lifted = null;
+    if (!SALAT_GAIN.on) return 1;
     let sum = 0;
     let peak = 0;
     for (let i = 0; i < f32.length; i++) {
@@ -979,7 +1012,7 @@ export class RecitationSession {
     }
     const rms = Math.sqrt(sum / Math.max(1, f32.length));
     if (rms > 0.006) this.salatRms = this.salatRms ? this.salatRms * 0.9 + rms * 0.1 : rms; // his voice, not the room
-    const want = this.salatRms ? Math.min(SALAT_MAX_GAIN, Math.max(1, SALAT_TARGET_RMS / this.salatRms)) : 1;
+    const want = this.salatRms ? Math.min(SALAT_GAIN.max, Math.max(1, SALAT_GAIN.target / this.salatRms)) : 1;
     this.salatGain = want < this.salatGain ? want : this.salatGain * 0.8 + want * 0.2; // down at once, up slowly
     const g = Math.min(this.salatGain, peak > 0 ? 0.95 / peak : this.salatGain);
     if (g !== 1) for (let i = 0; i < f32.length; i++) f32[i] *= g;
@@ -998,16 +1031,25 @@ export class RecitationSession {
   /** A generation is done (a reply, or silence that accepted the stretch): what it was about is the audio from the first
    *  stretch since the generation before, up to the last cut. */
   private markJudged() {
-    if (this.voiceFrom !== null && this.lastCutPos > this.voiceFrom)
-      this.judgedAudio = { from: Math.max(this.voiceFrom, this.lastCutPos - JUDGED_MAX_S * 16000), to: this.lastCutPos, recited: this.reciting };
+    if (this.voiceFrom !== null && this.lastCutPos > this.voiceFrom) {
+      // recitation: most words heard followed (none written: as the session was going); talk at its end is left out
+      const recited = this.heardWords ? this.judgedFollowed > 0 && this.judgedFollowed * 2 >= this.heardWords : this.reciting;
+      const tail = recited && this.talkAfter >= 2 && this.followedPos > this.voiceFrom && this.followedPos < this.lastCutPos;
+      const to = tail ? this.followedPos : this.lastCutPos;
+      this.judgedAudio = { from: Math.max(this.voiceFrom, to - JUDGED_MAX_S * 16000), to, recited };
+      if (recited) this.recitedAudio = { from: this.judgedAudio.from, to, at: Date.now() };
+    }
     this.voiceFrom = null;
+    this.judgedFollowed = this.talkAfter = 0;
   }
 
   /** Plays him the audio the last reply was about; the seconds played, 0 when there is none (or it left the ring). */
   private playMyVoice(what: string): number {
     const ctx = this.outCtx;
-    const r = this.redoAudio;
-    const j = this.judgedAudio && !this.judgedAudio.recited && r && Date.now() - r.at < REDO_REPLAY_MS ? r : this.judgedAudio;
+    // what was last judged when it was recitation; after talk, the recitation a recent «أعد» was about, else the last
+    // recitation judged (never the talk: nothing to play when none is left on the tape)
+    const r = this.redoAudio && Date.now() - this.redoAudio.at < REDO_REPLAY_MS ? this.redoAudio : null;
+    const j = this.judgedAudio?.recited ? this.judgedAudio : r ?? this.recitedAudio;
     if (!ctx || !j || j.to <= j.from || this.tapePos - j.from > this.tape.length || this.praying) {
       this.ev.onEvent(`my voice: nothing to play (${what})`);
       return 0;
@@ -1072,12 +1114,13 @@ export class RecitationSession {
     // the tracker as the session starts: the first stretch is judged against it like every other (the guards had no
     // mark before the first cut, so a «أعد» on the first stretch was never checked)
     this.lastCut ??= this.tracker.mark();
-    const cut = this.seg.feed(pcm, 16000, deaf);
+    const lifted = this.lifted;
+    const cut = this.seg.feed(lifted ? Int16Array.from(lifted, (v) => Math.max(-1, Math.min(1, v)) * 0x7fff) : pcm, 16000, deaf);
     this.ev.onLevel(this.seg.level);
     this.reportLink(now);
     this.micMax = Math.max(this.micMax, this.seg.level);
     if (++this.micFrames % 300 === 0) {
-      this.ev.onEvent(`mic max=${this.micMax.toFixed(3)} ${gain > 1 ? `gain=×${gain.toFixed(1)} ` : ''}${this.ready ? '' : 'not-ready '}${this.closing ? 'held' : 'open'}`);
+      this.ev.onEvent(`mic max=${this.micMax.toFixed(3)} ${gain > 1 ? `${this.lifted ? 'seg-' : ''}gain=×${gain.toFixed(1)} ` : ''}${this.ready ? '' : 'not-ready '}${this.closing ? 'held' : 'open'}`);
       this.micMax = 0;
     }
     if (this.seg.speaking && !deaf) {
@@ -1430,6 +1473,7 @@ export class RecitationSession {
     g.gain.value = WORD_GAIN * this.voiceScale;
     src.connect(g).connect(ctx.destination);
     src.start();
+    this.wordEnd = ctx.currentTime + buf.duration;
     this.ev.onSpeaking(true);
     src.onended = () => this.ev.onSpeaking(false);
     return true;
@@ -1466,7 +1510,7 @@ export class RecitationSession {
       this.talkedLast = heard >= 1 && isTalk(plain(this.you)) && matched < heard * 0.5;
       const words = this.youLine(heard);
       this.ev.onYou(this.you.trim(), true, this.youInMushaf(), words); // trimmed: App's already-shown check missed the untrimmed text, lines twice
-      if (words) this.ev.onVerdict?.(words.some((w) => !w.ok) || matched < heard * 0.8 ? 'doubt' : 'right');
+      if (words) this.ev.onVerdict?.(words.some((w) => !w.ok || w.d) || matched < heard * 0.8 ? 'doubt' : 'right');
       else if (heard) this.ev.onVerdict?.('talk');
       this.lastAsked = this.you;
       this.lastAskedAt = Date.now();
@@ -1508,12 +1552,17 @@ export class RecitationSession {
     if (!hits.length) return [];
     const got = new Set(hits);
     const to = Math.max(...hits) + 1;
+    let from = Math.min(...hits);
+    // words left out between his last stretch and this one are shown in place too, in doubt, as inside a stretch (user
+    // 2026-11-09: «في الكلمات الساقطة يظهرها ويلونها بما يوحي أنه لم يسمعها بيقين»)
+    if (this.youOnTrack && from > this.youFrom && from - this.youFrom <= GAP_SHOWN) from = this.youFrom;
     const out: YouWord[] = [];
-    for (let k = Math.min(...hits); k < to; k++) {
+    for (let k = from; k < to; k++) {
       const w = t.wordAt(k);
       if (!w) continue;
-      out.push({ t: w.text, ok: got.has(k) });
-      if (w.num) out.push({ t: w.num, ok: true });
+      const p = t.printedAt(k);
+      out.push({ t: w.text, ok: got.has(k), ...(p && { at: p.id * 1000 + p.k }), ...(w.hafs && got.has(k) && { d: w.hafs }) });
+      if (w.num) out.push({ t: w.num, ok: true, ...(p && { at: p.id * 1000 + 999 }) });
     }
     return out;
   }
@@ -1645,6 +1694,8 @@ export class RecitationSession {
         this.heardWords += chunkWords;
         const got = chunkHits();
         if (got > 0) this.everFollowed = true;
+        if (got > 0) [this.judgedFollowed, this.followedPos, this.talkAfter] = [this.judgedFollowed + got, this.tapePos, 0];
+        else this.talkAfter += chunkWords;
         this.skipWords = got;
         this.cutWords += got;
         // Recitation is words followed, not a place moved: re-reading the ayah just before his place brings the tracker
@@ -1714,7 +1765,7 @@ export class RecitationSession {
         const followed = this.youWords();
         const words = followed.length ? [...this.openingWords(), ...followed] : followed;
         this.ev.onYou(this.you.trim(), false, undefined, words);
-        if (words.length) this.ev.onVerdict?.(words.some((w) => !w.ok) ? 'doubt' : 'right');
+        if (words.length) this.ev.onVerdict?.(words.some((w) => !w.ok || w.d) ? 'doubt' : 'right');
       } else if (/\p{L}{2,}/u.test(t)) this.heardLatin(t);
     }
     if (!this.genAt && (sc.outputTranscription?.text || sc.modelTurn?.parts?.length)) this.genAt = Date.now();
@@ -2450,9 +2501,13 @@ export class RecitationSession {
             args.from_ayah = same[0].a;
             args.to_ayah = same[same.length - 1].a;
           }
-          const fit = askedRange(args, want, this.lastPlayed, (s) => m.surahs.find((x) => x.no === s)?.ayah_count ?? 0, this.current?.s);
+          const ayahCount = (s: number) => m.surahs.find((x) => x.no === s)?.ayah_count ?? 0;
+          // «حفظني ربع الحزب», «اقرأ الحزب 5», «الثمن التالي»: the mushaf's own division (user 2026-11-09), from his place
+          const part = !run && !onPage.length && want.part && !String(args.from_words ?? '').trim() ? this.partAsked(want, args, ayahCount) : null;
+          const partNote = part ? this.partNote(part, want) : '';
+          const fit = askedRange(args, part ? { times: want.times } : want, this.lastPlayed, ayahCount, this.current?.s);
           if (fit.fixed.length) this.ev.onEvent(`asked «${said.trim().slice(0, 50)}»: ${fit.fixed.join(', ')}`);
-          const counted = fit.fixed.some((f) => f.startsWith('ayat'));
+          const counted = !!part || fit.fixed.some((f) => f.startsWith('ayat'));
           const talqin = !run && (!!want.talqin || args.talqin === true || String(args.talqin) === 'true');
           // from_words: found by the client (audio.ts)
           const r = run
@@ -2462,12 +2517,12 @@ export class RecitationSession {
           else {
             const played = r.ayat.length ? { s: r.ayat[0].s, from: r.ayat[0].a, to: r.ayat[r.ayat.length - 1].a } : null;
             if (played) this.lastPlayed = played;
-            const step = this.lessonFor(played, talqin, want.chunk, fit.times, args.reciter);
+            const step = this.lessonFor(played, talqin, want.chunk, fit.times, args.reciter, part?.to_ayah);
             this.playMushaf(r.span.url, r.span.start, r.span.end, r.label, !holdsStopWord(r.ayat), r.ayat, r.span.reciter, fit.times);
             const missing = r.span.missing ? `ليس في التطبيق تسجيل لـ«${args.reciter}» برواية ${riwayaOf(m.key).short}، فأخبره بذلك. ` : '';
             const what = played ? `الآيات ${played.from}${played.to > played.from ? '–' + played.to : ''} ` : '';
             const times = fit.times > 1 ? ` ${fit.times} مرات متتالية في هذا الاستدعاء الواحد (لا تستدعِه مرة أخرى للتكرار)` : '';
-            response = { result: `${missing}${r.note}يُتلى الآن ${what}بصوت ${r.span.reciter} برواية ${riwayaOf(m.key).short}${times}. اسكت حتى ينتهي.${step}` };
+            response = { result: `${missing}${partNote}${r.note}يُتلى الآن ${what}بصوت ${r.span.reciter} برواية ${riwayaOf(m.key).short}${times}. اسكت حتى ينتهي.${step}` };
           }
         } else if (c.name === 'set_option') {
           response = await this.setOption(String(args.name), String(args.value ?? ''), args.save === true || String(args.save) === 'true');
@@ -2675,14 +2730,41 @@ export class RecitationSession {
   // ── a lesson: talqin in steps (requests.ts reads the steps from his words) ──
   /** A playback asked for (play_recitation): starts a lesson («حفّظني…»), moves it (a step heard again, or «التالية»),
    *  or ends it (another surah). Returns what the model is told about it. */
-  private lessonFor(played: Played | null, talqin: boolean, chunk: number | undefined, times: number, reciter?: string): string {
+  /** The hizb part he asked for, put into play_recitation's place arguments: hizb N, else the part his place is in (the
+   *  last played with «التالي»), else the place the model named. A lesson's first step is its size from the part's start. */
+  private partAsked(want: ReturnType<typeof asked>, args: Record<string, any>, ayahCount: (s: number) => number) {
+    const m = this.deps.mushaf;
+    const lp = this.lastPlayed;
+    const here = this.current ?? (Number(args.surah) ? { s: Number(args.surah), a: Number(args.from_ayah) || 1 } : undefined);
+    const at = want.next && lp ? { s: lp.s, a: lp.to } : here;
+    const p = partRange(m.athman ?? [], want.part!, { hizb: want.hizb, at, next: want.next }, ayahCount);
+    if (!p) return null;
+    const chunk = want.chunk && !p.from_word ? Math.min(p.to_ayah, p.from_ayah + want.chunk - 1) : 0;
+    Object.assign(args, { surah: p.s, from_ayah: p.from_ayah, from_word: p.from_word, to_ayah: chunk || p.to_ayah, to_word: chunk && chunk < p.to_ayah ? undefined : p.to_word });
+    this.ev.onEvent(`asked ${want.part}${want.hizb ? ' ' + want.hizb : ''} → hizb ${p.hizb} #${p.nth}: ${p.s}:${p.from_ayah}${p.from_word ? '@' + p.from_word : ''}–${p.to_ayah}${p.to_word ? '@' + p.to_word : ''}${p.rest ? ` +${p.rest.map((r) => r.s).join(',')}` : ''}`);
+    return p;
+  }
+
+  /** What the teacher is told of the part: which it is, and the surahs it runs on into (played one at a time). */
+  private partNote(p: NonNullable<ReturnType<RecitationSession['partAsked']>>, want: ReturnType<typeof asked>): string {
+    const name = (s: number) => this.deps.mushaf.surahs.find((x) => x.no === s)?.name_ar ?? String(s);
+    const which = want.part === 'hizb' ? `الحزب ${p.hizb}` : `${PART_NAME[want.part!].split(' ')[0]} ${p.nth} من الحزب ${p.hizb}`;
+    const r = p.rest ?? [];
+    const end = r.at(-1);
+    const rest = !end
+      ? ''
+      : ` ويتمّ في ${r.length > 1 ? `السور من ${name(r[0].s)} إلى ${name(end.s)}` : `سورة ${name(end.s)}`}${end.to_ayah < (this.deps.mushaf.surahs.find((x) => x.no === end.s)?.ayah_count ?? 0) ? ` (إلى الآية ${end.to_ayah} منها)` : ''}: إذا انتهى هذا التشغيل وأراد البقية فاستدعِ play_recitation لكل سورة منها.`;
+    return `هذا ${which} في مصحف الرواية (يبدأ من سورة ${name(p.s)} الآية ${p.from_ayah}).${rest} `;
+  }
+
+  private lessonFor(played: Played | null, talqin: boolean, chunk: number | undefined, times: number, reciter?: string, last?: number): string {
     const L = this.lesson;
     if (!played) return '';
     const name = this.deps.mushaf.surahs.find((x) => x.no === played.s)?.name_ar ?? '';
     if (talqin || (L && L.s === played.s)) {
       if (L) clearTimeout(L.timer);
       const size = chunk ?? (L && L.s === played.s && !talqin ? L.size : played.to - played.from + 1);
-      const end = this.deps.mushaf.surahs.find((x) => x.no === played.s)?.ayah_count ?? played.to;
+      const end = last ?? this.deps.mushaf.surahs.find((x) => x.no === played.s)?.ayah_count ?? played.to; // a part: its end
       this.lesson = { s: played.s, size, end, from: played.from, to: played.to, times, reciter: reciter || L?.reciter, waiting: false, hitsFrom: 0, redoAt: 0, redoPos: 0, heard: '' };
       if (!L || talqin) this.ev.onEvent(`lesson ${played.s}:${played.from}–${played.to}, steps of ${size}${times > 1 ? ` ×${times}` : ''}`);
       return `\nهذا درس تلقين في سورة ${name}، خطوةً خطوة (${size === 1 ? 'آية آية' : size + ' آيات في كل خطوة'}): بعد التشغيل يعيدها هو من حفظه فاحكم عليها كالتلاوة: «أعِد» على الخطأ، ولا كلمة إذا أصاب. إذا أعادها كلها صواباً شغّل التطبيق الخطوة التالية بنفسه وتصلك ملاحظة: لا تستدعِ play_recitation لها، ولا تَعِده بها. وإن طلب سماع الخطوة ثانية فاستدعِه لها نفسها.`;
@@ -2714,6 +2796,9 @@ export class RecitationSession {
     L.timer = undefined;
     L.waiting = true;
     L.hitsFrom = this.tracker.hits.length;
+    L.turn = { ayat: this.tracker.ayat, hits: this.tracker.hits.length };
+    L.holds = 0;
+    L.held = undefined;
     L.heard = '';
     if (!note) return;
     const step = range.filter((x) => x.s === L.s && x.a <= L.to + 1);
@@ -2766,13 +2851,35 @@ export class RecitationSession {
     const heardWords = normalizeTranscript(L.heard).split(' ');
     const shortAgain = lastWords.length <= 4 && lastWords.every((w) => heardWords.some((h) => sim(h, w) >= 0.8)) && t.ayahAt(L.redoPos - 1)?.a === L.to;
     const enough = L.redoAt ? (wentBack && (saidLast || ended)) || (shortAgain && saidLast) : ended && since.length >= Math.max(2, words * 0.4);
-    if (!enough) return;
+    if (!enough || this.lessonHeld(L)) return;
     L.timer = setTimeout(() => {
       L.timer = undefined;
       if (this.lesson !== L || !L.waiting || this.mushafAudio) return;
       if (this.seg.speaking || this.voicedRunMs > 0) return; // he is still speaking: checked again at the next reopen
       void this.lessonNext();
     }, LESSON_NEXT_MS);
+  }
+
+  /** Read to its end, but words of the step not followed in all he read since his turn began: the step is held until he
+   *  reads them (user 2026-11-09 on C's question 5: «يوقف»), his line showing them in doubt, the teacher told which (its
+   *  «أعِد» if it did not hear them either). After LESSON_HOLDS readings so held the step goes on: the transcript may
+   *  never write a word he says. */
+  private lessonHeld(L: NonNullable<RecitationSession['lesson']>): boolean {
+    const t = this.tracker;
+    if (!L.turn || t.ayat !== L.turn.ayat || (L.holds ?? 0) >= LESSON_HOLDS) return false; // the range moved: no evidence
+    const got = new Set(t.hits.slice(L.turn.hits));
+    const missing: string[] = [];
+    for (let k = 0, a = t.ayahAt(0); a; a = t.ayahAt(++k))
+      if (a.s === L.s && a.a >= L.from && a.a <= L.to && !got.has(k) && !t.tooShort(k)) missing.push(t.wordAt(k)!.text);
+    if (!missing.length) return false;
+    if (L.held && t.hits.length === L.held.hits) return true; // nothing read since the last hold: still held
+    L.holds = (L.holds ?? 0) + 1;
+    L.held = { hits: t.hits.length, words: missing.join(' ') };
+    this.ev.onEvent(`lesson: held ${L.s}:${L.from}–${L.to} (${L.holds}/${LESSON_HOLDS}), not followed: ${L.held.words.slice(0, 60)}`);
+    const text = `(ملاحظة آلية من التطبيق: أعاد الخطوة إلى آخرها، لكن لم يُكتب مما أعاده: «${L.held.words}». لا يشغّل التطبيق ما بعدها حتى يقرأها. إن لم تسمعها أنت في صوته فقل «أعِد» وحدها، وإن سمعتَها فاسكت.)`;
+    if (this.ready && !this.closing) this.send({ realtimeInput: { text } });
+    else this.noteOnReopen = text;
+    return true;
   }
 
   /** The step was repeated right: the next one plays, or the lesson is done at its end. */

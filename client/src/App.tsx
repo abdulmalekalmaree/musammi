@@ -8,7 +8,7 @@ import { listenTokenWithOwnKey, loadGeminiKey, saveGeminiKey, tokenWithOwnKey } 
 import { KeySheet } from './KeySheet';
 import { BookOpen } from 'lucide-react';
 import type { Mode } from './live/prompt';
-import { normalizeTranscript } from './utils/arabic';
+import { isRedo, rewritten, withoutMistake } from './utils/writing';
 import { MushafScreen } from './mushaf/MushafScreen';
 import { BUILD, reloadIfStale } from './update';
 import { firstAyahOn, loadLayout, pageIndex, pageWords, wordKey, type MushafLayout } from './mushaf/layout';
@@ -101,20 +101,19 @@ function shownLines(lines: Line[]): (Line & { parts?: Line[] })[] {
   return out;
 }
 
-/** «أعد» number id leaves the screen, with the mistake it answered (the stretches before it not read right). */
-function withoutMistake(lines: Line[], id: number): Line[] {
-  const at = lines.findIndex((l) => l.id === id);
-  if (at < 0) return lines;
-  let first = at;
-  while (first > 0 && !lines[first - 1].m && !lines[first - 1].live && (lines[first - 1].who === 'you' || isRedo(lines[first - 1].text))) first--;
-  return lines.map((l, i) => (i >= first && i <= at ? { ...l, gone: true } : l));
+/** A word of his line: in doubt (dim), or with the letters read the Hafs way marked in place (user 2026-11-09). */
+function wordSpan(w: YouWord, key: string) {
+  if (!w.d?.length) return <span key={key} className={w.ok ? 'bright' : 'dim'}>{w.t} </span>;
+  const parts: React.ReactNode[] = [];
+  let k = 0;
+  for (const [a, b] of w.d) {
+    if (a > k) parts.push(w.t.slice(k, a));
+    parts.push(<span key={a} className="riwaya-diff">{w.t.slice(a, b)}</span>);
+    k = b;
+  }
+  if (k < w.t.length) parts.push(w.t.slice(k));
+  return <span key={key} className="bright">{parts} </span>;
 }
-
-// the correction word («أعد»; «سبحان الله» in salat): a short mark on the screen, and the mistake before it leaves with it
-const isRedo = (text: string) => {
-  const n = normalizeTranscript(text);
-  return n.split(' ').every((w) => w === 'اعد') || n === 'سبحان الله';
-};
 
 function loadOptions(): Options {
   try {
@@ -427,15 +426,17 @@ export const App: React.FC = () => {
     setLines((prev) => {
       const last = prev[prev.length - 1];
       if (last?.who === 'you' && last.live) {
-        const before = prev[prev.length - 2];
+        // a stretch that reads words already written again rewrites them (the word in doubt, the marked letters)
+        const rest = done ? rewritten(prev.slice(0, -1), ws) : prev.slice(0, -1);
+        const before = rest[rest.length - 1];
         // a stretch read right after another one read right: one running text, as in the mushaf
-        if (done && m && before?.who === 'you' && before.m)
-          return [...prev.slice(0, -2), { ...before, text: before.text + ' ' + text, m: before.m + ' ' + m, words: before.words && ws ? [...before.words, ...ws] : undefined }];
-        return [...prev.slice(0, -1), { ...last, text, live: !done, m, words: ws }];
+        if (done && m && before?.who === 'you' && before.m && !before.gone)
+          return [...rest.slice(0, -1), { ...before, text: before.text + ' ' + text, m: before.m + ' ' + m, words: before.words && ws ? [...before.words, ...ws] : undefined }];
+        return [...rest, { ...last, text, live: !done, m, words: ws }];
       }
       // the stretch's final text arrives after the teacher's reply already closed its line
       if (done && prev.slice(-3).some((l) => l.who === 'you' && (l.text === text || l.text.endsWith(' ' + text)))) return prev;
-      return [...prev, { id: ++lineId.current, who: 'you' as const, text, live: !done, m, words: ws }];
+      return [...(done ? rewritten(prev, ws) : prev), { id: ++lineId.current, who: 'you' as const, text, live: !done, m, words: ws }];
     });
   }
 
@@ -810,7 +811,7 @@ export const App: React.FC = () => {
                 {l.parts
                   ? l.parts.map((p) =>
                       p.words
-                        ? p.words.map((w, i) => <span key={`${p.id}-${i}`} className={w.ok ? 'bright' : 'dim'}>{w.t} </span>)
+                        ? p.words.map((w, i) => wordSpan(w, `${p.id}-${i}`))
                         : <span key={p.id} className={p.m || p.live ? 'bright' : ''}>{(p.m ?? p.text).trim()} </span>,
                     )
                   : (l.m ?? l.text)}
