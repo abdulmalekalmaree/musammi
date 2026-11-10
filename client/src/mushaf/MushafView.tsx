@@ -4,6 +4,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CompactAyah, SurahMeta } from '../services/quranData';
 import { PAGES, printedWords, wordKey, type MushafLayout, type PageLine } from './layout';
+import { ayahNumberLayout } from './ayahNumber';
 import './mushaf.css';
 
 const BASMALA = 'بِسْمِ اِ۬للَّهِ اِ۬لرَّحْمَٰنِ اِ۬لرَّحِيمِ';
@@ -168,9 +169,7 @@ const Line: React.FC<{ line: PageLine; short: boolean; kashida: Kashida; quran: 
         k === words.length - 1 ? (
           <span key={key} className="wend">
             {word}
-            <span className="num" role="img" aria-label={String(x.a)}>
-              {ayahDigits(x.a)}
-            </span>
+            <AyahNumber n={x.a} />
           </span>
         ) : (
           React.cloneElement(word, { key })
@@ -181,10 +180,22 @@ const Line: React.FC<{ line: PageLine; short: boolean; kashida: Kashida; quran: 
   return <div className={`ml${short ? ' short' : ''}`}>{items}</div>;
 };
 
-
-// The ayah's number in Eastern digits: every riwaya's KFGQPC font draws its own ornament around them, the number
-// centred as in the Complex's print (user 2026-11-08 22:53: «الأرقام نازلة في هذه النتيجة الأخيرة بخلاف الأصل الذي
-// في مجمع الملك فهد بالأرقام الأخرى»). The earlier ۝ + Latin digits in an SVG over the ring's hole looked low.
-export function ayahDigits(n: number): string {
-  return String(n).replace(/[0-9]/g, (d) => '٠١٢٣٤٥٦٧٨٩'[+d]);
-}
+// The ayah's end: the font's ornament (۝) and the number in plain digits, one SVG with one baseline (ayahNumber.ts).
+// The SVG is one em of the ornament's font tall, 0.793em above the baseline and 0.207em below: the box the glyph had
+// as text (line-height 1, the KFGQPC fonts' ascent and descent), so the lines keep their height. mushaf.css .num.
+// The text is centred on its advance (text-anchor middle), which holds whatever the inherited direction.
+const AyahNumber: React.FC<{ n: number }> = React.memo(({ n }) => {
+  const { text, size, x, y } = ayahNumberLayout(n);
+  return (
+    <span className="num" role="img" aria-label={text}>
+      <svg viewBox="0 -793 779 1000" aria-hidden="true">
+        <text className="o" x="389.5" y="0">
+          {'۝'}
+        </text>
+        <text className="d" x={(x * 1000).toFixed(1)} y={(-y * 1000).toFixed(1)} fontSize={(size * 1000).toFixed(1)}>
+          {text}
+        </text>
+      </svg>
+    </span>
+  );
+});
