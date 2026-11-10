@@ -35,6 +35,9 @@ function alike(quran: Ayah[], a: Ayah, b: Ayah): { score: number; rare: number }
 
 const STRONG = 0.45; // …with two rare words shared: twins by their words
 
+/** The mushaf's words counted now (some 60 ms once on a desktop, more on a phone), not at his first slip. */
+export const warmTwins = (quran: Ayah[]) => void idf(quran);
+
 /** Two ayat that read alike enough for one to be said for the other: the words they have in common, in the same order,
  *  are three at least, 60 % of the shorter ayah and 40 % of the longer, two of them rare. Stricter than similarAyah's
  *  own rule, which picks the best ayah of a surah he named: taken as a yes or no over the whole mushaf, that rule gives

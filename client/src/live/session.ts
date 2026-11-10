@@ -30,7 +30,7 @@ import { riwayaOf, type RiwayaKey } from './riwayat';
 import { frameLevel, holdsStopWord, StopListener } from './stopword';
 import { asked, askedRange, partRange, PART_NAME, type Athman, type Played } from './requests';
 import { QUIET, QuietGain, SALAT_GAIN } from './quiet';
-import { similarAyah, twinSlip } from './similar';
+import { similarAyah, twinSlip, warmTwins } from './similar';
 import { bestHits, findPhrase } from './phrase';
 import { secondOpinion, type Ear, type Heard, type Opinion } from './ear';
 
@@ -652,6 +652,7 @@ export class RecitationSession {
     this.tracker.startAt(at, r.w <= 8 ? r.w : r.w - 8);
     this.anchor = at;
     readsLike(m.quran, at, at); // counts the mushaf's words now (~0.1 s), not inside a later open_mushaf
+    warmTwins(m.quran); // (…and those of the similar-passage check)
     this.current = { s: at.s, a: at.a };
     // he goes on reciting: the first stretch is cut at his breath like the rest, not as talk (11-09 campaign: 20–27 s
     // first stretches after every resume, the first «أعد» or written word that late; 11-08 23:02 28 s)
@@ -2789,6 +2790,7 @@ export class RecitationSession {
             this.ev.onPosition(`سورة ${name} · من الآية ${range[0].a}`);
             this.ev.onReciting(this.current);
             this.prefetchFath();
+            setTimeout(() => warmTwins(m.quran), 300); // (the similar-passage check's word counts: not at his first slip)
             response = { result: formatReference(range, m.surahs, m.diffs, riwayaOf(m.key).short) };
           } else response = { error: `لا توجد هذه الآية في مصحف ${riwayaOf(m.key).short}` };
         } else if (c.name === 'show_ayah') {
