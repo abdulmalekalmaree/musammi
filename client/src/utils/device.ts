@@ -10,8 +10,8 @@ const START_EVENT = /^\d+s (build|env|device|audio-start|audio-unsupported|no-wa
  *  One with no line: only where there is a server to save to, and only when something happened in it — a start that
  *  failed, a stretch cut, an end — or it has run ten seconds (the save made as the page is hidden may be the last one
  *  a phone allows, and comes before anything of note is logged). Up to 2026-11-10 only sessions with a line were
- *  saved: 23 recordings in R2 have no session beside them (two with his voice and nothing written, six a mic that
- *  gave silence for a minute). */
+ *  saved: 23 recordings in R2 have no session beside them (two with his voice and nothing written, five a mic that
+ *  gave near silence for a minute or more), and three more came on 11-10 while this was written. */
 export function worthSaving(lines: number, events: string[], toServer: boolean, ranMs = 0): boolean {
   return lines > 0 || (toServer && (ranMs >= 10_000 || events.some((e) => !START_EVENT.test(e))));
 }
