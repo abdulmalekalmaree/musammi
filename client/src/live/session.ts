@@ -289,6 +289,13 @@ export function cleanSpoken(text: string): string {
 const echoWords = (text: string) =>
   normalizeTranscript(cleanSpoken(text).replace(/["«»()﴿﴾]/g, ' ')).split(' ').filter((w) => w.length >= 2);
 
+/** One to three words, each a nod («طيب», «نعم», «خلاص»…): nothing asked. */
+const NODS = new Set([...BACKCHANNEL, 'تمام', 'خلاص', 'لا', 'شكرا', 'اوكي', 'واخا', 'مزيان', 'صافي']);
+const onlyNod = (heard: string) => {
+  const ws = normalizeTranscript(heard).split(' ').filter(Boolean);
+  return ws.length > 0 && ws.length <= 3 && ws.every((w) => NODS.has(w));
+};
+
 /** Nothing but an invitation to start, so far («تفضل، أنا معك», «بسم الله، أسمعك»). */
 const isInvite = (norm: string) => {
   const ws = norm.split(' ').filter(Boolean);
@@ -1215,6 +1222,9 @@ export class RecitationSession {
     if (recent && redo && this.lastSaid.word === redo && this.heardWords < 3) return 'repeat'; // 2 words tell nothing either (00:34 213 s «كائن لا», 15:52 313 s «شر مكانا»: both false)
     if (recent && !redo && norm === this.lastSaid.text && this.heardWords < 3) return 'repeat';
     if (!redo && isInvite(norm) && Date.now() - this.lastInviteAt < INVITE_MS) return 'invite again'; // (voice() notes the time)
+    // ...nor an invitation in answer to a mere «طيب» / «نعم» / «خلاص»: he asked for nothing and is about to go on
+    // (11-09 22:52 and its replay: «تفضّل، أسمعك» over the first words of his recitation; user: no invitation unasked)
+    if (!redo && isInvite(norm) && onlyNod(this.heardText)) return 'unasked invite';
     if (this.praying) return redo ? (this.stretchWasRight() ? 'breath' : '') : this.noFath || !this.tracker.isNear(first) ? 'not a fath' : '';
     if (redo)
       return this.breathNotSlip() ? 'breath' : this.followedNotSlip() ? 'followed' : this.guardFrom() && this.tracker.shortRight(this.guardFrom()!) ? 'short' : this.talkedLast ? 'talk' : this.rereadRight() || this.sameBreath();

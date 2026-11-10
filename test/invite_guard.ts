@@ -76,5 +76,14 @@ r = run([
   { heard: ['يلا '], said: 'خذ وقتك، أنا معك.', gap: 70000 },
 ]);
 check('after 70 s an invitation plays again', r.teacher.length === 2 && r.muted.length === 0, r);
+// 11-09 22:52 (and its replay on 11-10): «طيب», then he recites: «تفضّل، أسمعك» came over his first words
+r = run([{ heard: ['طيب. '], said: 'تفضّل، أسمعك.' }]);
+check('an invitation in answer to «طيب» alone is not played (unasked invite)', r.teacher.length === 0 && r.muted.join() === 'unasked invite', r);
+r = run([{ heard: ['لا، لا، خلاص. '], said: 'تفضّل، أنا معك.' }]);
+check('…nor to «لا، لا، خلاص»', r.teacher.length === 0 && r.muted.join() === 'unasked invite', r);
+r = run([{ heard: ['سأقرأ سورة الغاشية '], said: 'تفضّل، أنا معك.' }]);
+check('an invitation after his announcement plays', r.teacher.length === 1 && r.muted.length === 0, r);
+r = run([{ heard: ['نعم '], said: 'نعم، هي في سورة الشعراء.' }]);
+check('an answer with content after «نعم» plays', r.teacher.length === 1 && r.muted.length === 0, r);
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);

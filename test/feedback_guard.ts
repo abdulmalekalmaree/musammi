@@ -72,16 +72,17 @@ r = run([{ heard: ['فيقول اانتم '], said: 'أعِد.' }, { said: 'أع
 check('«أعد» again on nothing heard: muted twice', r.teacher.length === 1 && r.muted.join() === 'nothing heard,nothing heard', r);
 r = run([{ heard: ['فيقول اانتم '], said: 'أعِد.' }, { heard: ['فيقول '], said: 'أعِد.' }, { heard: ['فيقول اانتم اضللتم عبادنا '], said: 'أعِد.' }]); // (a wrong word: a stretch followed word for word would be muted by the «followed» guard)
 check('«أعد» after one word: muted (repeat); after three: played', r.teacher.length === 2 && r.muted.join() === 'repeat', r);
-r = run([{ heard: ['نعم '], said: 'تفضّل، أنا معك.' }, { said: 'تفضّل، أنا معك.' }, { said: 'خذ وقتك.' }]);
+// (the first turn's «يا شيخ»: an invitation in answer to a bare «نعم» / «طيب» is itself muted since 11-10, «unasked invite»)
+r = run([{ heard: ['يا شيخ '], said: 'تفضّل، أنا معك.' }, { said: 'تفضّل، أنا معك.' }, { said: 'خذ وقتك.' }]);
 check('greetings on nothing: muted', r.teacher.length === 1 && r.muted.length === 2, r);
 r = run([{ heard: ['انا في سوره الفرقان '], said: 'تفضّل، أنا معك.' }, { heard: ['طيب '], said: 'تفضّل، أنا معك.' }]);
 check('the same remark again after one word: muted (repeat)', r.teacher.length === 1 && r.muted.join() === 'repeat', r);
-r = run([{ heard: ['نعم '], said: 'بسم الله.' }, { said: 'السؤال الأول.', note: true }]);
+r = run([{ heard: ['يا شيخ '], said: 'بسم الله.' }, { said: 'السؤال الأول.', note: true }]);
 check('a reply to an app note with nothing heard: played', r.teacher.length === 2 && !r.muted.length, r);
 // 2026-11-08 02:44: the resume note, then a bare «أعد» on nothing at 6 s
-r = run([{ heard: ['نعم '], said: 'بسم الله.' }, { said: 'أعِد', note: true }]);
+r = run([{ heard: ['يا شيخ '], said: 'بسم الله.' }, { said: 'أعِد', note: true }]);
 check('«أعد» on nothing right after an app note: muted', r.teacher.length === 1 && r.muted.join() === 'nothing heard', r);
-r = run([{ heard: ['نعم '], said: 'بسم الله.', note: true }, { said: 'السؤال الأول.', gap: 2000 }, { said: 'السؤال الأول: اقرأ.', gap: 20000 }]);
+r = run([{ heard: ['يا شيخ '], said: 'بسم الله.', note: true }, { said: 'السؤال الأول.', gap: 2000 }, { said: 'السؤال الأول: اقرأ.', gap: 20000 }]);
 check('a note answered a generation later: played; 20 s on, no longer', r.teacher.length === 2 && r.muted.join() === 'nothing heard', r);
 r = run([{ heard: [w.slice(8, 11).join(' ') + ' '], said: 'أَضْلَلْتُمْ عِبَادِي هَٰٓؤُلَآءِ' }]);
 check('mushaf words at his place, unasked, while reciting: muted (unasked fath)', r.muted.join() === 'unasked fath', r);
