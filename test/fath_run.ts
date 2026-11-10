@@ -31,9 +31,14 @@ for (const x of quran) {
   if (ws.length !== n || n > 10 || (!marked && (n > 6 || /[\u0622\u0653][\u064B-\u0652]*$/.test(ws[n - 1])))) bad++, bad < 4 && console.log('  ', x.s, x.a, n, q.nextPhrase());
 }
 check(`all ${quran.length} ayat: within the rules (${capped} capped at 6)`, bad === 0, { bad });
-// the reciter's own pause shortens it (user 2026-11-08): al-Kouchi pauses before «نارا» in 2:16 (j = [0, 4])
+// the reciter's own pause shortens it (user 2026-11-08): an entry with a jumla at word 4 (al-Kouchi 2:16 as first timed)
+const paused = [{ a: 16, e: 255290, w: [237425, 238339, 238939, 239340, 239810, 241321, 244343, 247385, 247685], g: [0, 140, 60, 21, 480, 0, 1761, 120, 120], j: [0, 4] }];
+check('from the ayah start: 4 words, to the pause', pausedCount(paused, 16, 0, 9) === 4, pausedCount(paused, 16, 0, 9));
+check('from «فلما»: no pause before the mark, the 4 words to «حوله»', pausedCount(paused, 16, 5, 4) === 4, pausedCount(paused, 16, 5, 4));
+check('a pause right at the end changes nothing', pausedCount(paused, 16, 0, 4) === 4, pausedCount(paused, 16, 0, 4));
+// that pause was not one: «استوقد» is heard 239.32–239.92 s and «نارا» from 240.08 s with no quiet between; the quiet
+// runs 239.33–239.51 and 239.67–239.82 s are the closures of its ت and ق, so the fath ended inside «استوقد» (N2b,
+// 11-10). The re-timing (kouchi_swap.py) has no jumla there: the fath goes to the waqf mark after «حوله».
 const kouchi = JSON.parse(readFileSync('client/public/riwayat/warsh/words/laayoun-kouchi/002.json', 'utf8'));
-check('2:16 from its start, al-Kouchi: 4 words, to his pause', pausedCount(kouchi, 16, 0, 9) === 4, pausedCount(kouchi, 16, 0, 9));
-check('2:16 from «فلما»: no pause before the mark, the 4 words to «حوله»', pausedCount(kouchi, 16, 5, 4) === 4, pausedCount(kouchi, 16, 5, 4));
-check('a pause right at the end changes nothing', pausedCount(kouchi, 16, 0, 4) === 4, pausedCount(kouchi, 16, 0, 4));
+check('al-Kouchi 2:16 from its start: no stop inside «استوقد», 9 words to the mark', pausedCount(kouchi, 16, 0, 9) === 9, pausedCount(kouchi, 16, 0, 9));
 process.exit(fails ? 1 : 0);
