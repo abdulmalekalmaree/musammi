@@ -13,7 +13,12 @@ export interface Asked {
   similar?: boolean; // «الآية التي تشبهها في سورة طه», «نظيرتها في الأعراف»: the counterpart of the ayah he is at
   page?: boolean; // «من أول الصفحة», «الصفحة من أولها»
   stop?: boolean; // «يكفي», «حسبك», «صافي», «باراكا», «توقف»
+  part?: Part; // «الحزب», «نصف الحزب», «ربع الحزب», «الثمن» / «التمن» (user 2026-11-09: «حفظني ربع الحزب», «اقرأ الحزب 5»)
+  hizb?: number; // «الحزب 5», «الحزب الخامس», «حزب خمسة», «الحزب الخامس والعشرين»: which hizb (1–60)
 }
+
+/** A part of the mushaf in the Maghribi division: 60 ahzab, each of 2 halves, 4 quarters, 8 athman. */
+export type Part = 'hizb' | 'nisf' | 'rub' | 'thumn';
 
 // number words (normalized: ة→ه, أ→ا, ى→ي), Fusha and Darija
 const ONES: Record<string, number> = {
@@ -50,6 +55,25 @@ function prepare(said: string): string {
     .replace(TEEN, (_, pre, n) => `${pre}${((value(n) ?? 0) % 10) + 10}`);
 }
 
+// ordinals (normalized), for «الحزب الخامس», «الحزب الحادي عشر», «الحزب الخامس والعشرين»
+const ORD: Record<string, number> = {
+  اول: 1, الاول: 1, حادي: 1, الحادي: 1, ثاني: 2, الثاني: 2, ثالث: 3, الثالث: 3, رابع: 4, الرابع: 4, خامس: 5, الخامس: 5,
+  سادس: 6, السادس: 6, سابع: 7, السابع: 7, ثامن: 8, الثامن: 8, تاسع: 9, التاسع: 9, عاشر: 10, العاشر: 10,
+};
+const TENS: Record<string, number> = { عشرين: 20, عشرون: 20, ثلاثين: 30, ثلاثون: 30, اربعين: 40, اربعون: 40, خمسين: 50, خمسون: 50, ستين: 60, ستون: 60 };
+const ORDS = Object.keys(ORD).sort((a, b) => b.length - a.length).join('|');
+const TENS_RE = Object.keys(TENS).join('|');
+const HIZB_NO = new RegExp(`(?:^| )(?:ال)?حزب (?:رقم )?(${NUM}|${ORDS}|(?:ال)?(?:${TENS_RE}))(?: (عشر)(?:ه)?)?(?: و(?:ال)?(${TENS_RE}))?(?= |$)(?! (?:ال)?(?:ايات|ايه|ايا|مرات|مره|خطرات))`); // «ربع الحزب ثلاث آيات…»: a count
+
+/** «الحزب 5», «الحزب الخامس والعشرين», «حزب ستين»: the hizb's number, if one was said. */
+function hizbNumber(t: string): number | undefined {
+  const m = t.match(HIZB_NO);
+  if (!m) return undefined;
+  const w = m[1].replace(/^ال(?=(عشر|ثلاث|اربع|خمس|ست)(ين|ون)$)/, '');
+  const n = (/^\d+$/.test(w) ? Number(w) : ONES[w] ?? ORD[w] ?? TENS[w] ?? 0) + (m[2] ? 10 : 0) + (m[3] ? TENS[m[3]] : 0);
+  return n >= 1 && n <= 60 ? n : undefined;
+}
+
 const AYAT = '(?:ال)?(?:ايات|ايه|ايا)';
 const TIMES = '(?:ال)?(?:مرات|مره|خطرات|خطره|مرار)';
 
@@ -82,6 +106,12 @@ export function asked(said: string): Asked {
   if (/(^| )(تشبهها|تشبهه|تشبه|يشبهها|شبيهتها|الشبيهه|المشابهه|المتشابهه|متشابهتها|نظيرتها|نظيرها|مثيلتها|تقابلها|مقابلها)( |$)/.test(t)) out.similar = true;
   if (/(اول|بدايه|اللول) (ال)?صفحه|(ال)?صفحه (من )?(اولها|بدايتها|اللول|الاول)/.test(t)) out.page = true;
   if (/(^| )(يكفي|حسبك|صافي|باراكا|باركه|بركا|توقف|انتهيت|سالينا)( |$)/.test(t)) out.stop = true;
+  // the parts of a hizb: «ثمن الحزب», «التمن» (Darija), «ربع الحزب», «الربع», «نصف الحزب», «النص د الحزب»; «الحزب» alone
+  if (/(^| )(ال)?(ثمن|تمن) (ال)?حزب|(^| )(الثمن|التمن)( |$)/.test(t)) out.part = 'thumn';
+  else if (/(^| )(ال)?ربع (ال)?حزب|(^| )الربع( |$)/.test(t)) out.part = 'rub';
+  else if (/(^| )(ال)?(نصف|نص) (ال)?حزب/.test(t)) out.part = 'nisf';
+  else if (/(^| )(ال)?حزب( |$)/.test(t)) out.part = 'hizb';
+  if (out.part) out.hizb = hizbNumber(t);
   for (const k of Object.keys(out) as (keyof Asked)[]) if (out[k] === undefined) delete out[k];
   return out;
 }
@@ -94,6 +124,7 @@ export interface PlaceArgs {
   from_words?: string;
   to_words?: string;
   from_word?: number;
+  to_word?: number; // 1-based, inclusive: a part that ends inside an ayah (the app's, not the model's)
   last_read?: boolean;
   times?: number;
 }
@@ -141,4 +172,58 @@ export function askedRange(args: PlaceArgs, want: Asked, last: Played | null, ay
   out.from_ayah = from;
   out.to_ayah = to;
   return { args: out, times, fixed };
+}
+
+/** The athman of a riwaya's mushaf in order, each [surah, ayah, word] (word: the printed word it starts at, 1-based;
+ *  client/public/riwayat/<key>/athman.json, scripts/build_athman.py). Hizb n starts at athman[8(n-1)]. */
+export type Athman = [number, number, number][];
+const PART_SIZE: Record<Part, number> = { hizb: 8, nisf: 4, rub: 2, thumn: 1 };
+export const PART_NAME: Record<Part, string> = { hizb: 'الحزب', nisf: 'نصف الحزب', rub: 'ربع الحزب', thumn: 'ثمن الحزب' };
+
+export interface PartRange {
+  s: number;
+  from_ayah: number;
+  from_word?: number; // when it starts inside an ayah
+  to_ayah: number;
+  to_word?: number; // when it ends inside an ayah (the word before the next part's «۞»)
+  hizb: number; // the hizb it is in, and its place there (1-based, in its own size: «الربع 3 من الحزب 5»)
+  nth: number;
+  rest?: { s: number; to_ayah: number; to_word?: number }[]; // the surahs after the first, when the part runs on
+}
+
+/**
+ * The part he asked for, in the mushaf's own division (not the model's memory): hizb n (the first part of that size in
+ * it, for «ربع الحزب الخامس»), else the one his place `at` is in, or with `next` the one after it. One surah is played
+ * at a time (play_recitation): the part's surahs after the first are in `rest`. null: no data for this riwaya or no place.
+ */
+export function partRange(athman: Athman, part: Part, opts: { hizb?: number; at?: { s: number; a: number; w?: number }; next?: boolean }, ayahCount: (s: number) => number): PartRange | null {
+  if (athman.length < 8) return null;
+  const size = PART_SIZE[part];
+  let base: number;
+  if (opts.hizb) base = 8 * (opts.hizb - 1);
+  else if (opts.at) {
+    const { s, a } = opts.at, w = opts.at.w ?? 1;
+    let u = 0;
+    for (let i = 0; i < athman.length; i++) {
+      const [ts, ta, tw] = athman[i];
+      if (ts < s || (ts === s && (ta < a || (ta === a && tw <= w)))) u = i;
+      else break;
+    }
+    base = Math.floor(u / size) * size + (opts.next ? size : 0);
+  } else return null;
+  if (base < 0 || base >= athman.length) return null;
+  const [s, a, w] = athman[base];
+  const end = athman[base + size];
+  // where it ends: the word before the next part's start, or the last ayah before it (the mushaf's end: 114's last)
+  let last: { s: number; a: number; w?: number };
+  if (!end) last = { s: 114, a: ayahCount(114) };
+  else if (end[2] > 1) last = { s: end[0], a: end[1], w: end[2] - 1 };
+  else if (end[1] > 1) last = { s: end[0], a: end[1] - 1 };
+  else last = { s: end[0] - 1, a: ayahCount(end[0] - 1) };
+  const out: PartRange = { s, from_ayah: a, ...(w > 1 && { from_word: w }), to_ayah: last.s === s ? last.a : ayahCount(s), ...(last.s === s && last.w && { to_word: last.w }), hizb: Math.floor(base / 8) + 1, nth: (base % 8) / size + 1 };
+  if (last.s > s) {
+    out.rest = [];
+    for (let k = s + 1; k <= last.s; k++) out.rest.push({ s: k, to_ayah: k === last.s ? last.a : ayahCount(k), ...(k === last.s && last.w && { to_word: last.w }) });
+  }
+  return out;
 }

@@ -324,6 +324,41 @@ export interface FarshHeard {
   ayah: { id: number; s: number; a: number };
 }
 
+/** Where a printed word reads otherwise in Hafs (user 2026-11-09: on a riwaya difference the writing marks only the
+ *  differing letter or two, in place): [from, to) ranges of `printed`, each a letter with its marks. `own` and `hafs` as
+ *  normalizeTranscript writes them. A letter Hafs has more marks the letter it comes before (after, at the word's end).
+ *  The whole word when its letters cannot be lined up with `own`. */
+export function riwayaMarks(printed: string, own: string, hafs: string): [number, number][] {
+  const letters: { n: string; from: number; to: number }[] = [];
+  for (let i = 0; i < printed.length; i++) {
+    const n = normalizeTranscript(printed[i]);
+    if (n) letters.push({ n, from: i, to: i + 1 });
+    else if (letters.length) letters[letters.length - 1].to = i + 1;
+  }
+  const a = letters.map((l) => l.n).join('');
+  if (a !== own || !letters.length) return [[0, printed.length]];
+  const b = hafs;
+  // edit distance, then the way back: the letters of `a` changed or dropped, and where Hafs adds one
+  const d = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => (i ? (j ? 0 : i) : j)));
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  const marked = new Set<number>();
+  for (let i = a.length, j = b.length; i > 0 || j > 0; ) {
+    if (i && j && d[i][j] === d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)) {
+      if (a[i - 1] !== b[j - 1]) marked.add(i - 1);
+      i--, j--;
+    } else if (i && d[i][j] === d[i - 1][j] + 1) marked.add(--i);
+    else marked.add(Math.min(i, a.length - 1)), j--;
+  }
+  const out: [number, number][] = [];
+  for (const k of [...marked].sort((x, y) => x - y)) {
+    const last = out[out.length - 1];
+    if (last && last[1] === letters[k].from) last[1] = letters[k].to;
+    else out.push([letters[k].from, letters[k].to]);
+  }
+  return out;
+}
+
 /** The ayat he read last in one run (play_recitation's last_read). */
 export interface ReadRun {
   s: number;
@@ -402,6 +437,10 @@ export class PositionTracker {
     this.said.length = this.trail.length;
     for (const i of [...this.loose]) if (i >= this.trail.length) this.loose.delete(i);
   }
+
+  /** The words (index into the range's words) last heard in Hafs's form at a robust farsh: his line marks their
+   *  differing letters (wordAt). Read again in this riwaya's form, the mark goes. */
+  private hafsAt = new Set<number>();
 
   /**
    * A whole stretch (the transcript arrives per stretch): where in the range does it fit best? If clearly
@@ -581,6 +620,7 @@ export class PositionTracker {
     this.hits = [];
     this.trim(0);
     this.tail = [];
+    this.hafsAt.clear();
     this.reached = this.ptr;
     this.slipFrom = -1;
     this.onTrack = true;
@@ -889,6 +929,8 @@ export class PositionTracker {
     const own = Math.max(score(W.w.replace(/ءا/g, 'ا')), W.v ? score(W.v) : 0);
     const hafs = score(W.h);
     if (Math.max(own, hafs) < 0.88 || own === hafs) return;
+    if (hafs > own) this.hafsAt.add(k);
+    else this.hafsAt.delete(k);
     const a = this.ayat[W.idx];
     this.farsh.push({ hafs: hafs > own, heard, own: W.t ?? W.w, ayah: { id: a.id, s: a.s, a: a.a } });
   }
@@ -1126,10 +1168,12 @@ export class PositionTracker {
 
   /** Word index k as the mushaf prints it: the ayah's id and its printed word (0-based). */
   /** The mushaf's word k as printed, and the ayah's number when it is the ayah's last word (as printed() writes them). */
-  wordAt(k: number): { text: string; num?: string } | undefined {
+  wordAt(k: number): { text: string; num?: string; hafs?: [number, number][] } | undefined {
     const x = this.words[k];
     if (!x) return undefined;
-    return { text: x.t ?? x.w, num: this.words[k + 1]?.idx !== x.idx ? this.ayat[x.idx].a.toLocaleString('ar-EG') : undefined };
+    const text = x.t ?? x.w;
+    const hafs = x.h && this.hafsAt.has(k) ? riwayaMarks(text, x.w, x.h) : undefined;
+    return { text, num: this.words[k + 1]?.idx !== x.idx ? this.ayat[x.idx].a.toLocaleString('ar-EG') : undefined, ...(hafs && { hafs }) };
   }
   printedAt(k: number): { id: number; k: number } | undefined {
     const w = this.words[k];
