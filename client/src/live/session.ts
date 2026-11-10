@@ -199,6 +199,7 @@ const UNHEARD_CUTS = 4; // stretches cut and sent with no word back since: the m
 // His speech that Google wrote nothing of (a question, 2026-11-03 «لماذا أعيد؟», «هل من خطأ؟»): this much voice since
 // the last generation means the reply answers him, not nothing. A breath or the echo of «أعد» stays well under it.
 const UNHEARD_VOICE_MS = 2000;
+const FATH_VOICE_MS = 400; // «افتح» is half a second of voice; a breath is under this
 const UNFOLLOWED = '(تلاوة لم أتابعها)'; // recitation followed nowhere in the mushaf: never Google's letters
 const UNWRITTEN = '(كلامٌ لم يُكتب)'; // his line on the screen when he spoke and Google wrote nothing
 const BACK_AYAT = 5; // ayat kept behind his place when a range is opened where he goes on from
@@ -918,7 +919,8 @@ export class RecitationSession {
     const short = riwayaOf(m.key).short;
     const parts: string[] = [];
     if (this.praying) parts.push('هو في الصلاة الآن: طبّق قواعد الصلاة.');
-    const at = this.tracker.current();
+    // (after a «أعد»: the ayah he has to go back to, the one the next words are from)
+    const at = this.tracker.resumeAt()?.ayah ?? this.tracker.current();
     if (this.exam?.asked) parts.push(`سؤال الاختبار المفتوح، ينتظر جوابه: ${this.exam.asked}`);
     else if (at) {
       const name = m.surahs.find((x) => x.no === at.s)?.name_ar ?? '';
@@ -1271,6 +1273,14 @@ export class RecitationSession {
     if (this.recitedLast) return true;
     const heard = this.heardOf(this.you);
     return heard >= 2 && this.tracker.matched - this.youMatched >= heard * 0.6;
+  }
+
+  /** The teacher's words are the mushaf's from the place a fath would start at: its first words, two at least. */
+  private isFathText(said: string): boolean {
+    const got = normalizeTranscript(said).split(' ').filter((w) => w.length >= 2);
+    const want = normalizeTranscript(this.tracker.nextPhrase(10)).split(' ').filter((w) => w.length >= 2);
+    const n = Math.min(got.length, want.length, 4);
+    return n >= 2 && got.slice(0, n).every((w, i) => sim(w, want[i]) >= 0.8);
   }
 
   /** Three or more words that read in order at a place near the reciter's. */
@@ -1829,6 +1839,11 @@ export class RecitationSession {
         this.missed();
         this.lessonRedo();
       }
+      // He said «افتح» and Google wrote nothing of it (the 11-10 runs of his 23:02 audio, twice of twice at 98 s): the
+      // teacher heard it and began the words itself, which the app mutes as a remark on nothing. Those words being the
+      // mushaf's at his place after a moment of his voice, he asked: the fath is the recording's, as for a written «افتح».
+      const unheardFath = this.muted && this.mutedWhy === 'nothing heard' && !redo && !this.praying && !this.noFath && !this.exam &&
+        this.voiceSinceGen >= FATH_VOICE_MS && this.tracker.at() > 0 && this.isFathText(said);
       this.heardWords = 0;
       this.voiceSinceGen = 0;
       this.mutedWhy = '';
@@ -1839,6 +1854,12 @@ export class RecitationSession {
       this.pending = [];
       const spoke = this.genHadAudio;
       this.genHadAudio = false;
+      if (unheardFath) {
+        this.ev.onEvent('fath asked: his word was not written, the teacher began the words');
+        this.lapseSent = false;
+        this.askFath('طلب القارئ الفتح');
+        return; // the clip's end reopens the turn
+      }
       if (this.fathPending && !spoke && !said) {
         this.ev.onEvent('fath: waiting');
         return; // askFath's hard timer reopens if it never comes

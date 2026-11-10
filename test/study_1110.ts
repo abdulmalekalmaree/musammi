@@ -119,6 +119,35 @@ function session(at: [number, number, number?]) {
   check('…then 26:42–43 read right in pieces are followed from there', q?.ayah.a === 44 && q.word === 0, q && { a: q.ayah.a, w: q.word });
 }
 {
+  // the 11-10 runs of the same audio (98 s, twice of twice): «افتح» said, nothing written by Google; the teacher heard it
+  // and began «قال لهم موسى ألقوا…» itself, muted as a remark on nothing: he got no fath at all
+  const t = session([26, 40]);
+  t.read(8, text(26, 40));
+  t.silent();
+  t.read(5, text(26, 41));
+  t.silent();
+  t.read(10, 'قالوا يا موسى إما أن تلقي وإما أن نكون نحن الملقين');
+  t.reply('أعِد');
+  now += 15_000;
+  t.say(0.8); // «افتح»
+  t.stop();
+  const n0 = t.events.filter((e) => e.startsWith('fath?')).length;
+  const r = t.reply('قال لهم موسى ألقوا ما أنتم ملقون');
+  check('«افتح» unwritten, the teacher begins the words: its voice is not played…', !r.played && r.muted.startsWith('muted (nothing heard)'), r);
+  check('…and the recorded fath is asked from 26:42', t.events.filter((e) => e.startsWith('fath?')).length === n0 + 1 && n(t.fath()).includes(text(26, 42)) && t.events.some((e) => e.startsWith('fath asked')), t.fath());
+  // the same words volunteered on his silence (no voice of his): muted, and no fath
+  const u = session([26, 40]);
+  u.read(8, text(26, 40));
+  u.silent();
+  u.read(5, text(26, 41));
+  u.silent();
+  u.read(10, 'قالوا يا موسى إما أن تلقي وإما أن نكون نحن الملقين');
+  u.reply('أعِد');
+  now += 15_000;
+  const r2 = u.reply('قال لهم موسى ألقوا ما أنتم ملقون');
+  check('the words volunteered on his silence: muted, no fath', !r2.played && !u.events.some((e) => e.startsWith('fath?')), { r2, ev: u.events.filter((e) => e.startsWith('fath')) });
+}
+{
   // the 11-10 replay of the same audio on the deployed build: «افتح. افتح.» (the vocabulary's punctuation) asked no fath,
   // and the teacher recited 26:48 in its own voice
   const t = session([26, 48]);
