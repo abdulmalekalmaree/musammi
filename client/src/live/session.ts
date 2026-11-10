@@ -260,10 +260,10 @@ const ECHO_AFTER_S = 5; // his transcript comes when the stretch closes, so its 
 const LATE_ECHO_S = 15, LATE_ECHO_WORDS = 8, LATE_ECHO_COVER = 0.7;
 const ECHO_SHARE = 0.85; // of the words heard, so many are the teacher's own (not 4 of 5: «جزاك الله خيرا يا شيخ» was his)
 // The teacher speaks or judges only with what it needs (N4, 2026-11-10; probes archive/campaign-2026-11-10/N4-skills-data.md):
-// - A note that asks for no reply goes as conversation content while no activity is open: sent as realtimeInput text it is a
-//   user turn of its own and was answered («Understood.», 5 of 5 on gemini-3.8-live), as clientContent with turnComplete=false
-//   it was kept for the next turn and answered by nothing (0 of 5), and the reply to the stretch just closed still came at once
-//   (2 of 2). Inside an open activity (the reopen's note) it stays text of that turn.
+// - A note that asks for no reply, sent as realtimeInput text while no activity is open, is a user turn of its own and was
+//   answered («Understood.», 5 of 5 on gemini-3.8-live): it makes no reply «asked», so an answer to it on nothing is muted.
+//   Not sent as clientContent (turnComplete=false): silent 5 of 5, but the spoken turn after one came back «<no speech
+//   detected>» 2 of 2 (N4 probe 3), i.e. the next stretch unheard. Inside an open activity it is text of that turn.
 const SILENT_NOTE = /لا تقل شيئاً/;
 // - A resumed session keeps the prompt and the tools it was opened with: a new token's systemInstruction and tools are ignored
 //   (probe: the resumed session answered by the first prompt and called a tool the new one did not declare). After a mode or a
@@ -951,10 +951,8 @@ export class RecitationSession {
     // ے is how the KFGQPC Warsh/Qaloon fonts write a final ya (فِے = فِي, ~3000 words): the model does not read it as
     // one, and spoke «شُرَكَآءِے» (41:46) as «شركاؤو». The screen keeps the mushaf's own letter.
     const text = (obj as { realtimeInput?: { text?: string } })?.realtimeInput?.text;
-    // a note that wants no reply, outside an open activity: context for the next turn, not a turn (see SILENT_NOTE)
-    const silent = !!text && this.closing && SILENT_NOTE.test(text);
-    if (silent) obj = { clientContent: { turns: [{ role: 'user', parts: [{ text }] }], turnComplete: false } };
-    else if (text) this.noteAt = Date.now(); // a note that may be answered
+    // a note that may be answered opens the «asked» window; one that wants no reply does not (see SILENT_NOTE)
+    if (text && !SILENT_NOTE.test(text)) this.noteAt = Date.now();
     const s = JSON.stringify(obj);
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(s.includes('ے') ? s.replaceAll('ے', 'ي') : s);

@@ -1,6 +1,6 @@
 // The teacher speaks or judges only with the data it needs (N4, 2026-11-10; archive/campaign-2026-11-10/N4-skills-data.md):
-// - a note that asks for no reply goes as clientContent (turnComplete=false) while no activity is open (probe: realtimeInput
-//   text notes were answered «Understood.» 5 of 5, clientContent ones 0 of 5); inside an open activity it stays text;
+// - a note that asks for no reply opens no «asked» window (probe: such notes were answered «Understood.» 5 of 5), so the
+//   answer to it on nothing is muted; it stays realtimeInput text (as clientContent the next spoken turn went unheard);
 // - a resumed session keeps its first prompt and tools (probe), so after a mode or riwaya switch the handover opens a new
 //   context and tells it where we are, with the mushaf text; a reconnect's context note is kept for the next turn when the
 //   turn is not open (it was dropped);
@@ -105,19 +105,20 @@ let now = Date.now();
 const realNow = Date.now;
 const tick = (ms: number) => (now += ms);
 
-// 1. Silent notes: clientContent while no activity is open, text inside one; a note that wants a reply stays text
+// 1. Silent notes stay realtimeInput text (clientContent left the next spoken turn unheard, probe 3) but open no «asked»
+// window: a reply on nothing after one is muted; a note that wants a reply still opens it
 {
-  const { s, sent } = session();
+  const { s, sent, reply, muted, teacher } = session();
   s.closing = true;
   s.send({ realtimeInput: { text: '(ملاحظة آلية من التطبيق: تتمة النص المرجعي. لا تقل شيئاً بسبب هذه الملاحظة.)' } });
-  const a = sent.at(-1);
-  check('a silent note between turns goes as clientContent, turnComplete=false', a.clientContent?.turnComplete === false && a.clientContent.turns[0].role === 'user' && !a.realtimeInput, a);
-  check('…and makes no reply «asked»', s.noteAt === 0, { noteAt: s.noteAt });
+  check('a silent note goes as realtimeInput text', !!sent.at(-1).realtimeInput?.text && !sent.at(-1).clientContent, sent.at(-1));
+  check('…and opens no «asked» window', s.noteAt === 0, { noteAt: s.noteAt });
+  reply('حسناً، فهمت.');
+  check('…so «Understood» on nothing after it is muted (nothing heard)', teacher.length === 0 && muted().includes('nothing heard'), muted());
   s.send({ realtimeInput: { text: '(ملاحظة آلية من التطبيق: يسأل القارئ عن سبب آخر «أعِد». الحقائق: …)' } });
-  check('a note that wants a reply stays realtimeInput text', !!sent.at(-1).realtimeInput?.text && s.noteAt > 0, sent.at(-1));
-  s.closing = false;
-  s.send({ realtimeInput: { text: '(ملاحظة آلية من التطبيق: هذا نصّه المرجعي. لا تقل شيئاً بسبب هذه الملاحظة.)' } });
-  check('inside an open activity a silent note stays text of the turn', !!sent.at(-1).realtimeInput?.text, sent.at(-1));
+  check('a note that wants a reply opens it', s.noteAt > 0, { noteAt: s.noteAt });
+  reply('لعلي أخطأت السمع، أكمل.');
+  check('…and its answer plays', teacher.length === 1, teacher);
 }
 
 // 2. A reconnect whose turn could not open: the context note waits for the next turn instead of being dropped
