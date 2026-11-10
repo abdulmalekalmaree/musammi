@@ -4,6 +4,12 @@
 // it writes, where the tracker goes. Valid for changes that leave the turn timing alone (cuts, reopen, notes sent);
 // a change to when the app cuts or what it tells the model makes the recorded answers stale (the summary says how many
 // client messages differ from the live run's, as a check).
+// The second ear (EAR=on|observe, for a run logged with one: its `ear` lines): each stretch's second reading comes back
+// as logged, the same number of ms after the cut; EAR=observe logs its verdicts (`earWould`) without dropping a «أعِد».
+// FORCE=t1,t2,… (audio seconds): at each, what the app would do with a «أعِد» said then (`force` lines): the guards whyMute
+// runs for a «أعد», in its order, then the second ear's opinion (waiting up to EAR_WAIT_MS for its words, as the app
+// does). Each one not dropped counts as played for the ones after it (same breath, the guards' window). Used to judge
+// the guards and the ear on the moments a real session's «أعد» fell (N1 11-10: his 11-09 phone sessions).
 // Build: client/node_modules/.bin/esbuild scripts/live-harness/replay_log.ts --bundle --platform=node --format=esm \
 //          --outfile=.build/replay_log.mjs
 // Run:   SAMPLE=<sample.json> LOG=<run.jsonl> [OUT=<replay.jsonl>] node .build/replay_log.mjs
@@ -171,7 +177,26 @@ const deps: any = {
   resume: st.kind === 'resume' ? { riwaya: mushaf.key, s: st.s, a: st.a, w: st.w ?? 0, ago: st.ago ?? 1 } : undefined,
   mode: sample.mode,
 };
+if (process.env.EAR) {
+  const heard = new Map<number, { ms: number; text: string | null; n?: number }>(log.filter((e) => e.k === 'ear').map((e) => [e.i, { ms: e.ms, text: e.text, n: e.n }]));
+  let n = 0;
+  deps.ear = {
+    feed() {}, warm() {}, rest() {}, close() {},
+    cut: () => {
+      const h = heard.get(++n);
+      return new Promise((done) => setTimeout(() => done(h && h.text !== null ? { text: h.text, stretches: h.n ?? 1 } : null), h ? h.ms : 0));
+    },
+  };
+}
 const s: any = new RecitationSession(deps, ev);
+if (process.env.EAR === 'observe') {
+  const earMute = s.earMute.bind(s);
+  s.earMute = () => {
+    const why = earMute();
+    if (why) out({ k: 'earWould', why });
+    return '';
+  };
+}
 s.outCtx = new FakeCtx();
 s.stopped = false;
 s.lastActiveAt = Date.now();
@@ -216,8 +241,42 @@ const tail = Math.round((sample.tail_s ?? 8) * 10);
 audioStart = vnow + lead * 100;
 let j = 0;
 const quiet = new Float32Array(1600);
+const force = (process.env.FORCE ?? '').split(',').filter(Boolean).map(Number).sort((a, b) => a - b);
+let fi = 0, forcedPlayed = 0;
+const recheck: number[] = [];
+/** A «أعِد» said now: dropped by which guard, or by the second ear, or played. `again`: its ear words were awaited. */
+const forced = (t: number, again = false) => {
+  const played = s.redoPlayedAt;
+  s.redoPlayedAt = forcedPlayed;
+  const g = s.guardFrom();
+  let why: string = s.breathNotSlip() ? 'breath' : s.followedNotSlip() ? 'followed' : g && s.tracker.shortRight(g) ? 'short' : s.rereadRight() || s.sameBreath();
+  let ear = '';
+  // (what the ear made of it even when a guard drops it: FORCE_EAR=1)
+  if (why && process.env.FORCE_EAR) {
+    const o = s.earOpinion();
+    ear = o === 'wait' ? 'wait' : !o ? 'none' : `${o.right ? 'right' : 'not right'} (${o.why}) «${o.heard.slice(-80)}»`;
+  }
+  if (!why) {
+    const o = s.earOpinion();
+    if (o === 'wait' && !again) {
+      s.redoPlayedAt = played;
+      recheck.push(t + 0.5);
+      return;
+    }
+    ear = o === 'wait' ? 'no words in time' : !o ? 'none' : `${o.right ? 'right' : 'not right'} (${o.why}) «${o.heard.slice(-80)}»`;
+    if (o && o !== 'wait' && o.right) why = `second ear: ${o.why}`;
+  }
+  s.redoPlayedAt = played;
+  if (!why) forcedPlayed = Date.now();
+  s.judgedTo = s.tracker.mark(); // (the app's rule: a «أعد», played or muted, answered the stretches so far)
+  out({ k: 'force', at: t, why: why || 'played', ear, waited: again });
+};
 for (let i = -lead; i < frames + tail; i++) {
   const at = audioStart + i * 100;
+  while ((fi < force.length && audioStart + force[fi] * 1000 <= at) || (recheck.length && audioStart + recheck[0] * 1000 <= at)) {
+    if (recheck.length && (fi >= force.length || recheck[0] <= force[fi])) forced(recheck.shift()!, true);
+    else forced(force[fi++]);
+  }
   // server messages due before this frame, each at its own time
   while (j < live.length && audioStart + live[j].t * 1000 <= at) {
     await advance(audioStart + live[j].t * 1000);

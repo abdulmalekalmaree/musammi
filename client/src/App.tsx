@@ -2,9 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RecitationSession, type MushafData, type OptionName, type Options, type Place, type SessionState, type ShownCard, type VoiceLink, type WordAt, type YouWord, type Verdict } from './live/session';
 import { RIWAYAT, riwayaOf, type RiwayaKey } from './live/riwayat';
 import { recordMic } from './live/recorder';
+import { LiveEar } from './live/ear';
 import { loadRiwaya, setRiwaya, type SurahMeta } from './services/quranData';
 import { generateTestExam, type TestQuestion } from './services/testGenerator';
-import { listenTokenWithOwnKey, loadGeminiKey, saveGeminiKey, tokenWithOwnKey } from './services/geminiKey';
+import { earTokenWithOwnKey, listenTokenWithOwnKey, loadGeminiKey, saveGeminiKey, tokenWithOwnKey } from './services/geminiKey';
 import { KeySheet } from './KeySheet';
 import { BookOpen } from 'lucide-react';
 import type { Mode } from './live/prompt';
@@ -36,6 +37,9 @@ const PAGE_KEY = 'hifz_warsh_page';
 const HIDDEN_KEY = 'hifz_warsh_hidden';
 const OPTIONS_KEY = 'hifz_warsh_options'; // the settings saved by voice (set_option, save=true)
 const TEXT_SIZE_KEY = 'hifz_warsh_text_size'; // the writing's size, 0.8–1.5
+// The second ear (live/ear.ts) hears every stretch once more before a «أعِد» is played; it sends his voice to Google a
+// second and third time (about 90 KB/s more while he recites). 'off' here turns it off on this phone.
+const EAR_KEY = 'hifz_warsh_ear';
 const TEXT_SIZES = [0.8, 0.9, 1, 1.15, 1.3, 1.5];
 const OPEN_PAGE_MS = 1200; // a page he turned to and stayed on is where he will recite (not each page swiped past)
 const MISS_MS = 4000;
@@ -243,12 +247,15 @@ export const App: React.FC = () => {
 
   useEffect(() => () => session.current?.stop(), []);
 
-  // a page left open across a deploy runs old code (update.ts): back after 5 min away with no session, it reloads
+  // a page left open across a deploy runs old code (update.ts): shown again with no session, it reloads onto a newer
+  // build (checked once a minute at most; it was only after 5 min away, and a page he came back to sooner, or never
+  // left, kept its old code against the server's new prompt: the two 11-09 sessions before 22:52)
   useEffect(() => {
-    let hiddenAt = 0;
+    let checkedAt = Date.now();
     const onVis = () => {
-      if (document.hidden) hiddenAt = Date.now();
-      else if (hiddenAt && Date.now() - hiddenAt > 5 * 60_000 && !session.current) reloadIfStale(() => !session.current);
+      if (document.hidden || session.current || Date.now() - checkedAt < 60_000) return;
+      checkedAt = Date.now();
+      reloadIfStale(() => !session.current);
     };
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
@@ -360,6 +367,18 @@ export const App: React.FC = () => {
       method: 'POST',
       headers: { ...authed(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ listen: true }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'تعذّر الاستماع');
+    return { token: data.token as string, model: data.model as string };
+  }
+
+  async function getEarToken() {
+    if (geminiKey) return earTokenWithOwnKey(geminiKey);
+    const res = await fetch('/api/live/token', {
+      method: 'POST',
+      headers: { ...authed(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ear: true }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'تعذّر الاستماع');
@@ -571,8 +590,9 @@ export const App: React.FC = () => {
         if (name === 'screen') switchScreen(value === 'mushaf', 'voice');
         if (save) store.set(OPTIONS_KEY, JSON.stringify({ ...loadOptions(), [name]: value }));
       };
+      const ear = store.get(EAR_KEY) === 'off' ? undefined : new LiveEar(getEarToken, onEvent);
       s = new RecitationSession(
-        { getToken, getListenToken, mushaf, switchRiwaya, fromHafs, pastSessions: () => pastSessionsText(loadHistory().filter((p) => p.at !== startedAt.current)), tafsir, library, nextExamQuestion, resume, record, mode: modeRef.current, options: loadOptions(), setOption },
+        { getToken, getListenToken, mushaf, switchRiwaya, fromHafs, pastSessions: () => pastSessionsText(loadHistory().filter((p) => p.at !== startedAt.current)), tafsir, library, nextExamQuestion, resume, record, mode: modeRef.current, options: loadOptions(), setOption, ear },
         {
           onState: (st, detail) => {
             if (session.current !== s) return; // replaced by a newer start(), or already stopped

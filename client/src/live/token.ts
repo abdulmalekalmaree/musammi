@@ -10,6 +10,9 @@ import { STOP_WORD } from './stopword';
 
 export const LIVE_MODEL = 'gemini-3.8-live';
 const LISTEN_MODEL = 'models/gemini-3.5-transcribe-live';
+// (verbatim asked for by name: left to the default, 4 of 5 readings of «قالوا أرجه وابعث…», where he leaves «وأخاه» out,
+// came back as the whole ayah; asked for, 0 of 2. Probes of 2026-11-10, N1 report.)
+export const EAR_TRANSCRIPTION = { languageCodes: ['ar-EG'], mode: 'VERBATIM' };
 
 export async function mintToken(apiKey: string, opts: { riwaya?: string | null; handle?: string | null; model?: string; mode?: Mode }) {
   const model = 'models/' + (opts.model || LIVE_MODEL);
@@ -27,6 +30,30 @@ export async function mintToken(apiKey: string, opts: { riwaya?: string | null; 
     },
   });
   return { token: t.name as string, model };
+}
+
+/** For the second ear (ear.ts): the live transcription model on a connection of its own, each stretch an activity the
+ *  client opens and closes. Arabic is named (the one Arabic code the docs list), so that no stretch comes back in Latin
+ *  letters; no vocabulary, so that it leans on other words than the teacher's own transcription does. */
+export async function mintEarToken(apiKey: string) {
+  const client = new GoogleGenAI({ apiKey, apiVersion: 'v1alpha' });
+  const now = Date.now();
+  const t = await client.authTokens.create({
+    config: {
+      uses: 1,
+      expireTime: new Date(now + 30 * 60 * 1000).toISOString(),
+      newSessionExpireTime: new Date(now + 2 * 60 * 1000).toISOString(),
+      liveConnectConstraints: {
+        model: LISTEN_MODEL,
+        config: {
+          responseModalities: ['TEXT'],
+          inputAudioTranscription: EAR_TRANSCRIPTION,
+          realtimeInputConfig: { automaticActivityDetection: { disabled: true } },
+        } as object,
+      },
+    },
+  });
+  return { token: t.name as string, model: LISTEN_MODEL };
 }
 
 /** For the connection that listens for the stop word while a recording plays (stopword.ts). */

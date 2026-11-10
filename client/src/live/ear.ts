@@ -1,0 +1,361 @@
+// The second ear: before a «أعِد» is played, what he said is read once more from another transcription of the same
+// audio, and the «أعِد» is dropped when that one reads the mushaf's words right (user, 2026-11-10: of the 29 «أعد» of
+// his 11-09 night sessions 13 were false, nearly all on stretches Google's live transcript had written wrong, so no
+// guard could vouch for them; N1 report). It can only take a «أعِد» back, never add one, and with no answer in time the
+// «أعِد» plays as before.
+//
+// Speed first (the user's first priority): the ear does not wait for a «أعِد» to be asked. The mic goes to it while he
+// recites, as it goes to the teacher, in the same stretches; each stretch's words come back ~0.2 s after its cut (probe
+// 2026-11-10: the final 200–220 ms after activityEnd for audio sent as it was spoken, then generationComplete), which is
+// before the teacher's reply (~1 s after the cut, 0.6 s at the soonest in 130 replies). So when a «أعِد» comes the second
+// reading is already there, and nothing is added to the time it takes. (The same audio sent in one burst once the «أعِد»
+// is known took 1–2 s, 0.2 s + a quarter of its length: rejected.)
+//
+// - secondOpinion(): the verdict, pure. The second transcript is read against the mushaf from the word he was at when
+//   the audio began, by a tracker of its own, with the rule the session's guards use on the first transcript
+//   (tracker.since: nothing passed over, nothing said in a word's place, or put right by himself before the reply).
+// - LiveEar: the transport, a connection of its own on the live transcription model (as stopword.ts has): manual
+//   activity, one activity per stretch. An activity opened before the last one's final has come loses that final
+//   (stopword.ts), so the next stretch's frames wait for it (a fifth of a second) and follow at once.
+// What it cannot do: the transcription knows the Qur'an and sometimes writes the mushaf's word where he said another
+// or none («قالوا أرجه وابعث» heard as «قالوا أرجه وأخاه», his 11-09 22:52 audio, twice of twice). So it vouches only as
+// far as the first transcript itself got, and never for a word it did not write.
+import { joinLetters, PositionTracker, type Ayah, type HafsDiffs } from './reference';
+import { normalizeTranscript } from '../utils/arabic';
+
+/** What the ear heard when a stretch ended: the words, and how many stretches they cover (2: the stretch before it
+ *  was heard again with it, as one). */
+export interface Heard {
+  text: string;
+  stretches: number;
+}
+
+export interface Ear {
+  /** One mic frame (PCM 16 kHz mono, base64) on its way to the teacher, in order, and whether his voice is in it; null:
+   *  a frame the ear is not given (the teacher's link is slow and comes first), so that it knows the stretch is not whole. */
+  feed(data: string | null, voiced?: boolean): void;
+  /** The stretch ends here (the session cut it): what this ear heard ('' when no word), or null when it cannot tell
+   *  (no connection, no answer in time, audio lost). */
+  cut(): Promise<Heard | null>;
+  /** He recites: connect now, so that the stretches to come are heard. */
+  warm?(): void;
+  /** Nothing to hear for a while: the connection is let go. */
+  rest?(): void;
+  close(): void;
+}
+
+export interface Opinion {
+  right: boolean;
+  why: string; // right: 'followed' | 'corrected'; else what kept it from vouching
+  words: number; // words the second transcript holds
+}
+
+/** What the first transcript made of the same audio: how many words it wrote; the furthest word of the range it
+ *  followed as the mushaf has it, plus one (0: none); and a word of the mushaf it heard him pass over, between two words
+ *  it followed one after the other inside a stretch (-1: none). */
+export interface FirstHearing {
+  words: number;
+  reach: number;
+  passed: number;
+}
+
+const COVER = 0.7; // the second transcript must hold this share of the words the first one wrote
+
+/**
+ * Does `heard`, a second transcript of the audio a «أعِد» is about, read the mushaf right? From word `at` of the range
+ * (his place when that audio began): every word followed in order, none passed over, none said in another's place, or
+ * whatever he said wrong gone back to and read right up to where he had got (the session's «followed» and «corrected»).
+ * It vouches only for what it heard, and not against what the first transcript heard plainly:
+ * - a transcript shorter than the first one, or that stops before the furthest word the first one followed, leaves that
+ *   word unheard, and the mistake may be there («قالوا أرجه وأخاه» for «قالوا أرجه وابعث»: three right words, and the
+ *   «وابعث» the first transcript had heard is not among them);
+ * - a word the first transcript heard him pass over, its two neighbours each heard as the mushaf has them, is not made
+ *   good by a second one that writes it: the transcription fills such a word in from its own knowledge of the text
+ *   (the same audio as «قالوا أرجه وأخاه وابعث في المدائن حاشرين», the whole ayah, 4 readings of 9).
+ */
+export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard: string, first: FirstHearing): Opinion {
+  // the opening letters spelled apart are one word (the tracker joins them, but only if they reach it: «ط س م» for 26:1,
+  // his 22:49 audio replayed, was dropped letter by letter here and «طسم» counted as not read)
+  const said = joinLetters(normalizeTranscript(heard)).split(' ').filter((w) => w.length >= 2);
+  const no = (why: string): Opinion => ({ right: false, why, words: said.length });
+  if (said.length < 2) return no('too short');
+  if (said.length < Math.ceil(first.words * COVER)) return no(`short of the first hearing (${said.length} of ${first.words} words)`);
+  const t = new PositionTracker();
+  t.setRange(ayat, false, diffs);
+  t.matched = 6; // his place is known: a stretch that reads further on is a skip, not a start
+  t.startAtWord(at);
+  const m = t.mark();
+  t.feed(said.join(' ') + ' ');
+  const r = t.since(m);
+  if (r.brk >= 0) return no(`not read: «${t.printed(r.brk, r.brk + 1)}»`);
+  if (r.pass < Math.min(3, said.length)) return no('no run of right words at the end');
+  if (r.broke && !r.caught) return no('put right, but not up to where he had got');
+  // (as far as it got: a reading that went back over its words afterwards heard them, 22:52 replayed at 166 s: «العالمين |
+  // فاتيا فرعون فقولا», back to the ayah's start after «أعد»)
+  if (t.heardSince(m).reach < first.reach) return no(`stops before «${t.printed(first.reach - 1, first.reach)}», which the first hearing has`);
+  if (first.passed >= 0) return no(`the first hearing has «${t.printed(first.passed, first.passed + 1)}» passed over`);
+  return { right: true, why: r.broke ? 'corrected' : 'followed', words: said.length };
+}
+
+const WS_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=';
+// The final comes ~0.2 s after a stretch closes, later when the stretch was short and the one sent again before it long
+// (audio sent in a burst is read at about four times its speed): by then it is not coming.
+const FINAL_WAIT_MS = 1500;
+const QUEUE_MAX = 300; // frames (30 s) kept while the connection is not up: more is a stretch too old to matter
+const AGAIN_MAX = 80; // frames (8 s), from his first sound: a stretch longer than this is not sent again before the next one
+const LEAD_FRAMES = 3; // the quiet kept before his first sound
+// ~2 s of audio waiting in its own socket beyond what this stretch's start sent at once (the stretch before, again: up to
+// ~350 KB in one go, which alone tripped this check and left 45 % of the stretches unvouched in a live run, 11-10): the
+// link is slow, a frame more would only take from the teacher's
+const BEHIND_BYTES = 90_000;
+const MAX_FAILS = 3; // connections in a row that never came up or dropped at once: no second ear for a while
+const RETRY_MS = 60_000; // ...then one more try when he next recites
+const LIVED_MS = 5000; // a connection that lasted this long was no failure
+
+interface Frame {
+  data: string;
+  voiced: boolean;
+}
+
+interface Cut {
+  done: (heard: Heard | null) => void;
+  text: string;
+  stretches: number;
+  whole: boolean; // every frame of its stretch went out
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+/** The second ear on the live transcription model (token.ts mintEarToken: text out, manual activity, verbatim). */
+export class LiveEar implements Ear {
+  private ws: WebSocket | null = null;
+  private live = false; // setup complete
+  private connecting = false;
+  private wanted = false; // warm: frames are taken, a lost connection is opened again
+  private closed = false;
+  private fails = 0;
+  private retryAt = 0;
+  private upAt = 0;
+  private open = false; // an activity is open on the connection
+  private joined = false; // ...and it began with the stretch before, sent again
+  private burst = 0; // the bytes of that stretch, sent at once when this activity opened
+  private early = ''; // a final that came while its activity was still open
+  private awaiting: Cut | null = null; // activityEnd sent: its final is awaited, and nothing goes out meanwhile
+  private queue: (Frame | Cut)[] = []; // frames and cuts not yet sent, in order
+  private whole = true; // no frame of the stretch being said was lost
+  private cur: string[] = []; // the frames of the stretch being said, as sent
+  private voicedAt = -1; // the first of them with his voice
+  private prev: string[] | null = null; // the stretch before it, whole: sent again ahead of the next one
+
+  constructor(
+    private getToken: () => Promise<{ token: string; model: string }>,
+    private note: (what: string) => void = () => {},
+  ) {}
+
+  warm() {
+    if (this.closed) return;
+    if (!this.wanted && this.fails >= MAX_FAILS) {
+      if (Date.now() < this.retryAt) return;
+      this.fails = MAX_FAILS - 1; // one try
+    }
+    if (!this.wanted) this.whole = false; // the stretch under way began before it listened
+    this.wanted = true;
+    if (!this.ws && !this.connecting) void this.connect();
+  }
+
+  rest() {
+    this.wanted = false;
+    this.fail();
+    this.drop();
+  }
+
+  close() {
+    this.closed = true;
+    this.rest();
+  }
+
+  feed(data: string | null, voiced = true) {
+    if (!this.wanted) return;
+    if (data === null) return this.spoil();
+    this.queue.push({ data, voiced });
+    if (this.queue.length > QUEUE_MAX) {
+      // not up for 30 s: the oldest frame goes, and the stretch it belongs to cannot be vouched for
+      const old = this.queue.shift()!;
+      if ('done' in old) old.done(null);
+      else this.spoil();
+    }
+    this.pump();
+  }
+
+  cut(): Promise<Heard | null> {
+    if (!this.wanted) return Promise.resolve(null);
+    return new Promise((done) => {
+      this.queue.push({ done, text: '', stretches: 1, whole: true });
+      this.pump();
+    });
+  }
+
+  /** A frame was not sent: the first cut still waiting in the queue (or the stretch being said) lost audio. */
+  private spoil() {
+    const next = this.queue.find((x): x is Cut => 'done' in x);
+    if (next) next.whole = false;
+    else this.whole = false;
+  }
+
+  private pump() {
+    while (this.live && !this.awaiting && this.queue.length) {
+      const x = this.queue.shift()!;
+      if (!('done' in x)) {
+        if (!this.open) {
+          this.send({ realtimeInput: { activityStart: {} } });
+          this.open = true;
+          // the stretch before goes first: the two are read as one, and a word at the cut between them keeps its neighbours
+          // (not on a link already behind: the window is then the stretch alone)
+          if ((this.ws?.bufferedAmount ?? 0) > BEHIND_BYTES) this.prev = null;
+          this.joined = !!this.prev;
+          this.burst = 0;
+          for (const f of this.prev ?? []) this.burst += this.send({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data: f } } });
+          this.prev = null;
+        }
+        this.audio(x.data);
+        if (this.voicedAt < 0 && x.voiced) this.voicedAt = this.cur.length;
+        this.cur.push(x.data);
+        continue;
+      }
+      if (!this.whole) x.whole = false;
+      this.whole = true;
+      // the stretch as it will be sent again: from just before his first sound (the silence he kept before it is left out)
+      const said = this.voicedAt < 0 ? [] : this.cur.slice(Math.max(0, this.voicedAt - LEAD_FRAMES));
+      this.cur = [];
+      this.voicedAt = -1;
+      if (!this.open) {
+        x.done(x.whole ? { text: '', stretches: 1 } : null); // no frame went out for it: nothing was said
+        continue;
+      }
+      this.send({ realtimeInput: { activityEnd: {} } });
+      this.open = false;
+      x.text = this.early;
+      x.stretches = this.joined ? 2 : 1;
+      this.early = '';
+      this.prev = x.whole && said.length > 0 && said.length <= AGAIN_MAX ? said : null;
+      this.awaiting = x;
+      x.timer = setTimeout(() => this.answered(x, false), FINAL_WAIT_MS);
+    }
+  }
+
+  private audio(data: string) {
+    if ((this.ws?.bufferedAmount ?? 0) > BEHIND_BYTES + this.burst) {
+      this.whole = false; // not sent: the stretch cannot be vouched for
+      return;
+    }
+    this.send({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data } } });
+  }
+
+  /** The stretch's final is in (`ended`: the server closed its turn), or it is not coming. */
+  private answered(cut: Cut, ended: boolean) {
+    if (this.awaiting !== cut) return;
+    clearTimeout(cut.timer);
+    this.awaiting = null;
+    const text = cut.text.trim();
+    cut.done(cut.whole && (ended || text) ? { text, stretches: cut.stretches } : null);
+    this.pump();
+  }
+
+  /** Whatever waits is answered null: the connection is gone or let go. */
+  private fail() {
+    const a = this.awaiting;
+    this.awaiting = null;
+    if (a) {
+      clearTimeout(a.timer);
+      a.done(null);
+    }
+    for (const x of this.queue) if ('done' in x) x.done(null);
+    this.queue = [];
+    this.open = this.joined = false;
+    this.burst = 0;
+    this.whole = true;
+    this.early = '';
+    this.cur = [];
+    this.voicedAt = -1;
+    this.prev = null;
+  }
+
+  /** The bytes it put in the socket (0: not open). */
+  private send(obj: unknown): number {
+    if (this.ws?.readyState !== WebSocket.OPEN) return 0;
+    const m = JSON.stringify(obj);
+    this.ws.send(m);
+    return m.length;
+  }
+
+  private drop() {
+    const ws = this.ws;
+    this.ws = null;
+    this.live = false;
+    if (!ws) return;
+    ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+    ws.close();
+  }
+
+  private async connect() {
+    this.connecting = true;
+    let token: string, model: string;
+    try {
+      ({ token, model } = await this.getToken());
+    } catch (e) {
+      this.connecting = false;
+      return this.lost(String((e as Error)?.message ?? e));
+    }
+    this.connecting = false;
+    if (this.closed || !this.wanted) return;
+    const ws = new WebSocket(WS_URL + encodeURIComponent(token));
+    ws.binaryType = 'arraybuffer';
+    this.ws = ws;
+    ws.onopen = () => this.send({ setup: { model } });
+    ws.onclose = (e) => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      this.lost(e.reason || `code ${e.code}`);
+    };
+    ws.onmessage = (e) => {
+      if (this.ws !== ws) return;
+      const msg = JSON.parse(typeof e.data === 'string' ? e.data : new TextDecoder().decode(e.data));
+      if (msg.setupComplete !== undefined) {
+        this.live = true;
+        this.upAt = Date.now();
+        // what queued while it connected: stretches already cut are too old to wait for, the one being said goes out
+        let last = -1;
+        this.queue.forEach((x, i) => 'done' in x && (last = i));
+        for (const x of this.queue.splice(0, last + 1)) if ('done' in x) x.done(null);
+        this.pump();
+        return;
+      }
+      const cut = this.awaiting;
+      const sc = msg.serverContent;
+      if (!sc) return;
+      const final: string = sc.inputTranscription?.text ?? '';
+      if (!cut) {
+        if (final && this.open) this.early += final; // (not seen in the probes: a final before its activity's end)
+        return;
+      }
+      cut.text += final;
+      if (sc.generationComplete || sc.turnComplete) this.answered(cut, true);
+    };
+  }
+
+  /** The connection ended (Google limits one to 10 minutes) or never came up: what waited is answered null, and another
+   *  one is opened while he recites, unless they keep failing. */
+  private lost(why: string) {
+    if (this.closed) return;
+    const lived = this.live && Date.now() - this.upAt >= LIVED_MS;
+    this.live = false;
+    this.fail();
+    if (lived) this.fails = 0;
+    else if (++this.fails >= MAX_FAILS) {
+      this.wanted = false;
+      this.retryAt = Date.now() + RETRY_MS;
+      return this.note('second ear off: ' + why.slice(0, 80));
+    }
+    this.whole = false; // the stretch under way lost its beginning
+    if (this.wanted && !this.connecting) setTimeout(() => this.wanted && !this.ws && !this.connecting && void this.connect(), 300 * this.fails);
+  }
+}

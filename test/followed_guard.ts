@@ -98,6 +98,9 @@ const cases: [string, string, boolean][] = [
   ['مؤمنين', 'مومنين', true], ['يجارو', 'يجارون', true], ['السموات', 'السماوات', true],
   ['بالتي', 'بالذي', false], ['قال', 'وقال', false], ['فقال', 'قال', false], ['ربكم', 'ربك', false], ['ربك', 'ربكم', false], ['عليما', 'حكيما', false],
   ['الغفار', 'الغفور', false], ['قادر', 'قدير', false], ['علم', 'عليم', false], ['شيئا', 'شيا', true], ['الذئب', 'الذيب', true], ['يؤمنون', 'يومنون', true],
+  // 11-10: the emphatic twin of a letter («وعسيهم» for «وعصيهم»), the rasm's last alif written ى («تراءى» for «تراءا»)
+  ['وعسيهم', 'وعصيهم', true], ['الطالمين', 'الظالمين', false], ['اضلم', 'اظلم', false], ['تراءى', 'تراءا', true], ['الى', 'الا', false], ['صراط', 'سراط', true],
+  ['الضالين', 'الظالمين', false], ['الكافرين', 'الظالمين', false],
 ];
 for (const [h, o, want] of cases) check(`noiseLike(${h}, ${o}) = ${want}`, noiseLike(n(h), n(o)) === want, {});
 console.log(fails ? `${fails} failing` : 'all ok');
