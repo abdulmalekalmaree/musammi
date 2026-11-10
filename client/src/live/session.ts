@@ -260,10 +260,11 @@ const ECHO_AFTER_S = 5; // his transcript comes when the stretch closes, so its 
 const LATE_ECHO_S = 15, LATE_ECHO_WORDS = 8, LATE_ECHO_COVER = 0.7;
 const ECHO_SHARE = 0.85; // of the words heard, so many are the teacher's own (not 4 of 5: «جزاك الله خيرا يا شيخ» was his)
 // The teacher speaks or judges only with what it needs (N4, 2026-11-10; probes archive/campaign-2026-11-10/N4-skills-data.md):
-// - A note that asks for no reply, sent as realtimeInput text while no activity is open, is a user turn of its own and was
-//   answered («Understood.», 5 of 5 on gemini-3.8-live): it makes no reply «asked», so an answer to it on nothing is muted.
-//   Not sent as clientContent (turnComplete=false): silent 5 of 5, but the spoken turn after one came back «<no speech
-//   detected>» 2 of 2 (N4 probe 3), i.e. the next stretch unheard. Inside an open activity it is text of that turn.
+// - A note that asks for no reply, sent as realtimeInput text while no activity is open, is a user turn of its own and
+//   brought a generation 7 of 7 times on gemini-3.8-live («Understood.», «---»): it makes no reply «asked», so an answer to
+//   it on nothing is muted. Not sent as clientContent (turnComplete=false): silent 9 of 9, but one sent while the reply to
+//   the stretch was pending (where most notes go: the transcript comes at the cut) left the next spoken turn unheard,
+//   «<no speech detected>» 2 of 2 (N4 probes 3 and 4). Inside an open activity a note is text of that turn.
 const SILENT_NOTE = /لا تقل شيئاً/;
 // - A resumed session keeps the prompt and the tools it was opened with: a new token's systemInstruction and tools are ignored
 //   (probe: the resumed session answered by the first prompt and called a tool the new one did not declare). After a mode or a
