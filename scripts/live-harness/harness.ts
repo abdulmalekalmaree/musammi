@@ -247,6 +247,16 @@ try {
 }
 out({ k: 'connected', sample: sample.id, model: MODEL, riwaya: mushaf.key, start: st });
 if (st.kind === 'announce') s.send({ realtimeInput: { text: st.say } });
+// SALAT=1: the session is in salat from the first frame (as after his takbir); SALAT_GAIN=0 keeps the salat gain
+// stage off, so Gemini and the segmenter hear the mic as it is (N5: is the deployed salat gain a help or a harm?)
+if (process.env.SALAT === '1') {
+  if (process.env.SALAT_GAIN === '0') {
+    const raise = s.raise.bind(s);
+    s.raise = (f32: Float32Array) => (s.praying ? 1 : raise(f32));
+  }
+  s.setPraying(true, '(ملاحظة آلية من التطبيق: كبّر تكبيرة الإحرام، فهو الآن في الصلاة. طبّق قواعد الصلاة، ولا تقل شيئاً الآن.)');
+  out({ k: 'salat', gain: process.env.SALAT_GAIN !== '0' });
+}
 
 // lead-in: he waits a moment after the ring before reciting
 const lead = Math.round((sample.lead_s ?? 1.5) * 10);
