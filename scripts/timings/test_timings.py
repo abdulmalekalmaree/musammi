@@ -118,6 +118,15 @@ else:
     check('a little late alone is not an error (a ghunna, a madd)', X.check_ayah(x, {**wt, 'first': [1040, 3900, 6100]}) == [])
     check('a word first heard 1.5 s after its onset is doubted', any(p.startswith('onset') for p in X.check_ayah(x, {**wt, 'first': [1040, 4500, 6100]})))
 
+    # the next ayah begun and abandoned inside this ayah's stretch, written a letter short by the second model
+    said = 'قلهواللهاحد' + 'اللهالصم'
+    heard_l = [[c, 1000 + 100 * n] for n, c in enumerate(said)]
+    xa = {'a': 1, 'e': 3200, 'w': [1000, 1200, 1500, 1900], 'g': [0, 0, 0, 0], 'j': [0]}
+    wta = X.word_times(xa, 'قُلْ هُوَ اَ۬للَّهُ أَحَدٌ', 112, heard_l, True, [(2200, -1, 'الله'), (2600, -1, 'الصمد')])
+    check('abandoned words of the next ayah, known and heard a letter short, are not a neighbour\'s word', wta['after'] == 0 and X.check_ayah(xa, wta) == [], (wta['after'], wta['cer']))
+    wtb = X.word_times(xa, 'قُلْ هُوَ اَ۬للَّهُ أَحَدٌ', 112, heard_l, True)
+    check('unknown, they are', wtb['after'] >= 4 and any(p.startswith('spill') for p in X.check_ayah(xa, wtb)), wtb['after'])
+
     # ── an onset left inside the madd before a word that begins with a hamza: moved only when all three agree ──
     import numpy as np
     import tlib as T

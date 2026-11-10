@@ -15,7 +15,9 @@ raw/; build.py and crosscheck.py are then run again, and the second model must h
 the timings say the voice returns (crosscheck «restart»).
 A repeat of the ayah's own words that the walk had found is looked for again the same way (the walk places some a
 word or two off). Where nothing changes and the second model first hears the word before a breath just as the voice
-returns, the breath is given to that word ("breath_word"). An ayah is tried at most twice.
+returns, the breath is given to that word ("breath_word"). An ayah after whose last word the second model hears more
+letters is tried with the next ayah's first words said there (begun, abandoned, begun again: next_start). An ayah is
+tried at most twice.
 """
 import json
 import os
@@ -171,6 +173,43 @@ def repair_ayah(S: AL.Surah, i: int, row: dict, done: set) -> list | None:
     return found
 
 
+def next_start(S: AL.Surah, i: int, row: dict) -> list | None:
+    """The next ayah begun, abandoned and begun again: its first words said at the end of this ayah's stretch (the
+    second model hears letters after this ayah's last word; the boundary is in the pause before the second start).
+    Its first b words (b ≤ 12) are tried after this ayah's words; kept if each is heard and no other word is pushed
+    out, the longest such start: ["next", b, start of the first, end of the last, lowest score]."""
+    if i + 1 >= S.n:
+        return None
+    index_of = {x['a']: k for k, x in enumerate(S.ayat)}
+    extras = [[index_of[ea], j, st, en, p] for ea, j, st, en, p in row.get('extras', [])]
+    if any(k == i + 1 for k, *_ in extras):
+        return None
+    items = sorted([(x[1], 1, i, x[0]) for x in row['words']] + [(st, 0, k, j) for k, j, st, _en, _p in extras])
+    base = [(kind, k, j) for _st, kind, k, j in items]
+    was = {**{(k, j): p for k, j, _st, _en, p in extras}, **{(i, x[0]): x[3] for x in row['words']}}
+    best = None
+    for b in range(1, min(len(S.toks[i + 1]), 12) + 1):
+        script = base + [(0, i + 1, j) for j, _r in S.toks[i + 1][:b]]
+        try:
+            el = realign(S, row, script)
+        except ValueError:
+            break
+        new = el[len(base):]
+        if any(x[3] < HEARD for x in new) or any(x[3] < min(0.03, 0.6 * was[script[x[0]][1:]]) for x in el[:len(base)]):
+            if best:
+                break  # the words said are the ones before the first that is not heard
+            continue
+        best = (b, script, el)  # the longest start of which every word is heard (a word that is not there: ≈ 0)
+    if best is None:
+        return None
+    b, script, el = best
+    put(S, row, script, el)
+    found = ['next', b, el[len(base)][1], el[-1][2], round(min(x[3] for x in el[len(base):]), 3)]
+    row.setdefault('repaired', []).append(found)
+    return found
+
+
+SPILL_FLAG = re.compile(r'spill: \d+ letters heard before the first word, (\d+) after the last')
 PAUSE_FLAG = re.compile(r'pause: word (\d+) is first heard ([+-]\d+) ms from the end of the pause before word (\d+)')
 
 
@@ -194,6 +233,8 @@ def repair_surah(slug: str, s: int) -> dict:
             done: set = set()
             n = 0
             while n < 5 and repair_ayah(S, i, row, done):  # an ayah may hold several
+                n += 1
+            if any(g and int(g.group(1)) >= 4 for g in map(SPILL_FLAG.match, flagged[row['a']])) and next_start(S, i, row):
                 n += 1
         except ValueError:
             continue

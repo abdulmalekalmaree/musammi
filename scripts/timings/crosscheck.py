@@ -141,8 +141,11 @@ def word_times(x: dict, text: str, s: int, heard: list[list], own: bool, extras:
             return out
         dist, match = infix(e, h)
         pos = 0
+        said_first = [0, 0]  # letters of the first utterances: heard, expected
         for _t, k, sk in seq:
             m = [match[i] for i in range(pos, pos + len(sk)) if match[i] is not None]
+            if k is None:
+                said_first = [said_first[0] + len(m), said_first[1] + len(sk)]
             if m and k is not None:
                 # the word's start is known only if one of its first two letters was heard as written
                 head = [match[i] for i in range(pos, min(pos + 2, pos + len(sk))) if match[i] is not None]
@@ -160,8 +163,12 @@ def word_times(x: dict, text: str, s: int, heard: list[list], own: bool, extras:
             for (i_a, m_a), (i_b, m_b) in zip(hit, hit[1:]):
                 out['inside'] = max(out['inside'], (m_b - m_a) - (i_b - i_a))
             out['heard'] = h[hit[0][1]: hit[-1][1] + 1]
+        out['said_first'] = said_first[0] / said_first[1] if said_first[1] else 0.0
         readings.append(out)
-    best = min(readings, key=lambda o: o['cer'])
+    # With the first utterances when the model wrote them (0.6 of their letters), else the reading nearer the text.
+    # (By the nearer reading alone, an abandoned start of the next ayah that the model wrote a letter short lost
+    # to the text without it, where every letter of it is "heard after the last word": 18:11 was held for it.)
+    best = readings[0] if extras and readings[0]['said_first'] >= 0.6 and readings[0]['cer'] <= CER_MAX else min(readings, key=lambda o: o['cer'])
     for _st, k, _sk in extras:
         if k >= 0:
             best['first'][k] = best['last'][k] = None
