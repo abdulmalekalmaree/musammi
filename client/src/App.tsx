@@ -10,6 +10,7 @@ import { KeySheet } from './KeySheet';
 import { BookOpen } from 'lucide-react';
 import type { Mode } from './live/prompt';
 import { isRedo, rewritten, withoutMistake } from './utils/writing';
+import { deviceLine, envLine, unsupported, worthSaving } from './utils/device';
 import { MushafScreen } from './mushaf/MushafScreen';
 import { BUILD, reloadIfStale } from './update';
 import { firstAyahOn, loadLayout, pageIndex, pageWords, wordKey, type MushafLayout } from './mushaf/layout';
@@ -44,6 +45,13 @@ const TEXT_SIZES = [0.8, 0.9, 1, 1.15, 1.3, 1.5];
 const OPEN_PAGE_MS = 1200; // a page he turned to and stayed on is where he will recite (not each page swiped past)
 const MISS_MS = 4000;
 const FRESH_MS = 1200; // a word just written keeps the ink colour this long
+// The connection is lost and has not come back at once (session.ts `lost`): what the reciter must know is that the
+// teacher does not hear him now. «لحظة، أستأنف الجلسة…» stood for ten minutes on 2026-11-10 12:41 while he recited.
+const LOST_STATUS = 'انقطع الاتصال: شيخك لا يسمعك';
+const LOST_NOTE = 'انقطع الاتصال وأحاول إعادته. شيخك لا يسمعك الآن.';
+const REFUSED_NOTE = 'هذه الجلسة لا تُحفظ إلا على هذا الجهاز: الرابط الخاص المحفوظ فيه مرفوض. افتح رابطك الخاص من جديد.';
+// with a Gemini key alone (no private link) nothing leaves the phone but the voice to Google: said where he starts
+const LOCAL_ONLY = 'جلساتك تُحفظ على هذا الجهاز وحده، ولا يُسجَّل صوتك.';
 
 const store = {
   get(key: string) {
@@ -82,7 +90,9 @@ function takeAccessKey(): string | null {
     url.searchParams.delete('k');
     history.replaceState(null, '', url.pathname + url.search + url.hash);
   }
-  return store.get(ACCESS_KEY);
+  // (?? k: a browser that refuses storage — private mode, «block all cookies» — still runs this visit as the owner's;
+  // it used to fall to «أدخل مفتاحك», and a session then started with a Gemini key was saved nowhere but that phone)
+  return store.get(ACCESS_KEY) ?? k;
 }
 
 // so that «Install app» bakes the key into the home-screen app, and the mushaf mode installs as an app of its own
@@ -235,6 +245,9 @@ export const App: React.FC = () => {
   riwayaRef.current = riwaya;
   const linesNow = useRef(lines);
   linesNow.current = lines;
+  const device = useRef(''); // the phone's model and the browser's full version, where the browser gives them
+  const errors = useRef(0); // page errors kept with the running session (20 at most)
+  const refused = useRef(false); // the server refused a save: said once
   const savedSig = useRef(''); // what the last save held, so an unchanged session is not sent again
   const autosave = useRef(() => {});
   autosave.current = () => {
@@ -246,6 +259,35 @@ export const App: React.FC = () => {
   }, [lines]);
 
   useEffect(() => () => session.current?.stop(), []);
+
+  // Chrome on Android says «Android 10; K» for every phone: the model and the full version are asked for (saved with
+  // the owner's sessions only), so that a session can be told from another phone's.
+  useEffect(() => {
+    type UAData = { getHighEntropyValues?: (h: string[]) => Promise<{ model?: string; platform?: string; platformVersion?: string; fullVersionList?: { brand: string; version: string }[] }> };
+    (navigator as Navigator & { userAgentData?: UAData }).userAgentData
+      ?.getHighEntropyValues?.(['model', 'platformVersion', 'fullVersionList'])
+      .then((v) => {
+        device.current = deviceLine(v);
+      })
+      .catch(() => {});
+  }, []);
+
+  // An error anywhere in the page while a session runs is kept with it: a session can break inside a handler with
+  // nothing on the screen (on a browser older than the app expects, for one), and the saved events were silent on it.
+  useEffect(() => {
+    const keep = (what: string) => {
+      if (!startedAt.current || ++errors.current > 20) return;
+      events.current.push(`${Math.round((Date.now() - startedAt.current) / 1000)}s error: ${what.slice(0, 300)}`);
+    };
+    const onError = (e: ErrorEvent) => void (e.message && keep(`${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})`));
+    const onReject = (e: PromiseRejectionEvent) => keep('rejection: ' + String((e.reason as Error)?.message ?? e.reason));
+    window.addEventListener('error', onError);
+    window.addEventListener('unhandledrejection', onReject);
+    return () => {
+      window.removeEventListener('error', onError);
+      window.removeEventListener('unhandledrejection', onReject);
+    };
+  }, []);
 
   // a page left open across a deploy runs old code (update.ts): shown again with no session, it reloads onto a newer
   // build (checked once a minute at most; it was only after 5 min away, and a page he came back to sooner, or never
@@ -264,7 +306,6 @@ export const App: React.FC = () => {
   // the mode on the screen: its title, address and manifest (what «Install app» installs); the mushaf's data, once
   useEffect(() => {
     modeRef.current = mushafMode ? 'mushaf' : undefined;
-    document.title = mushafMode ? MUSHAF_TITLE : TITLE;
     setManifest(accessKey, mushafMode);
     const path = mushafMode ? '/mushaf' : '/';
     if (location.pathname !== path) window.history.replaceState(null, '', path + location.search + location.hash);
@@ -275,6 +316,11 @@ export const App: React.FC = () => {
       .catch(() => setNote('تعذّر تحميل بيانات المصحف'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mushafMode]);
+  // The tab's title: the mode, and «انقطع الاتصال» while the teacher does not hear him. A tab in the background shows
+  // nothing else, and he may be reciting with it there (11-10 12:41: ten minutes, the laptop's tab hidden).
+  useEffect(() => {
+    document.title = (state === 'lost' ? 'انقطع الاتصال · ' : '') + (mushafMode ? MUSHAF_TITLE : TITLE);
+  }, [state, mushafMode]);
   const pageOf = useMemo(() => (layout ? pageIndex(layout) : null), [layout]);
   const wordsOn = useMemo(() => (layout ? pageWords(layout) : null), [layout]);
   // switched to the page mid-session: it opens where he is
@@ -339,7 +385,7 @@ export const App: React.FC = () => {
       .catch(() => {});
   }, [accessKey]);
 
-  const active = state === 'connecting' || state === 'listening' || state === 'reconnecting';
+  const active = state === 'connecting' || state === 'listening' || state === 'reconnecting' || state === 'lost';
 
   useEffect(() => {
     if (!active) return;
@@ -567,18 +613,23 @@ export const App: React.FC = () => {
     setFresh(new Set());
     setTeacherNow(null);
     let s: RecitationSession | null = null;
+    // (the session's clock and events start before anything that can fail: a start that fails is kept with why)
+    where.current = [];
+    const log: string[] = (events.current = []);
+    errors.current = 0;
+    const at = (startedAt.current = Date.now());
+    const onEvent = (what: string) => {
+      log.push(`${Math.round((Date.now() - at) / 1000)}s ${what}`);
+      if (log.length > 20000) log.splice(0, 1000);
+    };
+    if (BUILD) onEvent(`build ${BUILD}`);
+    onEvent(`env ${envLine(accessKey, geminiKey, isGuest(accessKey))}`);
+    if (device.current) onEvent(`device ${device.current}`);
     try {
+      const lacks = unsupported();
+      if (lacks) throw new Error(lacks);
       const mushaf = await switchRiwaya(riwaya);
-      where.current = [];
-      events.current = [];
       exam.current = { key: '', queue: [], n: 0 };
-      const at = (startedAt.current = Date.now());
-      const onEvent = (what: string) => {
-        const t = Math.round((Date.now() - startedAt.current) / 1000);
-        events.current.push(`${t}s ${what}`);
-        if (events.current.length > 20000) events.current.splice(0, 1000);
-      };
-      if (BUILD) onEvent(`build ${BUILD}`);
       const record = accessKey && !isGuest(accessKey) ? (stream: MediaStream) => recordMic(stream, at, accessKey, onEvent) : undefined;
       // mushaf mode: he recites from the page shown; the last session's place only if it is on it
       const back = lastPlace();
@@ -597,7 +648,9 @@ export const App: React.FC = () => {
           onState: (st, detail) => {
             if (session.current !== s) return; // replaced by a newer start(), or already stopped
             if (st === 'closed' && detail) {
-              // the session ended itself (idle, quota, connection): save it like «إنهاء»
+              // the session ended itself (idle, quota, connection): save it like «إنهاء», with why (11-10 12:41 ended
+              // with no event saying so)
+              onEvent('ended: ' + detail);
               setNote(detail);
               stop();
               return;
@@ -637,12 +690,17 @@ export const App: React.FC = () => {
       await s.start();
     } catch (err) {
       // only this call's session: a newer start() may own session.current, or «إنهاء» already ended this one
-      const mine = session.current === s;
+      const mine = session.current === s && startedAt.current === at;
       s?.stop();
       if (!mine) return;
       session.current = null;
       setState('idle');
       const msg = err instanceof Error ? err.message : String(err);
+      // A start that failed is kept with what it logged, on the owner's server: a session on an old phone left no trace
+      // at all on 2026-11-10, and whatever stopped it was only ever on that screen.
+      onEvent(`start failed: ${msg.slice(0, 300)}`);
+      save(running(), [], true);
+      startedAt.current = 0;
       if (auto) setNote('');
       else setNote(/Permission|NotAllowed/i.test(msg) ? 'اسمح للتطبيق باستعمال الميكروفون ثم أعد المحاولة' : msg);
     }
@@ -664,15 +722,17 @@ export const App: React.FC = () => {
   /** Saves the session so far under its start time: each save replaces the one before, on this phone and the server. */
   function save(run: Run, rows: Line[], final = false) {
     const kept = rows.filter((l) => l.text.trim()).map(({ who, text, m, words }) => ({ who, text, ...(m && { m }), ...(words && { words }) }));
-    if (!run.at || !kept.length) return;
-    const sig = `${run.at}|${kept.length}|${kept[kept.length - 1].text.length}|${run.events.length}|${run.where.length}|${run.riwaya}`;
+    if (!run.at || !worthSaving(kept.length, run.events, !!accessKey, Date.now() - run.at)) return;
+    const sig = `${run.at}|${kept.length}|${kept.length ? kept[kept.length - 1].text.length : 0}|${run.events.length}|${run.where.length}|${run.riwaya}`;
     if (sig === savedSig.current && !final) return; // the last save is sent anyway: one before it may yet fail
     savedSig.current = sig;
     const session: Past = { at: run.at, end: Date.now(), riwaya: run.riwaya, where: run.where, lines: kept, events: run.events };
-    // the phone keeps a short copy (no events) for past_sessions and the list
-    const next = [{ ...session, lines: kept.slice(-KEPT_LINES), events: undefined }, ...loadHistory().filter((p) => p.at !== run.at)].slice(0, 30);
-    store.set(HISTORY_KEY, JSON.stringify(next));
-    setHistory(next);
+    if (kept.length) {
+      // the phone keeps a short copy (no events) for past_sessions and the list; a session with no line is not in it
+      const next = [{ ...session, lines: kept.slice(-KEPT_LINES), events: undefined }, ...loadHistory().filter((p) => p.at !== run.at)].slice(0, 30);
+      store.set(HISTORY_KEY, JSON.stringify(next));
+      setHistory(next);
+    }
     // the whole session to the server (owner only: a reciter with their own key keeps them on this device).
     // Gzipped (the transcript and events shrink several times over), so that even a long session fits a keepalive
     // request, the kind that outlives the page when the app is swiped away; a bigger one goes as a plain request, and
@@ -682,7 +742,7 @@ export const App: React.FC = () => {
     const failed = () => {
       if (savedSig.current === sig) savedSig.current = ''; // try again at the next save
     };
-    gzipped(JSON.stringify({ ...session, ua: navigator.userAgent, ...(modeRef.current && { mode: modeRef.current }) }))
+    gzipped(JSON.stringify({ ...session, ua: navigator.userAgent, ...(device.current && { device: device.current }), ...(modeRef.current && { mode: modeRef.current }) }))
       .then(({ body, type }) =>
         fetch('/api/sessions', {
           method: 'POST',
@@ -691,7 +751,15 @@ export const App: React.FC = () => {
           keepalive: body.size < KEEPALIVE_MAX,
         }),
       )
-      .then((r) => r.ok || failed(), failed);
+      .then((r) => {
+        // the key kept on this device is not (or no longer) the server's: nothing of this session is saved there, and
+        // nothing said so (such a session runs on a Gemini key kept beside it)
+        if (r.status === 401 && !refused.current) {
+          refused.current = true;
+          setNote(REFUSED_NOTE);
+        }
+        return r.ok || failed();
+      }, failed);
   }
 
   function stop() {
@@ -718,8 +786,13 @@ export const App: React.FC = () => {
   const status =
     state === 'connecting' ? 'جارٍ الاتصال…'
     : state === 'reconnecting' ? 'لحظة، أستأنف الجلسة…'
+    : state === 'lost' ? LOST_STATUS
     : state === 'listening' ? (mushaf ? `يُتلى: ${mushaf} — المس للإيقاف` : link === 'stalled' ? 'الشبكة بطيئة، صوتك لم يصل بعد' : speaking ? 'الشيخ يتكلّم' : praying ? 'معك في صلاتك' : link === 'unheard' ? 'لا تصلني كلماتك: قرّب الهاتف أو ارفع صوتك' : verdict === 'doubt' ? 'كلمة لم أتابعها في المصحف' : link === 'sending' ? 'صوتك يصلني' : 'أستمع إليك')
     : 'اضغط وتكلّم';
+
+  // while the connection is lost the screen says so in full (the status line is one short line, cut on the mushaf screen)
+  const shownNote = state === 'lost' ? LOST_NOTE : note;
+  const busy = state === 'connecting' || state === 'reconnecting' || state === 'lost';
 
   if (mushafMode) {
     const marks: MushafMarks = { on: written, fresh, missed, miss, play: playWord };
@@ -734,9 +807,10 @@ export const App: React.FC = () => {
         marks={marks}
         status={status}
         position={position}
-        note={note}
+        note={shownNote}
         active={active}
-        busy={state === 'connecting' || state === 'reconnecting'}
+        busy={busy}
+        lost={state === 'lost'}
         speaking={speaking || !!mushaf}
         link={state === 'listening' ? link : 'quiet'}
         heard={heard}
@@ -754,6 +828,7 @@ export const App: React.FC = () => {
         needsKey={!accessKey && !geminiKey}
         history={history}
         geminiKey={geminiKey}
+        localOnly={geminiKey && !accessKey ? LOCAL_ONLY : ''}
         onKey={() => setShowKey(true)}
         sheets={
           showKey && (
@@ -798,7 +873,7 @@ export const App: React.FC = () => {
       <main className={`stage ${lines.length || card ? 'has-content' : ''}`}>
         <button
           ref={orb}
-          className={`orb ${active ? 'on' : ''} ${speaking || mushaf ? 'speaking' : ''} ${state === 'connecting' || state === 'reconnecting' ? 'busy' : ''} ${state === 'listening' && verdict ? verdict : ''} ${state === 'listening' && link !== 'quiet' ? link : ''}`}
+          className={`orb ${active ? 'on' : ''} ${speaking || mushaf ? 'speaking' : ''} ${busy ? 'busy' : ''} ${state === 'lost' ? 'lost' : ''} ${state === 'listening' && verdict ? verdict : ''} ${state === 'listening' && link !== 'quiet' ? link : ''}`}
           onClick={mushaf ? () => session.current?.stopMushaf(true) : active ? stop : () => start()}
           aria-label={mushaf ? 'إيقاف التلاوة' : active ? 'إنهاء الجلسة' : 'ابدأ'}
         >
@@ -806,14 +881,14 @@ export const App: React.FC = () => {
           {heard > 0 && <span key={heard} className="ripple" aria-hidden="true" />}
           <span className="dot" aria-hidden="true" />
         </button>
-        <p className="status">{status}</p>
+        <p className={`status ${state === 'lost' ? 'lost' : ''}`}>{status}</p>
         {(position || (praying && active)) && (
           <p className="where">
             {praying && active && <span className="prayer">في الصلاة</span>}
             {position}
           </p>
         )}
-        {note && <p className="note">{note}</p>}
+        {shownNote && <p className="note" role={state === 'lost' ? 'alert' : undefined}>{shownNote}</p>}
 
         {card && (
           <button className="card" onClick={() => setCard(null)} aria-label="إخفاء">
@@ -854,6 +929,7 @@ export const App: React.FC = () => {
                 <button className="link" onClick={() => setShowHistory(true)}>الجلسات السابقة ({history.length})</button>
               )}
               {geminiKey && <button className="link" onClick={() => setShowKey(true)}>مفتاح Gemini</button>}
+              {geminiKey && !accessKey && <p className="faint">{LOCAL_ONLY}</p>}
             </div>
           )
         )}
@@ -873,8 +949,8 @@ export const App: React.FC = () => {
       )}
 
       {praying && active && veil && (
-        <button className="veil" onClick={() => setVeil(false)} aria-label="إظهار الشاشة">
-          <span>في الصلاة</span>
+        <button className={`veil ${state === 'lost' ? 'lost' : ''}`} onClick={() => setVeil(false)} aria-label="إظهار الشاشة">
+          <span>{state === 'lost' ? 'في الصلاة · انقطع الاتصال' : 'في الصلاة'}</span>
         </button>
       )}
 

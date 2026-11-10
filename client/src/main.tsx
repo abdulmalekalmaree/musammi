@@ -1,22 +1,30 @@
+import './polyfills';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';
 import './index.css';
 
 // Unregister all service workers and wipe stale caches completely
+// (a browser that refuses them — private mode — rejects: nothing to wipe, and no unhandled rejection)
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.getRegistrations().then((registrations) => {
-    for (const reg of registrations) {
-      reg.unregister();
-    }
-  });
+  navigator.serviceWorker
+    .getRegistrations()
+    .then((registrations) => {
+      for (const reg of registrations) {
+        reg.unregister();
+      }
+    })
+    .catch(() => {});
 }
 if ('caches' in window) {
-  caches.keys().then((keys) => {
-    for (const key of keys) {
-      caches.delete(key);
-    }
-  });
+  caches
+    .keys()
+    .then((keys) => {
+      for (const key of keys) {
+        caches.delete(key);
+      }
+    })
+    .catch(() => {});
 }
 
 // Error boundary & fallback display for diagnostics
@@ -30,6 +38,8 @@ class RootErrorBoundary extends React.Component<{ children: React.ReactNode }, {
   }
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     console.error('App Crash:', error, errorInfo);
+    // the owner's server is told (index.html's boot guard; it stays silent once the app has been up)
+    (window as { musammiTell?: (what: string) => void }).musammiTell?.('render: ' + (error?.message || String(error)));
   }
   render() {
     if (this.state.hasError) {
@@ -54,3 +64,6 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <App />
   </RootErrorBoundary>
 );
+// the app's scripts ran: from here on index.html's boot guard is silent (a session's errors go to its own events).
+// After the first paint, so that a crash of the first render (the error boundary's) is still told.
+setTimeout(() => ((window as { musammiUp?: boolean }).musammiUp = true), 3000);

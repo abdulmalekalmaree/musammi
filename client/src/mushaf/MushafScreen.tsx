@@ -22,6 +22,7 @@ interface Props {
   note: string;
   active: boolean;
   busy: boolean;
+  lost: boolean; // the connection is lost and not back yet: the teacher does not hear him
   speaking: boolean;
   link: VoiceLink;
   heard: number;
@@ -39,6 +40,7 @@ interface Props {
   needsKey: boolean;
   history: unknown[];
   geminiKey: string | null;
+  localOnly: string; // with a Gemini key alone: where the sessions are kept (this phone only)
   onKey: () => void;
   sheets: React.ReactNode;
   renderHistory: (onClose: () => void) => React.ReactNode;
@@ -64,7 +66,7 @@ export const MushafScreen: React.FC<Props> = (p) => {
     <div className="app mapp">
       <header className="mtop">
         <span className="mbrand">المُسَمِّع · وضع المصحف</span>
-        <span className={`mstatus ${p.active ? 'on' : ''}`}>
+        <span className={`mstatus ${p.active ? 'on' : ''} ${p.lost ? 'lost' : ''}`}>
           {p.praying && <span className="prayer">في الصلاة</span>}
           {p.active ? p.status : p.position || 'ورش عن نافع'}
         </span>
@@ -83,7 +85,7 @@ export const MushafScreen: React.FC<Props> = (p) => {
           </button>
         )}
         {said && <p className="msaid" aria-live="polite">{said}</p>}
-        {p.note && p.layout && <p className="note mnote">{p.note}</p>}
+        {p.note && p.layout && <p className="note mnote" role={p.lost ? 'alert' : undefined}>{p.note}</p>}
       </main>
 
       {p.needsKey && !p.active && (
@@ -100,7 +102,7 @@ export const MushafScreen: React.FC<Props> = (p) => {
         </button>
         <button
           ref={p.orbRef}
-          className={`orb morb ${p.active ? 'on' : ''} ${p.speaking ? 'speaking' : ''} ${p.busy ? 'busy' : ''} ${p.verdict} ${p.link !== 'quiet' ? p.link : ''}`}
+          className={`orb morb ${p.active ? 'on' : ''} ${p.speaking ? 'speaking' : ''} ${p.busy ? 'busy' : ''} ${p.lost ? 'lost' : ''} ${p.verdict} ${p.link !== 'quiet' ? p.link : ''}`}
           onClick={p.onOrb}
           aria-label={p.orbLabel}
         >
@@ -118,8 +120,8 @@ export const MushafScreen: React.FC<Props> = (p) => {
       </footer>
 
       {p.praying && p.veil && (
-        <button className="veil" onClick={p.onVeil} aria-label="إظهار الشاشة">
-          <span>في الصلاة</span>
+        <button className={`veil ${p.lost ? 'lost' : ''}`} onClick={p.onVeil} aria-label="إظهار الشاشة">
+          <span>{p.lost ? 'في الصلاة · انقطع الاتصال' : 'في الصلاة'}</span>
         </button>
       )}
 
@@ -136,6 +138,7 @@ export const MushafScreen: React.FC<Props> = (p) => {
             <p className="faint">وبصوتك: «أخفِ الكتابة»، و«شغّل ما قلت» إن اعترضتَ على «أعِد»، و«راجع الجلسة»، و«ارجع إلى الكلام» لشاشة المُسَمِّع.</p>
             {p.history.length > 0 && <button className="link" onClick={() => setSheet('history')}>الجلسات السابقة ({p.history.length})</button>}
             <button className="link" onClick={() => { setSheet(null); p.onKey(); }}>{p.geminiKey ? 'مفتاح Gemini' : 'أدخل مفتاح Gemini'}</button>
+            {p.localOnly && <p className="faint">{p.localOnly}</p>}
             <a className="link" href="/guide">دليل البدء</a>
             <button className="link" onClick={() => { setSheet(null); p.onTalk(); }}>شاشة الكلام (المُسَمِّع بروايته الثماني)</button>
           </div>
