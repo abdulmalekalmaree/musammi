@@ -233,6 +233,15 @@ const tick = (ms: number) => (now += ms);
   }
 }
 
+// 5b. On the page the talk screen's tools are still declared until the new context: tafsir and set_riwaya are refused there
+{
+  const { s, tool } = session('mushaf');
+  let r = await tool('set_riwaya', { riwaya: 'hafs' });
+  check('on the page set_riwaya is refused (Warsh only)', /بورش وحدها/.test(r.error ?? '') && s.deps.mushaf.key === 'warsh', r);
+  r = await tool('tafsir', { surah: 25, ayah: 17 });
+  check('…and tafsir', /لا تفسير/.test(r.error ?? ''), r);
+}
+
 // 6. «في أي آية بقيت؟» answered from memory: muted, and the app sends the past sessions; with the tool called it plays
 {
   const { s, hear, reply, sent, muted, teacher, events } = session();

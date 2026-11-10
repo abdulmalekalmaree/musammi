@@ -2348,7 +2348,10 @@ export class RecitationSession {
       }
       try {
         const m = this.deps.mushaf;
-        if (c.name === 'session_review') {
+        // the talk screen's tools are still declared on the page until the handover's new context (a resumed one keeps them)
+        if (this.onPage && (c.name === 'tafsir' || c.name === 'set_riwaya')) {
+          response = { error: c.name === 'tafsir' ? 'لا تفسير في وضع المصحف' : 'وضع المصحف بورش وحدها؛ الروايات الأخرى في شاشة الكلام («ارجع إلى الكلام»)' };
+        } else if (c.name === 'session_review') {
           this.ev.onEvent(`session review: ${this.runs.length} runs, ${this.redos.length} «أعد»`);
           response = { result: this.sessionReview() };
         } else if (c.name === 'play_reciter') {
