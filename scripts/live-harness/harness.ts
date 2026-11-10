@@ -11,10 +11,16 @@
 // SAMPLE (written by tools/make_samples.py): { id, wav, app_riwaya, start: {kind: resume|cold|page|announce, s, a, w},
 //   mode?: 'mushaf', lead_s?, tail_s? } — the ground truth stays in the sample file for the analysis.
 // One Live connection per key at a time (the free tier): never run two harnesses on one key.
+// EAR=on: the second ear (client/src/live/ear.ts) on the live transcription model, with the app's own token setup
+// (mintEarToken), on the same key unless EARKEY names another key file (probe 2026-11-10: one free-tier key held the
+// teacher's session and two transcription sessions at once). Every stretch's second reading is logged (`ear` lines: the
+// cut's number, the ms from the cut to its words, the words). EAR=observe: it listens and its verdicts are logged
+// (`earWould`), but no «أعِد» is dropped for it, so the run stays comparable with one that has no ear.
 import { readFileSync, appendFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { RecitationSession } from '../../client/src/live/session';
-import { mintToken } from '../../client/src/live/token';
+import { mintEarToken, mintToken } from '../../client/src/live/token';
+import { LiveEar } from '../../client/src/live/ear';
 import { normalizeTranscript } from '../../client/src/utils/arabic';
 import { riwayaOf, type RiwayaKey } from '../../client/src/live/riwayat';
 
@@ -190,7 +196,30 @@ const deps: any = {
   resume: st.kind === 'resume' ? { riwaya: mushaf.key, s: st.s, a: st.a, w: st.w ?? 0, ago: st.ago ?? 1 } : undefined,
   mode: sample.mode,
 };
+if (process.env.EAR) {
+  const earKey = process.env.EARKEY ? readFileSync(process.env.EARKEY.replace(/^~/, process.env.HOME!), 'utf8').trim() : key;
+  const real = new LiveEar(() => mintEarToken(earKey), (w) => out({ k: 'ev', w }));
+  let n = 0;
+  deps.ear = {
+    feed: (d: string | null, v?: boolean) => real.feed(d, v),
+    warm: () => real.warm(),
+    rest: () => real.rest(),
+    close: () => real.close(),
+    cut: () => {
+      const i = ++n, t0 = Date.now();
+      return real.cut().then((h) => (out({ k: 'ear', i, ms: Date.now() - t0, text: h ? h.text : null, n: h?.stretches }), h));
+    },
+  };
+}
 const s: any = new RecitationSession(deps, ev);
+if (process.env.EAR === 'observe') {
+  const earMute = s.earMute.bind(s);
+  s.earMute = () => {
+    const why = earMute();
+    if (why) out({ k: 'earWould', why });
+    return '';
+  };
+}
 s.outCtx = new FakeCtx();
 s.stopped = false;
 s.lastActiveAt = Date.now();

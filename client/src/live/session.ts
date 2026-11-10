@@ -31,6 +31,7 @@ import { frameLevel, holdsStopWord, StopListener } from './stopword';
 import { asked, askedRange, type Played } from './requests';
 import { similarAyah } from './similar';
 import { bestHits, findPhrase } from './phrase';
+import { secondOpinion, type Ear, type Heard, type Opinion } from './ear';
 
 /** The mushaf of one riwaya, as the session needs it. */
 export interface MushafData {
@@ -107,6 +108,8 @@ export interface SessionDeps {
   record?: (stream: MediaStream) => () => void; // keeps the session's audio (recorder.ts, the owner only); returns its stop
   // 'mushaf': the page is on the screen and can be shown at any time, so there is never a fath (user, 2026-11-03)
   mode?: 'mushaf';
+  // the second ear (ear.ts): hears the audio a «أعِد» is about once more before it is played; none: every «أعِد» plays at once
+  ear?: Ear;
 }
 
 /** Where the reciter is: the ayah, and how many of its words he has recited. */
@@ -264,6 +267,12 @@ const ASKED_MS = 12000; // a tool's answer or an app note may be answered a gene
 // model's addition after it (the reason, the right words) is never heard: «أعد» stays bare (user 2026-11-06).
 const WORDS = { aad: { file: 'aad', text: 'أعِد' }, subhan: { file: 'subhan', text: 'سبحان الله' } } as const;
 type Word = keyof typeof WORDS;
+// The second ear (ear.ts; user 2026-11-10: a second opinion on the audio before «أعِد», with care for the speed of the
+// correction). It hears every stretch as the teacher does and its words are back ~0.2 s after the cut, before the
+// teacher's reply, so a «أعِد» is judged on them at once. Only when the last stretch's words are not in yet does the
+// «أعِد» wait, this long at most, then it plays as the teacher said.
+const EAR_WAIT_MS = 500;
+const EAR_YIELD_BYTES = 45_000; // ~1 s of audio waiting in the teacher's socket: the ear's copy is not sent
 const REDO_REPLAY_MS = 120_000; // «شغّل ما قلت» after talk about a «أعد»: the recitation it was about, this long after
 const ECHO_AFTER_S = 5; // his transcript comes when the stretch closes, so its reply can start this long after the audio ended
 // ...and later still for a long answer: 11 s on 2026-11-07 15:52 (90 s: a 5 s answer; 107 s: its echo as his line,
@@ -413,7 +422,10 @@ export class RecitationSession {
   private judgedTo: ReturnType<PositionTracker['mark']> | null = null; // the tracker when the model's last «أعد» ended
   // the last cuts: the tracker at each (the stretch's words come back after it), when it fell, when its stretch began
   // and what came back of it (for the why-answer); of: the range the mark was taken in
-  private cuts: { m: ReturnType<PositionTracker['mark']>; at: number; began: number; of: Ayah[]; said: string }[] = [];
+  // ear: what the second ear heard when the stretch ended (undefined: not in yet; null: it cannot tell)
+  private cuts: { m: ReturnType<PositionTracker['mark']>; at: number; began: number; of: Ayah[]; said: string; ear?: { heard?: Heard | null } }[] = [];
+  // a «أعِد» waiting for the second ear's words of the last stretch (EAR_WAIT_MS): the generation's end is kept until then
+  private earWait: { timer: ReturnType<typeof setTimeout>; ended: unknown[] } | null = null;
   private stretchBegan = 0; // his first voiced frame since the last cut
   private redoPlayedAt = 0; // when the last «أعد» was played (not muted)
   private whyTold = false; // the facts of the last «أعد» were sent for the stretch being heard
@@ -617,6 +629,7 @@ export class RecitationSession {
     // he goes on reciting: the first stretch is cut at his breath like the rest, not as talk (11-09 campaign: 20–27 s
     // first stretches after every resume, the first «أعد» or written word that late; 11-08 23:02 28 s)
     this.reciting = true;
+    this.deps.ear?.warm?.();
     // w = 0: he stopped at the end of the ayah before
     this.lastRead = r.read ? { s: at.s, ...r.read } : { s: at.s, from: r.w ? at.a : prev.a, to: r.w ? at.a : prev.a };
     const name = m.surahs.find((x) => x.no === at.s)?.name_ar ?? '';
@@ -671,6 +684,8 @@ export class RecitationSession {
     this.ws = null;
     this.stopPlayback();
     this.fath.stop();
+    this.earDrop();
+    this.deps.ear?.close();
     this.stopRecording?.();
     this.stopRecording = null;
     this.stream?.getTracks().forEach((t) => t.stop());
@@ -938,6 +953,7 @@ export class RecitationSession {
     this.voiced = this.muted = this.genHadAudio = false;
     this.pending = [];
     this.fathPending = this.afterTool = this.toolPending = false;
+    this.earDrop();
     this.lastCall = { key: '', at: 0 }; // a call on the next connection is never a repeat of one made on this
     this.stretchMark = this.lastCut = this.stretchFrom = this.judgedTo = null;
     this.cuts = [];
@@ -1147,6 +1163,7 @@ export class RecitationSession {
       this.teacher = '';
       this.voiced = this.muted = this.genHadAudio = this.fathPending = this.afterTool = false;
       this.pending = [];
+      this.earDrop();
       this.finishYou();
       this.closing = true;
       this.handOver(true);
@@ -1159,6 +1176,9 @@ export class RecitationSession {
     if (this.fathClip) return; // the recorded fath plays: its sound must not come back as recitation
     if (this.myVoice) return; // his own recording plays: it must not come back as recitation
 
+    // the second ear hears what the teacher hears, held or sent, in the same stretches; not while the teacher's own link
+    // is behind (its audio comes first)
+    this.deps.ear?.feed(this.ready && (this.ws?.bufferedAmount ?? 0) > EAR_YIELD_BYTES ? null : data, this.seg.speaking && !deaf);
     if (!this.ready || this.closing) {
       this.held.push(data);
       if (this.held.length > HELD_FRAMES) this.held.shift();
@@ -1184,6 +1204,7 @@ export class RecitationSession {
       this.lastCut = this.tracker.mark();
       this.tracker.cut(); // the words that come back now are this stretch's: placed together, not with the one before
       this.cuts = [...this.cuts.slice(-9), { m: this.lastCut, at: now, began: this.stretchBegan || now, of: this.tracker.ayat, said: '' }];
+      this.earCut();
       this.stretchBegan = 0;
       this.ev.onEvent(`cut lvl=${this.seg.level.toFixed(3)}`);
       this.lastCutPos = this.tapePos;
@@ -1296,9 +1317,10 @@ export class RecitationSession {
     // ...nor an invitation in answer to a mere «طيب» / «نعم» / «خلاص»: he asked for nothing and is about to go on
     // (11-09 22:52 and its replay: «تفضّل، أسمعك» over the first words of his recitation; user: no invitation unasked)
     if (!redo && isInvite(norm) && onlyNod(this.heardText)) return 'unasked invite';
-    if (this.praying) return redo ? (this.stretchWasRight() ? 'breath' : '') : this.noFath || !this.tracker.isNear(first) ? 'not a fath' : '';
+    if (this.praying) return redo ? (this.stretchWasRight() ? 'breath' : this.earMute()) : this.noFath || !this.tracker.isNear(first) ? 'not a fath' : '';
+    // (the second ear last: what the first transcript can vouch for needs no second reading)
     if (redo)
-      return this.breathNotSlip() ? 'breath' : this.followedNotSlip() ? 'followed' : this.guardFrom() && this.tracker.shortRight(this.guardFrom()!) ? 'short' : this.talkedLast ? 'talk' : this.rereadRight() || this.sameBreath();
+      return this.breathNotSlip() ? 'breath' : this.followedNotSlip() ? 'followed' : this.guardFrom() && this.tracker.shortRight(this.guardFrom()!) ? 'short' : this.talkedLast ? 'talk' : this.rereadRight() || this.sameBreath() || this.earMute();
     // mushaf words at his place, unasked, while he recites: a fath he did not ask for (user 2026-11-06)
     // a lesson's step he is repeating: nothing but «أعد» while he recites (it said «أحسن» and recited «أحسنُ عملاً وهو العزيز
     // الغفور» over him; the quoting check below needs 3 words, and the first streamed word decides)
@@ -1416,6 +1438,75 @@ export class RecitationSession {
     const last = this.cuts.at(-1);
     const t = this.redoPlayedAt;
     return t && last && Date.now() - t < 8000 && last.began < t + 600 && last.at < t + 4000 ? 'same breath' : '';
+  }
+
+  // ── the second ear (ear.ts) ──
+  /** The stretch was cut: what the second ear heard is asked for and kept with the cut. */
+  private earCut() {
+    const ear = this.deps.ear;
+    const c = this.cuts.at(-1);
+    if (!ear || !c) return;
+    const hear: { heard?: Heard | null } = {};
+    c.ear = hear;
+    const got = (heard: Heard | null) => {
+      hear.heard = heard;
+      if (this.earWait && this.cuts.at(-1) === c) this.earDecide(); // the «أعِد» was waiting for these words
+    };
+    ear.cut().then(got, () => got(null));
+  }
+
+  /** The second ear's reading of what a «أعِد» now is about, against the mushaf from his place when that audio began.
+   *  It heard the last stretch, with the one before it as one when it could; the stretches the guards judge (guardFrom)
+   *  must all be in what it heard. 'wait': its words are not in yet; null: no second reading (no ear, audio it did not
+   *  get, a «أعِد» that may be about a stretch it did not hear). */
+  private earOpinion(): (Opinion & { heard: string }) | 'wait' | null {
+    const g = this.guardFrom();
+    const t = this.tracker;
+    if (!this.deps.ear || !g) return null;
+    const mine = this.cuts.filter((c) => c.of === t.ayat);
+    const e = mine.at(-1)?.ear;
+    if (!e || e.heard === null) return null;
+    if (e.heard === undefined) return 'wait';
+    let j = mine.findIndex((c) => c.m === g);
+    if (j < 0) j = mine.findIndex((c) => c.m.trail >= g.trail);
+    const from = mine.length - e.heard.stretches;
+    if (j < 0 || from < 0 || j < from) return null;
+    const win = mine.slice(from);
+    const first = t.heardSince(win[0].m, win.slice(1).map((c) => c.m.trail));
+    return { ...secondOpinion(t.ayat, this.deps.mushaf.diffs, win[0].m.at, e.heard.text, first), heard: e.heard.text };
+  }
+
+  /** The second ear read those stretches right: the «أعِد» is not played (the reason). '' when it did not, or cannot
+   *  tell: the «أعِد» is the teacher's to say. What it heard is kept with the session either way. */
+  private earMute(): string {
+    const o = this.earOpinion();
+    if (!o || o === 'wait') return '';
+    this.ev.onEvent(`second ear: «${o.heard.slice(-90)}» ${o.right ? o.why : 'not right (' + o.why + ')'}`);
+    return o.right ? `second ear: ${o.why}` : '';
+  }
+
+  /** The turn a «أعِد» was waiting in is gone (the connection dropped, a forced handover): so is the wait. */
+  private earDrop() {
+    if (this.earWait) clearTimeout(this.earWait.timer);
+    this.earWait = null;
+  }
+
+  /** The «أعِد» waited for the second ear (its words of the last stretch came, or EAR_WAIT_MS passed): dropped or
+   *  played now, and the generation's end, kept meanwhile, is taken up. */
+  private earDecide() {
+    const w = this.earWait;
+    if (!w) return;
+    clearTimeout(w.timer);
+    this.earWait = null;
+    const redo = this.redoWord(normalizeTranscript(cleanSpoken(this.teacher)));
+    if (redo && this.earOpinion() === 'wait') this.ev.onEvent('second ear: no words in time');
+    const why = redo ? this.earMute() : '';
+    if (why) {
+      this.mutedWhy = why;
+      this.muted = true;
+      this.pending = [];
+    } else if (!this.voiced && !this.muted && cleanSpoken(this.teacher)) this.voice(redo);
+    for (const m of w.ended) this.handle(m);
   }
 
   /** A «أعد» was played: the word he must go back to is where the stretches it judges left the text (tracker.since),
@@ -1770,6 +1861,7 @@ export class RecitationSession {
           this.prefetchFath();
           this.lastRecitedAt = Date.now();
           this.reciting = true;
+          this.deps.ear?.warm?.(); // (the second ear listens from his first followed words on)
           if (this.praying) this.remember(ayahWords);
           this.extendReference();
         } else {
@@ -1856,7 +1948,7 @@ export class RecitationSession {
       const norm = normalizeTranscript(cleanSpoken(this.teacher));
       const first = norm.split(' ')[0];
       const redo = this.redoWord(norm);
-      if (!this.voiced && !this.muted && first) {
+      if (!this.voiced && !this.muted && !this.earWait && first) {
         const why = this.whyMute(norm, first, redo);
         if (why) {
           if (why === 'echo') this.ev.onEvent('echo: ' + this.heardText.trim());
@@ -1869,9 +1961,18 @@ export class RecitationSession {
       // the mushaf's words at his place may be the start of an unasked fath: held until three words tell (whyMute
       // judges a quote on three; on the first one it let «…ربهم وأولئك…» and «أن لهم أجراً حسناً» play, 11-09 campaign)
       const held = !this.voiced && !this.muted && !redo && this.mayQuote(norm);
-      if (!this.voiced && !this.muted && !held && cleanSpoken(this.teacher)) this.voice(redo);
+      if (!this.voiced && !this.muted && !held && !this.earWait && cleanSpoken(this.teacher)) {
+        // no guard vouches for the stretch and the second ear's words of it are a moment away: the «أعِد» waits for them
+        if (redo && this.earOpinion() === 'wait') this.earWait = { timer: setTimeout(() => this.earDecide(), EAR_WAIT_MS), ended: [] };
+        else this.voice(redo);
+      }
     }
     if (sc.generationComplete || sc.turnComplete) {
+      if (this.earWait) {
+        // taken up when the «أعِد» is decided (earDecide): the turn stays closed meanwhile, the mic held as between stretches
+        this.earWait.ended.push({ serverContent: { generationComplete: sc.generationComplete, turnComplete: sc.turnComplete } });
+        return;
+      }
       this.answered = true;
       const said = cleanSpoken(this.teacher);
       if (!this.voiced && !this.muted && said) {
@@ -2224,6 +2325,7 @@ export class RecitationSession {
     this.tracker.setRange(range, false, m.diffs);
     this.unplaced = [];
     this.reciting = true;
+    this.deps.ear?.warm?.();
     this.current = { s: at.s, a: at.a };
     const name = m.surahs.find((x) => x.no === at.s)?.name_ar ?? '';
     this.ev.onPosition(`سورة ${name} · الصفحة ${page}`);
@@ -2534,6 +2636,7 @@ export class RecitationSession {
             this.tracker.setRange(range, false, m.diffs);
             this.refUntil = range.length - 1;
             this.reciting = true;
+            this.deps.ear?.warm?.();
             this.current = { s: range[0].s, a: range[0].a };
             const name = m.surahs.find((x) => x.no === range[0].s)?.name_ar ?? '';
             this.ev.onPosition(`سورة ${name} · من الآية ${range[0].a}`);

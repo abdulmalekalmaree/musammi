@@ -55,6 +55,16 @@ export async function listenTokenWithOwnKey(apiKey: string) {
   }
 }
 
+/** The token of the second ear's connection (live/ear.ts). */
+export async function earTokenWithOwnKey(apiKey: string) {
+  const { mintEarToken } = await import('../live/token');
+  try {
+    return await mintEarToken(apiKey);
+  } catch (e) {
+    throw new Error(why(e));
+  }
+}
+
 /** Checks a pasted key by minting a token with it (free: no Live session is opened). null = the key works. */
 export async function checkGeminiKey(apiKey: string): Promise<string | null> {
   try {

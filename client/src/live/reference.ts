@@ -598,6 +598,15 @@ export class PositionTracker {
     this.tail = [];
   }
 
+  /** Start at word `k` of the range (the second ear's reading of a stretch, ear.ts: from the word he was at when its
+   *  audio began). */
+  startAtWord(k: number) {
+    this.ptr = this.reached = Math.max(0, Math.min(k, this.words.length));
+    this.slipFrom = -1;
+    this.onTrack = true;
+    this.tail = [];
+  }
+
   /** The ayah the reciter is in and how many of its words are behind him. */
   position(): { ayah: Ayah; word: number } | undefined {
     const ayah = this.current();
@@ -795,6 +804,24 @@ export class PositionTracker {
     return this.trail.slice(m.trail ?? this.trail.length).filter((k) => k < 0).length;
   }
 
+  /** Since the mark, what a second reading of the same audio is held to (ear.ts): how many words were heard; the furthest
+   *  word of the range one of them was followed at as the mushaf has it, plus one (0: none); and the first word of the
+   *  mushaf passed over between two words heard one after the other, each as the mushaf has it, one to three words apart
+   *  (-1: none): this transcript's own witness that he left it out. Not across a cut (`cuts`: the trail at the cuts since
+   *  the mark): a word is lost there by the transcription itself. */
+  heardSince(m: { trail?: number }, cuts: number[] = []): { words: number; reach: number; passed: number } {
+    const from = m.trail ?? this.trail.length;
+    let reach = 0, passed = -1;
+    for (let i = from; i < this.trail.length; i++) {
+      const k = this.trail[i];
+      if (k < 0 || this.loose.has(i)) continue;
+      reach = Math.max(reach, k + 1);
+      const p = i > from ? this.trail[i - 1] : -1;
+      if (passed < 0 && p >= 0 && !this.loose.has(i - 1) && k > p + 1 && k <= p + 4 && !cuts.includes(i)) passed = p + 1;
+    }
+    return { words: this.trail.length - from, reach, passed };
+  }
+
   /** A whole ayah left out between two words the word loop followed one after the other (a short one: the loop looks
    *  14 words ahead), the new place read on in order for two more words: reported like a stretch placed further on, and
    *  the session's voice tells whether he said it and the transcript lost it (11-09 campaign: al-Kouchi's 18:3
@@ -975,11 +1002,13 @@ export class PositionTracker {
 
   /** After a «أعد»: word k is where he must go back to. A fath starts there, and a stretch that reads there is
    *  followed back to it first, until he goes back or reads on past the ayah he is in now. */
-  slipAt(k: number) {
+  slipAt(k: number, since?: { at: number; trail: number }) {
     if (k < 0 || k >= this.ptr) return;
     this.slipFrom = k; // the last «أعد» tells (an older place he neither went back to nor read on from gives way)
     this.slipTo = this.words[Math.min(this.ptr, this.words.length - 1)].idx;
-    this.slipMark = this.mark();
+    // (since: the tracker when the «أعد» was said, when it is played a moment later: what he read meanwhile counts as read on)
+    this.slipMark = since ?? this.mark();
+    this.wentOn();
   }
 
   /** Where he is to go on from: his place, or after a «أعد» the word he must go back to (the next session starts there). */

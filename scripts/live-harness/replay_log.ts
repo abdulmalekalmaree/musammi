@@ -4,6 +4,8 @@
 // it writes, where the tracker goes. Valid for changes that leave the turn timing alone (cuts, reopen, notes sent);
 // a change to when the app cuts or what it tells the model makes the recorded answers stale (the summary says how many
 // client messages differ from the live run's, as a check).
+// The second ear (EAR=on|observe, for a run logged with one: its `ear` lines): each stretch's second reading comes back
+// as logged, the same number of ms after the cut; EAR=observe logs its verdicts (`earWould`) without dropping a «أعِد».
 // Build: client/node_modules/.bin/esbuild scripts/live-harness/replay_log.ts --bundle --platform=node --format=esm \
 //          --outfile=.build/replay_log.mjs
 // Run:   SAMPLE=<sample.json> LOG=<run.jsonl> [OUT=<replay.jsonl>] node .build/replay_log.mjs
@@ -171,7 +173,26 @@ const deps: any = {
   resume: st.kind === 'resume' ? { riwaya: mushaf.key, s: st.s, a: st.a, w: st.w ?? 0, ago: st.ago ?? 1 } : undefined,
   mode: sample.mode,
 };
+if (process.env.EAR) {
+  const heard = new Map<number, { ms: number; text: string | null; n?: number }>(log.filter((e) => e.k === 'ear').map((e) => [e.i, { ms: e.ms, text: e.text, n: e.n }]));
+  let n = 0;
+  deps.ear = {
+    feed() {}, warm() {}, rest() {}, close() {},
+    cut: () => {
+      const h = heard.get(++n);
+      return new Promise((done) => setTimeout(() => done(h && h.text !== null ? { text: h.text, stretches: h.n ?? 1 } : null), h ? h.ms : 0));
+    },
+  };
+}
 const s: any = new RecitationSession(deps, ev);
+if (process.env.EAR === 'observe') {
+  const earMute = s.earMute.bind(s);
+  s.earMute = () => {
+    const why = earMute();
+    if (why) out({ k: 'earWould', why });
+    return '';
+  };
+}
 s.outCtx = new FakeCtx();
 s.stopped = false;
 s.lastActiveAt = Date.now();
