@@ -220,9 +220,13 @@ sequenceDiagram
   «طيب»/«نعم», stop the answer, and the teacher is told how much was heard, so «أكمل» resumes from there.
 - **Reconnects**: Google cuts a connection at about 10 minutes, so after 7.5 minutes the session hands over to a new
   one at a quiet moment. A dropped connection resumes with the last session-resumption handle, or falls back to a new
-  context. Each attempt gets 15 s, retries back off exponentially within a 60 s budget, and more than 4 drops in
-  2 minutes end the session rather than loop. Up to 75 s of mic audio is held so no recitation is lost. The
-  first turn after a reconnect carries a note of where things stood (prayer, exam, place).
+  context. Each attempt gets 15 s and retries back off (1, 2, 4, 8 s). With the page on screen the budget is 60 s. A
+  page in the background (a desktop tab, where the mic and the network go on) gets the same tries, then one every
+  30 s for up to 10 minutes, and one at once when it is shown again or the network returns. Meanwhile the screen and
+  the tab's title say that the teacher does not hear you, and a session that cannot recover ends and says so. More
+  than 4 drops in 2 minutes end the session rather than loop. Up to 75 s of mic audio is held and sent when the
+  connection is back, so a short outage loses no recitation; after a longer one the teacher is told that part of it
+  never arrived. The first turn after a reconnect carries a note of where things stood (prayer, exam, place).
 - **Quota**: a session ends by itself after 3 minutes with no recitation and no reply (20 minutes in prayer).
 </details>
 

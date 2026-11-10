@@ -44,7 +44,9 @@ export interface MushafData {
   athman?: Athman; // the hizb's eighths (requests.ts partRange); none for a riwaya not built yet
 }
 
-export type SessionState = 'connecting' | 'listening' | 'reconnecting' | 'closed';
+// lost: the connection dropped and is not back after LOST_MS: the teacher does not hear him, the app is still trying,
+// and the screen must say so (2026-11-10 12:41: «لحظة، أستأنف الجلسة…» for ten minutes)
+export type SessionState = 'connecting' | 'listening' | 'reconnecting' | 'lost' | 'closed';
 // sending: his voice is leaving the phone; stalled: it is queuing on a connection that has stopped carrying it;
 // unheard: stretches go out and no word comes back (a mic too quiet for Google, 2026-11-03 05:07 and 07:29)
 export type VoiceLink = 'quiet' | 'sending' | 'stalled' | 'unheard';
@@ -175,6 +177,30 @@ const CONNECT_MS = 15000; // one attempt (token, socket, setup) gets this long
 const RECONNECT_MS = 60000; // after a drop, keep trying this long (a phone switching networks)
 const DROPS_WINDOW_MS = 2 * 60 * 1000;
 const MAX_DROPS = 4; // more drops than this within the window: the service is failing, end instead of looping
+// A hidden page is two things. A phone's has no network and is frozen within a minute (11-03 16:10, 11-05 01:45: every
+// try «Failed to fetch», the budget spent before he came back). A desktop tab in the background runs: mic, timers and
+// network (11-10 12:41: he recited on for ten minutes while the loop waited for the page to be shown, then it ended the
+// session). So a hidden page gets the same quick tries; when they are spent it is not ended but tried again every
+// HIDDEN_RETRY_MS, and at once when it is shown, until HIDDEN_MAX_MS.
+const HIDDEN_MAX_MS = 10 * 60 * 1000; // a page hidden this long while reconnecting ends the session
+const HIDDEN_RETRY_MS = 30_000;
+// Reconnecting this long with no connection yet: the state is `lost`. Not at the first failed try: after a close the
+// first one is often refused («already connected», the old connection not yet released), and a reconnect of three
+// seconds flashed the alarm for one (live, 11-10).
+const LOST_MS = 4000;
+// No mic frame for this long (they come every 100 ms): the page slept — a phone's frozen page, a suspended laptop. Its
+// socket is then taken as dead: on the phone the close event came 0–8 s after the page was shown (11-03 07:39, 11-06
+// 09:38, 11-07 15:52), and what is sent into a dead socket meanwhile is lost, while a reconnect holds it and sends it.
+const SLEPT_MS = 15_000;
+const ORPHAN_MS = 5000; // not connected, and neither a reconnect nor a handover under way, this long: reconnect
+const minutesAr = (ms: number) => {
+  const n = Math.max(1, Math.round(ms / 60000));
+  return n === 1 ? 'دقيقة' : n === 2 ? 'دقيقتين' : n <= 10 ? `${n} دقائق` : `${n} دقيقة`;
+};
+// A session that cannot recover says so and lets the mic go: since when the teacher has not heard him, and what to do.
+const LOST_MSG = (ms: number) => `انقطع الاتصال منذ ${minutesAr(ms)} ولم يعد، وما قرأتَه بعده لم يُسمع. اضغط الدائرة لتبدأ من جديد.`;
+const DROPS_MSG = 'الاتصال ينقطع مرة بعد مرة، فانتهت الجلسة. اضغط الدائرة لتبدأ من جديد.';
+const pageHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
 // Handover before Google's ~600 s cut. localStorage hifz_handover_s shortens it for tests.
 const HANDOVER_MS = (() => {
   try {
@@ -259,7 +285,6 @@ const LATIN_OPENINGS = ['بسم الله الرحمن الرحيم', 'اعوذ �
   text,
   sk: text.split(' ').map((w) => skeletonAr(w)).join('').replace(/(.)\1+/g, '$1'),
 }));
-const HIDDEN_MAX_MS = 10 * 60 * 1000; // a page hidden this long while reconnecting ends the session
 // An invitation to start («تفضل، أنا معك»، «بسم الله، أسمعك»، «خذ وقتك») is said once: 2026-11-06 23:38 «سورة الغاشية»
 // got three in 12 s, 22:30 four greetings on nothing. Judged on the reply's first words, like every mute.
 const INVITE_WORDS = new Set(['بسم', 'باسم', 'الله', 'الرحمن', 'الرحيم', 'تفضل', 'تفضلي', 'انا', 'معك', 'اسمعك', 'اسمع', 'خذ', 'وقتك', 'ابدا', 'بالراحه', 'هيا', 'يلا', 'متى', 'شئت', 'في', 'انتظارك', 'لك']);
@@ -447,6 +472,19 @@ export class RecitationSession {
   private lastAliveAt = 0; // the last transcript (any text), generation end or tool call: the connection hears and answers
   private cutsSinceAlive = 0; // stretches cut since then
   private deadDrops = 0; // reconnects for a deaf connection since it last answered
+  // The reconnect (see HIDDEN_MAX_MS): its wait between two tries, ended early by the page being shown or by the mic's
+  // frames (a hidden page's timers may run late); when the page was last shown again; the last mic frame; since when the
+  // session has no connection with nothing trying; mic frames dropped from the held ones in an outage longer than
+  // HELD_FRAMES (and the voiced ones among them), heldVoiced: which of the held frames are voice
+  private napEnd: (() => void) | null = null;
+  private napUntil = 0;
+  private shownAt = 0;
+  private lastMicAt = 0;
+  private orphanAt = 0;
+  private heldLost = 0;
+  private heldLostVoiced = 0;
+  private heldVoiced: boolean[] = [];
+  private outageVoice = 0; // ms of his voice since the connection was lost
   private salatGain = 1;
   private quiet = new QuietGain(); // outside salat: a quiet voice raised (quiet.ts)
   private lifted: Float32Array | null = null; // this frame raised for the segmenter only (QUIET.raise 'segmenter')
@@ -519,6 +557,12 @@ export class RecitationSession {
   private genHadAudio = false;
   private turnGain: GainNode | null = null;
   private onVisible = () => this.visibilityChanged();
+  // the browser has a network again: a reconnect waiting for its next try makes it now
+  private onOnline = () => {
+    if (this.stopped || !this.napEnd) return;
+    this.ev.onEvent('online');
+    this.napEnd();
+  };
 
   private you = '';
   private teacher = '';
@@ -615,6 +659,7 @@ export class RecitationSession {
     this.stopRecording = this.deps.record?.(this.stream) ?? null;
     for (const w of Object.keys(WORDS) as Word[]) this.loadWord(w);
     document.addEventListener('visibilitychange', this.onVisible);
+    globalThis.addEventListener?.('online', this.onOnline);
     await this.keepScreenOn();
     this.resume();
     await this.connect();
@@ -697,6 +742,7 @@ export class RecitationSession {
     this.ready = false;
     clearTimeout(this.idleTimer);
     clearTimeout(this.hardTimer);
+    this.napEnd?.(); // a reconnect waiting for its next try: it sees `stopped` and leaves
     if (this.ws) {
       this.ws.onclose = null;
       this.ws.close(1000);
@@ -713,6 +759,7 @@ export class RecitationSession {
     this.outCtx?.close();
     this.micCtx = this.outCtx = null;
     document.removeEventListener('visibilitychange', this.onVisible);
+    globalThis.removeEventListener?.('online', this.onOnline);
     this.stopMushaf();
     this.wakeLock?.release().catch(() => {});
     this.wakeLock = null;
@@ -737,7 +784,58 @@ export class RecitationSession {
     this.keepScreenOn();
     this.outCtx?.resume().catch(() => {});
     this.micCtx?.resume().catch(() => {});
-    if (this.ws?.readyState !== WebSocket.OPEN && !this.ready) this.reconnect('page shown again');
+    this.shownAt = Date.now();
+    this.recheck('page shown again');
+  }
+
+  /** The page is shown again: is anything still carrying the session? A reconnect waiting for its next try makes it
+   *  now. With no reconnect and no handover under way, a session that is not connected, or whose socket is no longer
+   *  open (closed while the page was away, the close event not delivered or not yet), is reconnected. */
+  private recheck(why: string) {
+    if (this.stopped || !this.everUp) return; // (the first connection is start()'s own, with its own failure)
+    if (this.reconnecting) return void this.napEnd?.(); // the loop sees `shownAt` and starts its budget again
+    if (this.switching) return; // a handover has its own budget and falls into the reconnect
+    if (this.ready && this.ws?.readyState === WebSocket.OPEN) return;
+    this.dropSocket();
+    void this.reconnect(why);
+  }
+
+  /** The mic's frames stopped for `gap` ms and are back: the page slept (SLEPT_MS). */
+  private woke(gap: number) {
+    const s = Math.round(gap / 1000);
+    this.ev.onEvent(`woke after ${s}s`);
+    if (this.stopped || !this.everUp || this.switching) return;
+    if (this.reconnecting) return void this.napEnd?.();
+    this.dropSocket();
+    void this.reconnect(`the page slept ${s}s`);
+  }
+
+  /** The connection is given up from this side (taken as dead): its socket is closed and no longer listened to. */
+  private dropSocket() {
+    const old = this.ws;
+    this.ws = null;
+    this.ready = false;
+    if (old) detach(old);
+  }
+
+  /** Every mic frame, 100 ms apart while the page runs: the one clock a hidden page does not slow down. It ends the
+   *  reconnect's wait on time, and restarts a reconnect when the session is left with no connection and nothing trying
+   *  (no path is known to leave it so: this is the net under them, a silent hold of the mic being the worst failure).
+   *  Returns the time since the frame before. */
+  private pulse(now: number): number {
+    const gap = this.lastMicAt ? now - this.lastMicAt : 0;
+    this.lastMicAt = now;
+    if (this.stopped) return gap;
+    if (this.napEnd && now >= this.napUntil) this.napEnd();
+    const orphan = this.everUp && !this.ready && !this.reconnecting && !this.switching;
+    if (!orphan) this.orphanAt = 0;
+    else if (!this.orphanAt) this.orphanAt = now;
+    else if (now - this.orphanAt >= ORPHAN_MS) {
+      this.orphanAt = 0;
+      this.dropSocket();
+      void this.reconnect('not connected and nothing trying');
+    }
+    return gap;
   }
 
   private setPraying(on: boolean, note?: string) {
@@ -753,10 +851,11 @@ export class RecitationSession {
   }
 
   // ── connection ─────────────────────────────────────────────────────────
-  /** One connection attempt: resolves once the setup is complete (or the session was stopped meanwhile). A failure
+  /** One connection attempt: true once the setup is complete; false when the session was stopped meanwhile or a newer
+   *  attempt took over (this one then changed nothing: its caller must not take the session as connected). A failure
    *  has `refused` set when the token came (so the network works) but the Live service gave no setup — e.g. it
    *  no longer knows the resumption handle baked into the token. */
-  private async connect(handover = false): Promise<void> {
+  private async connect(handover = false): Promise<boolean> {
     const seq = ++this.connectSeq;
     let ws: WebSocket | null = null;
     let up = false;
@@ -774,7 +873,7 @@ export class RecitationSession {
     const fresh = !this.resumeHandle;
     try {
       const { token, model } = await Promise.race([this.deps.getToken(this.resumeHandle, this.deps.mushaf.key), timeout]);
-      if (this.stopped || seq !== this.connectSeq) return; // ended meanwhile: no new socket
+      if (this.stopped || seq !== this.connectSeq) return false; // ended meanwhile: no new socket
       gotToken = true;
       await Promise.race([
         new Promise<void>((resolve, reject) => {
@@ -833,9 +932,10 @@ export class RecitationSession {
         }),
         timeout,
       ]);
+      return !this.stopped;
     } catch (err) {
       if (ws && !up) detach(ws);
-      if (this.stopped || seq !== this.connectSeq) return; // «إنهاء» meanwhile, or a newer attempt took over
+      if (this.stopped || seq !== this.connectSeq) return false; // «إنهاء» meanwhile, or a newer attempt took over
       throw Object.assign(err instanceof Error ? err : new Error(String(err)), { refused: gotToken });
     } finally {
       clearTimeout(timer);
@@ -872,9 +972,8 @@ export class RecitationSession {
     let why = '';
     for (let i = 1; !this.stopped && Date.now() - t0 < HANDOVER_BUDGET_MS; i++) {
       try {
-        await this.connect(true);
-        if (this.stopped) return;
-        this.ev.onEvent(`handover done in ${((Date.now() - t0) / 1000).toFixed(1)}s${i > 1 ? ` (try ${i})` : ''}`);
+        if (await this.connect(true)) this.ev.onEvent(`handover done in ${((Date.now() - t0) / 1000).toFixed(1)}s${i > 1 ? ` (try ${i})` : ''}`);
+        else this.switching = false; // stopped, or a reconnect's attempt took over (it owns the session now): no handover left
         return;
       } catch (err) {
         why = err instanceof Error ? err.message : String(err);
@@ -887,74 +986,120 @@ export class RecitationSession {
     if (!this.stopped) this.reconnect('handover failed: ' + why);
   }
 
+  /** The connection is gone: tries until one is up, or the session is ended and says so. It leaves in no other way
+   *  (on 11-10 12:41 it waited ten minutes for a hidden page to be shown, without a try, a word on the screen or an
+   *  event; he recited on, held). Shown: the tries of one minute (1, 2, 4, 8, 8… s apart, 15 s each). Hidden: the same,
+   *  then one every HIDDEN_RETRY_MS up to HIDDEN_MAX_MS; shown again: at once, with the minute anew. */
   private async reconnectLoop(why: string) {
-    const end = (detail: string) => {
+    const began = Date.now();
+    let t0 = began; // this round's budget; it starts again when the page is shown
+    let tries = 0;
+    let told = false;
+    const lost = () => {
+      if (told || this.stopped || this.ready || Date.now() - began < LOST_MS) return;
+      told = true;
+      this.ev.onState('lost', why);
+    };
+    const lostTimer = setTimeout(lost, LOST_MS);
+    const end = (detail: string, how: string) => {
+      clearTimeout(lostTimer);
+      this.ev.onEvent(`reconnect: gave up ${how}`);
       this.stop();
       this.ev.onState('closed', detail);
     };
-    this.ev.onEvent('reconnect: ' + why);
-    if (QUOTA.test(why)) return end(QUOTA_MSG);
-    let t0 = Date.now();
-    // A service that accepts the connection and drops it again at once must not be retried for ever.
-    this.drops = [...this.drops.filter((t) => t0 - t < DROPS_WINDOW_MS), t0];
-    if (this.drops.length > MAX_DROPS) {
-      this.ev.onEvent(`reconnect: ${this.drops.length} drops in ${DROPS_WINDOW_MS / 60000} min, giving up`);
-      return end('تعذّر استئناف الجلسة');
-    }
-    this.ev.onState('reconnecting', why);
-    this.connectionLost();
-    let wait = this.drops.length > 1 ? 1000 * 2 ** (this.drops.length - 2) : 0; // dropped again soon: wait first
-    let refused = 0;
-    for (let i = 1; !this.stopped; i++) {
-      if (wait) await new Promise((r) => setTimeout(r, wait));
-      if (this.stopped) return;
-      // A hidden page has no network and throttled timers: the loop slept 3 h on 2026-11-05 01:45 (and spent its tries
-      // on «Failed to fetch» on 11-03 16:10). Wait for the page instead; its budget starts again when it shows.
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-        const back = await this.waitVisible(HIDDEN_MAX_MS);
-        if (this.stopped) return;
-        if (!back) return end('انتهت الجلسة: بقي التطبيق مخفياً طويلاً');
+    try {
+      this.ev.onEvent('reconnect: ' + why);
+      if (QUOTA.test(why)) return end(QUOTA_MSG, '(quota)');
+      // A service that accepts the connection and drops it again at once must not be retried for ever.
+      this.drops = [...this.drops.filter((t) => t0 - t < DROPS_WINDOW_MS), t0];
+      if (this.drops.length > MAX_DROPS) {
+        this.ev.onEvent(`reconnect: ${this.drops.length} drops in ${DROPS_WINDOW_MS / 60000} min, giving up`);
+        return end(DROPS_MSG, '(too many drops)');
+      }
+      this.ev.onState('reconnecting', why);
+      this.connectionLost();
+      let wait = this.drops.length > 1 ? 1000 * 2 ** (this.drops.length - 2) : 0; // dropped again soon: wait first
+      let refused = 0;
+      let slow = false; // hidden and the quick tries spent
+      let i = 0;
+      // the page came back: what failed while it was hidden (a phone's hidden page has no network) says nothing of now
+      const anew = () => {
+        if (this.shownAt <= t0) return false;
         this.ev.onEvent('reconnect: page shown again, trying anew');
         t0 = Date.now();
-        i = 1;
-        wait = 0;
-        continue;
-      }
-      const handle = this.resumeHandle;
-      try {
-        await this.connect();
-        if (!this.stopped) this.ev.onEvent(`reconnected (${handle ? 'with resume handle' : 'new context'}) in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
-        return;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        this.ev.onEvent(`reconnect try ${i} failed: ${msg}`);
-        if (QUOTA.test(msg) || msg === QUOTA_MSG) return end(QUOTA_MSG);
-        // The token came but the resumed setup did not: the handle may be gone (expired, or lost with the server's
-        // session). Twice (or said so): go on in a new context; afterReconnect() tells the model where we are.
-        if (handle && (err as { refused?: boolean }).refused && (++refused >= 2 || RESUME_GONE.test(msg))) {
-          this.resumeHandle = null;
-          this.ev.onEvent('resumption refused: new context');
+        i = 0;
+        slow = false;
+        return true;
+      };
+      for (;;) {
+        if (wait) await this.nap(wait);
+        if (this.stopped || this.ready) return; // (ready: another attempt brought it up; none is known to)
+        anew();
+        i++;
+        tries++;
+        const handle = this.resumeHandle;
+        const hid = pageHidden();
+        try {
+          if (await this.connect()) {
+            // what he recited meanwhile: the last HELD_FRAMES are sent now; the frames before them were dropped
+            const lostS = this.heldLost / 10;
+            const unsent = lostS ? `; ${lostS.toFixed(1)}s of the mic before the last ${HELD_FRAMES / 10}s not sent (${(this.heldLostVoiced / 10).toFixed(1)}s of voice)` : '';
+            this.ev.onEvent(`reconnected (${handle ? 'with resume handle' : 'new context'}) in ${((Date.now() - began) / 1000).toFixed(1)}s${unsent}`);
+            this.lostAt = Date.now(); // a jump over what was lost is doubted from now (LOSS_DOUBT_MS), not from the drop
+            // He recited while it was down: none of it has come back as words yet, so the idle rule (no recitation for
+            // 3 min) would end the session on the first frame after an outage that long. Its clock starts again; an
+            // outage he was silent in is left to it (a phone back after an hour ends as idle, as before).
+            if (this.outageVoice >= UNHEARD_VOICE_MS) this.lastActiveAt = Date.now();
+            this.heldLost = this.heldLostVoiced = 0;
+            return;
+          }
+          if (this.stopped) return;
+          this.ev.onEvent(`reconnect try ${i}: overtaken by another attempt`);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          this.ev.onEvent(`reconnect try ${i} failed${hid ? ' (page hidden)' : ''}: ${msg}`);
+          if (QUOTA.test(msg) || msg === QUOTA_MSG) return end(QUOTA_MSG, '(quota)');
+          // The token came but the resumed setup did not: the handle may be gone (expired, or lost with the server's
+          // session). Twice (or said so): go on in a new context; afterReconnect() tells the model where we are.
+          if (handle && (err as { refused?: boolean }).refused && (++refused >= 2 || RESUME_GONE.test(msg))) {
+            this.resumeHandle = null;
+            this.ev.onEvent('resumption refused: new context');
+          }
         }
+        if (this.stopped) return;
+        lost(); // (its timer may be late on a hidden page)
+        if (anew()) {
+          wait = 0;
+          continue;
+        }
+        const now = Date.now();
+        const hidden = pageHidden();
+        const how = `after ${Math.round((now - began) / 1000)}s, ${tries} tries${hidden ? ', the page hidden' : ''}`;
+        if (now - t0 >= (hidden ? HIDDEN_MAX_MS : RECONNECT_MS)) return end(LOST_MSG(now - began), how);
+        if (hidden && !slow && now - t0 >= RECONNECT_MS) {
+          slow = true;
+          this.ev.onEvent(`reconnect: the page is hidden, one try every ${HIDDEN_RETRY_MS / 1000}s until it is shown`);
+        }
+        wait = slow && hidden ? HIDDEN_RETRY_MS : Math.min(8000, 1000 * 2 ** (i - 1));
+        if (hidden) wait = Math.max(500, Math.min(wait, t0 + HIDDEN_MAX_MS - now)); // the last one falls on the limit
       }
-      if (Date.now() - t0 >= RECONNECT_MS) break;
-      wait = Math.min(8000, 1000 * 2 ** (i - 1));
+    } finally {
+      clearTimeout(lostTimer);
     }
-    if (!this.stopped) end('تعذّر استئناف الجلسة');
   }
 
-  /** Resolves true when the page is visible again, false after `maxMs` hidden (or when the session stopped). */
-  private waitVisible(maxMs: number): Promise<boolean> {
+  /** The reconnect's wait between two tries: over when its time is up, when the page is shown again (recheck: try now)
+   *  and when the session stops. The mic's frames end it too (pulse): a hidden page's timers may run late. */
+  private nap(ms: number): Promise<void> {
     return new Promise((resolve) => {
-      const timer = setTimeout(() => done(false), maxMs);
-      const poll = setInterval(() => (this.stopped || document.visibilityState === 'visible') && done(!this.stopped), 1000);
-      const done = (ok: boolean) => {
+      const done = () => {
         clearTimeout(timer);
-        clearInterval(poll);
-        document.removeEventListener('visibilitychange', onChange);
-        resolve(ok);
+        if (this.napEnd === done) this.napEnd = null;
+        resolve();
       };
-      const onChange = () => document.visibilityState === 'visible' && done(true);
-      document.addEventListener('visibilitychange', onChange);
+      const timer = setTimeout(done, ms);
+      this.napUntil = Date.now() + ms;
+      this.napEnd = done;
     });
   }
 
@@ -980,6 +1125,7 @@ export class RecitationSession {
     this.cuts = [];
     this.finishYou();
     this.closing = true; // hold the mic audio until the new connection is up
+    this.heldLost = this.heldLostVoiced = this.outageVoice = 0; // what is dropped from here on is this outage's
   }
 
   /** The new connection's turn is open (activityStart, then the held audio). Its context may be new (no handle,
@@ -1022,6 +1168,11 @@ export class RecitationSession {
     }
     // a handover into a new context (the mode or the riwaya changed) is not a drop, and that context has none of the talk so far
     if (handedOver) return `(ملاحظة آلية من التطبيق: هذا اتصال جديد بالجلسة نفسها، بتعليماتها الجديدة؛ ما مضى منها عند session_review. تابع من حيث كنّا، ولا تقل شيئاً بسبب هذه الملاحظة.${parts.length ? ' ' + parts.join(' ') : ''})`;
+    // a long outage: he recited on, and all but the last HELD_FRAMES never reaches the teacher, whose place above is
+    // where it last heard him (not said for a few seconds of voice: the transcription loses that much anyway)
+    const unheard = Math.round(this.heldLostVoiced / 10);
+    const span = unheard <= 10 ? `${unheard} ثوانٍ` : unheard < 90 ? `${unheard} ثانية` : minutesAr(unheard * 1000);
+    if (unheard >= 5 && parts.length) parts.push(`طال الانقطاع، وقرأ القارئ في أثنائه نحو ${span} لم تصلك، فهو الآن أبعد من هذا الموضع: لا تعدّ ما لم يصلك متروكاً، واتبعه من حيث تسمعه.`);
     if (!parts.length) return '';
     return `(ملاحظة آلية من التطبيق: انقطع الاتصال ثم عاد. تابع من حيث كنّا، ولا تقل شيئاً بسبب هذه الملاحظة. ${parts.join(' ')})`;
   }
@@ -1159,6 +1310,7 @@ export class RecitationSession {
     for (let i = 0; i < f32.length; i++) pcm[i] = Math.max(-1, Math.min(1, f32[i])) * 0x7fff;
     const data = toBase64(new Uint8Array(pcm.buffer));
     const now = Date.now();
+    const gap = this.pulse(now);
     if (this.holding) return;
     if (!this.myVoice) this.record(pcm);
     if (this.ready && now - Math.max(this.lastActiveAt, this.lastRecitedAt) > (this.praying ? PRAYER_IDLE_MS : IDLE_MS)) {
@@ -1166,6 +1318,8 @@ export class RecitationSession {
       this.ev.onState('closed', IDLE_MSG);
       return;
     }
+    // (after the idle rule: a page back from a sleep longer than it is ended as idle, not reconnected first)
+    if (gap >= SLEPT_MS) this.woke(gap);
     this.seg.talking = !this.reciting;
     // Before anything was heard he may talk or recite: talk pauses, but a stretch is cut at its first 500 ms dip after
     // 6 s, not 20 (11-09 campaign: every cold start's first transcript came at ~20 s, isti'adha, basmala and ayat in one)
@@ -1229,7 +1383,15 @@ export class RecitationSession {
     this.deps.ear?.feed(this.ready && (this.ws?.bufferedAmount ?? 0) > EAR_YIELD_BYTES ? null : data, this.seg.speaking && !deaf);
     if (!this.ready || this.closing) {
       this.held.push(data);
-      if (this.held.length > HELD_FRAMES) this.held.shift();
+      this.heldVoiced.push(this.seg.speaking && !deaf);
+      if (this.reconnecting && this.seg.speaking && !deaf) this.outageVoice += 100;
+      if (this.held.length > HELD_FRAMES) {
+        // an outage longer than what is held: the oldest frame goes (it stays in the owner's recording, recorder.ts);
+        // counted, and named when the connection is back
+        this.held.shift();
+        this.heldLost++;
+        if (this.heldVoiced.shift()) this.heldLostVoiced++;
+      }
       // He stopped while the turn is closed: the cut is owed, or these words stay unwritten until he speaks again.
       // Not while the teacher plays: the voice heard then may be the echo.
       if (cut && !this.playing.length) this.cutOwed = true;
@@ -1717,6 +1879,7 @@ export class RecitationSession {
     this.send({ realtimeInput: { activityStart: {} } });
     for (const data of this.held) this.send({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data } } });
     this.held = [];
+    this.heldVoiced = [];
     if (this.noteOnReopen) this.send({ realtimeInput: { text: this.noteOnReopen } });
     this.noteOnReopen = '';
     this.lessonCheck();
