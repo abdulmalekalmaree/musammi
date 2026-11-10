@@ -168,6 +168,22 @@ function session(at: [number, number, number?]) {
   check('«وزروع ونخل كريم» for 26:58, «أعد», «افتح» → «وكنوز ومقام كريم», not «كذلك»', r.played && n(t.fath()).endsWith(text(26, 58)), t.fath());
 }
 {
+  // the 11-10 live run of 23:10 on the fixed tree: a false «أعد» on «وإنهم لنا لغائبون» (Google's ب for ظ), he reads on
+  // 26:56–57 right, then «وزروع ونخل كريم» → «أعد» → «افتح» gave «لغائظون» (the older place)
+  const t = session([26, 55]);
+  t.read(4, 'وإنهم لنا لغائبون');
+  t.reply('أعِد');
+  now += 31_000;
+  t.read(4, 'وإنا لجميع حاذرون');
+  t.silent();
+  t.read(5, text(26, 57));
+  t.silent();
+  t.read(4, 'وزروع ونخل كريم');
+  const r = t.reply('أعِد');
+  t.read(1, 'افتح');
+  check('a «أعد» he read on from, then a real one two ayat later: the fath is at the later place', r.played && n(t.fath()).endsWith(text(26, 58)), t.fath());
+}
+{
   // 23:14 at 28–43 s: «…أن اضرب بعصاك الحجر. أن اضرب بعصاك البحر فانفلق فانفلق فكان كل فرق كالطود العظيم» → «أعد»
   const t = session([26, 63]);
   t.read(12, 'فأوحينا إلى موسى أن اضرب بعصاك الحجر.', 'أن اضرب بعصاك البحر فانفلق فانفلق', 'فكان كل فرق كالطود العظيم.');

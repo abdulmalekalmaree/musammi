@@ -350,6 +350,7 @@ export class PositionTracker {
   // goes back, or reads on past that ayah, a fath is the words after the place he slipped from.
   private slipFrom = -1;
   private slipTo = -1;
+  private slipMark: { at: number; trail: number } | null = null; // the tracker when a «أعد» set slipFrom (slipAt)
   /** The last stretch of 3+ words read in order at the place: a fath may be built from it. */
   onTrack = true;
   matched = 0; // words matched since the range was opened
@@ -528,7 +529,10 @@ export class PositionTracker {
       this.skipped = { from, to, moved };
       if (moved) this.slipFrom = -1;
       else {
-        if (this.slipFrom < 0) this.slipFrom = this.ptr; // slipping again: the right place is still the first one
+        if (this.slipFrom < 0) {
+          this.slipFrom = this.ptr; // slipping again: the right place is still the first one
+          this.slipMark = null;
+        }
         this.slipTo = this.words[best.start].idx;
       }
     }
@@ -867,11 +871,18 @@ export class PositionTracker {
     return this.farsh.splice(0);
   }
 
-  /** He read on into the ayah after the one he slipped into: he stays there now. */
+  /** He read on into the ayah after the one he slipped into: he stays there now. So too when, after a «أعد», he read
+   *  on from where he was, three words or more as the mushaf has them (the «أعد» was not his mistake, or he let it be:
+   *  the 11-10 live run of 23:10, a false «أعد» at 26:55, three ayat read on, then «افتح» at 26:58 gave «لغائظون»). */
   private wentOn() {
     if (this.slipFrom < 0) return;
     const p = this.position();
     if (p && this.ayat.indexOf(p.ayah) > this.slipTo && p.word >= 3) this.slipFrom = -1;
+    else if (this.slipMark) {
+      const r = this.since(this.slipMark);
+      if (!r.broke && r.pass >= 3 && r.pass === r.words) this.slipFrom = -1;
+    }
+    if (this.slipFrom < 0) this.slipMark = null;
   }
 
   /** Where a fath starts: his place, or the place he slipped from while he has not gone back there. */
@@ -965,9 +976,10 @@ export class PositionTracker {
   /** After a «أعد»: word k is where he must go back to. A fath starts there, and a stretch that reads there is
    *  followed back to it first, until he goes back or reads on past the ayah he is in now. */
   slipAt(k: number) {
-    if (k < 0 || k >= this.ptr || (this.slipFrom >= 0 && this.slipFrom <= k)) return;
-    this.slipFrom = k;
+    if (k < 0 || k >= this.ptr) return;
+    this.slipFrom = k; // the last «أعد» tells (an older place he neither went back to nor read on from gives way)
     this.slipTo = this.words[Math.min(this.ptr, this.words.length - 1)].idx;
+    this.slipMark = this.mark();
   }
 
   /** Where he is to go on from: his place, or after a «أعد» the word he must go back to (the next session starts there). */
