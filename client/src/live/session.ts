@@ -414,6 +414,13 @@ export class RecitationSession {
   // the recitation the last «أعد» was about: after his «لماذا أعد؟» the last judged audio is that question, and the
   // replay played it instead of what was judged (2026-11-08 00:34: «لكن لم يكن ذلك من القراءة بل كلاماً عادياً»)
   private redoAudio: { from: number; to: number; at: number } | null = null;
+  // the last judged window that was recitation: «شغّل صوتي» after talk (no «أعد» before it) played the talk, «كلاماً
+  // عادياً» (user 11-09); the words followed in the window being judged, where the last followed chunk came, and the
+  // words heard after it that nothing followed (talk at the window's end)
+  private recitedAudio: { from: number; to: number; at: number } | null = null;
+  private judgedFollowed = 0;
+  private followedPos = 0;
+  private talkAfter = 0;
   private myVoice: AudioBufferSourceNode | null = null; // his recording playing
   private lastStretch: { heard: string; printed: string; where: string } | null = null; // the stretch last cut, as heard and as printed
   private redoFacts: { heard: string; printed: string; where: string } | null = null; // the stretch the last «أعد» fell on
@@ -998,16 +1005,25 @@ export class RecitationSession {
   /** A generation is done (a reply, or silence that accepted the stretch): what it was about is the audio from the first
    *  stretch since the generation before, up to the last cut. */
   private markJudged() {
-    if (this.voiceFrom !== null && this.lastCutPos > this.voiceFrom)
-      this.judgedAudio = { from: Math.max(this.voiceFrom, this.lastCutPos - JUDGED_MAX_S * 16000), to: this.lastCutPos, recited: this.reciting };
+    if (this.voiceFrom !== null && this.lastCutPos > this.voiceFrom) {
+      // recitation: most words heard followed (none written: as the session was going); talk at its end is left out
+      const recited = this.heardWords ? this.judgedFollowed > 0 && this.judgedFollowed * 2 >= this.heardWords : this.reciting;
+      const tail = recited && this.talkAfter >= 2 && this.followedPos > this.voiceFrom && this.followedPos < this.lastCutPos;
+      const to = tail ? this.followedPos : this.lastCutPos;
+      this.judgedAudio = { from: Math.max(this.voiceFrom, to - JUDGED_MAX_S * 16000), to, recited };
+      if (recited) this.recitedAudio = { from: this.judgedAudio.from, to, at: Date.now() };
+    }
     this.voiceFrom = null;
+    this.judgedFollowed = this.talkAfter = 0;
   }
 
   /** Plays him the audio the last reply was about; the seconds played, 0 when there is none (or it left the ring). */
   private playMyVoice(what: string): number {
     const ctx = this.outCtx;
-    const r = this.redoAudio;
-    const j = this.judgedAudio && !this.judgedAudio.recited && r && Date.now() - r.at < REDO_REPLAY_MS ? r : this.judgedAudio;
+    // what was last judged when it was recitation; after talk, the recitation a recent «أعد» was about, else the last
+    // recitation judged (never the talk: nothing to play when none is left on the tape)
+    const r = this.redoAudio && Date.now() - this.redoAudio.at < REDO_REPLAY_MS ? this.redoAudio : null;
+    const j = this.judgedAudio?.recited ? this.judgedAudio : r ?? this.recitedAudio;
     if (!ctx || !j || j.to <= j.from || this.tapePos - j.from > this.tape.length || this.praying) {
       this.ev.onEvent(`my voice: nothing to play (${what})`);
       return 0;
@@ -1645,6 +1661,8 @@ export class RecitationSession {
         this.heardWords += chunkWords;
         const got = chunkHits();
         if (got > 0) this.everFollowed = true;
+        if (got > 0) [this.judgedFollowed, this.followedPos, this.talkAfter] = [this.judgedFollowed + got, this.tapePos, 0];
+        else this.talkAfter += chunkWords;
         this.skipWords = got;
         this.cutWords += got;
         // Recitation is words followed, not a place moved: re-reading the ayah just before his place brings the tracker
