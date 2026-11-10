@@ -550,7 +550,11 @@ export class PositionTracker {
       const behind: ReturnType<typeof fits>[] = [];
       for (let k = this.ptr - 9; k >= 0; k--) behind.push(fits(k)); // nearest first
       const back = behind.reduce((b, f) => (f.hit > b.hit ? f : b), none);
-      if (!enough(back) || back.hit <= best.hit) return;
+      // …or its head alone: four words or more from an ayah's first word, one after the other, when the rest of the
+      // stretch reads nowhere. He took the passage up again from its beginning and left the text at the same place
+      // (2026-11-10 12:41, 183 s: «واتل عليهم نبأ إبراهيم إذ | جاء ربه بقلب سليم» came back as one piece, 5 of 9 words
+      // under the 70 %: not followed back, and the «أعِد» and the fath he then asked for were two ayat further on)
+      if (!(enough(back) || this.headRun(back) >= 4) || back.hit <= best.hit) return;
       if (behind.some((f) => f.hit >= back.hit && Math.abs(f.start - back.start) > 8)) return;
       for (let k = Math.max(0, this.ptr - 8); k < this.ptr + 8 && k < this.words.length; k++) if (fits(k).hit >= back.hit) return;
       this.ptr = back.end;
@@ -797,6 +801,16 @@ export class PositionTracker {
   /** A stretch ended (the session cut it): the pieces that come next are another stretch. */
   cut() {
     this.tail = [];
+  }
+
+  /** How many of a stretch's first words a fit follows one after the other from an ayah's first word (0: its first
+   *  word is not followed, or not at an ayah's beginning). */
+  private headRun(f: { start: number; per: number[] }): number {
+    const W = this.words;
+    if (f.start < 0 || f.per[0] !== f.start || (f.start > 0 && W[f.start - 1].idx === W[f.start].idx)) return 0;
+    let n = 0;
+    while (n < f.per.length && f.per[n] === f.start + n) n++;
+    return n;
   }
 
   /** The two words before index `a` (an ayah's last) are the two before index `b` (the last of the ayah before the
