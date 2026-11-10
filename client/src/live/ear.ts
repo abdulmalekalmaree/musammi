@@ -77,9 +77,10 @@ const COVER = 0.7; // the second transcript must hold this share of the words th
  *   (the same audio as «قالوا أرجه وأخاه وابعث في المدائن حاشرين», the whole ayah, 4 readings of 9);
  * - nor is a word the first transcript wrote in another's place when it is a similar ayah's own word there: that is the
  *   slip between two mutashabih ayat itself, which no transcript writes by chance, while the second one, given the ayah
- *   before again as its lead, writes the surah's own word (12:41 replayed 28 times, his «…وقومه ماذا تعبدون» for 26:70
- *   «…وقومه ما تعبدون» right after 26:69: the first hearing wrote «ماذا» 19 times, the second «ما» 28 times of 28, and
- *   the «أعِد» played twice; said after «قالوا نعبد أصناما» instead, both wrote «ماذا» every time).
+ *   before again as its lead, writes the surah's own word (12:41 replayed 31 times before this rule, his «…وقومه ماذا
+ *   تعبدون» for 26:70 «…وقومه ما تعبدون» right after 26:69: the first hearing wrote «ماذا» 21 times, the second «ما» 31
+ *   times of 31, and it took the «أعِد» back 19 times; said after «قالوا نعبد أصناما» instead, both wrote «ماذا» every
+ *   time. With the rule, 6 runs: the «أعِد» played in all 4 where the first hearing had «ماذا»).
  */
 export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard: string, first: FirstHearing): Opinion {
   // the opening letters spelled apart are one word (the tracker joins them, but only if they reach it: «ط س م» for 26:1,
