@@ -8,7 +8,12 @@ import type { Ayah } from './reference';
 /** A word without the particle it carries («فلأقطعن» / «لأقطعن», «ليغفر» / «يغفر», «بربنا» / «ربنا»), so the twins of
  *  two surahs meet. */
 const stem = (w: string) => w.replace(/^[وف](?=.{3})/, '').replace(/^[بل](?=.{4})/, '');
-const tokens = (x: Ayah) => normalizeTranscript(x.c || x.t).split(' ').filter((w) => w.length >= 2).map(stem);
+const tokenized = new WeakMap<Ayah, string[]>(); // (an ayah's words, once: the scans below read every ayah)
+const tokens = (x: Ayah) => {
+  let t = tokenized.get(x);
+  if (!t) tokenized.set(x, (t = normalizeTranscript(x.c || x.t).split(' ').filter((w) => w.length >= 2).map(stem)));
+  return t;
+};
 
 // How rare a word is in the mushaf (log of ayat / ayat holding it): «ضير» tells, «قالوا» hardly does.
 const weights = new WeakMap<Ayah[], Map<string, number>>();
@@ -34,6 +39,75 @@ function alike(quran: Ayah[], a: Ayah, b: Ayah): { score: number; rare: number }
 }
 
 const STRONG = 0.45; // …with two rare words shared: twins by their words
+
+/** The mushaf's words counted now (some 60 ms once on a desktop, more on a phone), not at his first slip. */
+export const warmTwins = (quran: Ayah[]) => void idf(quran);
+
+/** Two ayat that read alike enough for one to be said for the other: the words they have in common, in the same order,
+ *  are three at least, 60 % of the shorter ayah and 40 % of the longer, two of them rare. Stricter than similarAyah's
+ *  own rule, which picks the best ayah of a surah he named: taken as a yes or no over the whole mushaf, that rule gives
+ *  half the ayat a twin (a short ayah, «الرحمن الرحيم», «الحمد لله رب العالمين», lies inside many long ones). */
+export function twins(quran: Ayah[], a: Ayah, b: Ayah): boolean {
+  const A = tokens(a), B = tokens(b);
+  const short = Math.min(A.length, B.length), long = Math.max(A.length, B.length);
+  if (short < 3) return false;
+  // the longest run of words common to both in order (not necessarily side by side)
+  const d = Array.from({ length: A.length + 1 }, () => new Array<number>(B.length + 1).fill(0));
+  for (let i = 1; i <= A.length; i++)
+    for (let k = 1; k <= B.length; k++) d[i][k] = A[i - 1] === B[k - 1] ? d[i - 1][k - 1] + 1 : Math.max(d[i - 1][k], d[i][k - 1]);
+  const n = d[A.length][B.length];
+  if (n < 3 || n < short * 0.6 || n < long * 0.4) return false;
+  const w = idf(quran);
+  let rare = 0;
+  for (let i = A.length, k = B.length; i > 0 && k > 0; ) {
+    if (A[i - 1] === B[k - 1]) {
+      if ((w.get(A[i - 1]) ?? 0) >= 4) rare++;
+      i--, k--;
+    } else if (d[i - 1][k] >= d[i][k - 1]) i--;
+    else k--;
+  }
+  return rare >= 2;
+}
+
+/**
+ * He is followed at a place (`due`: the ayah he is in or about to begin; `done`: the last one he finished) and his
+ * words are found at `to`, elsewhere in the mushaf. That is a slip into the passage that reads like his place, not a
+ * move, when `to` stands where memory slides to:
+ * - 'instead': it is the twin of the ayah due, said in its place;
+ * - 'before': it is the ayah just before that twin, one the other passage has and his has not (2026-11-10 12:41: after
+ *   26:69 «واتل عليهم نبأ إبراهيم» he said «إذ جاء ربه بقلب سليم», al-Ṣāffāt 84, whose next ayah «إذ قال لأبيه وقومه ماذا
+ *   تعبدون» is the twin of 26:70; the app took it for a move and judged the next minute by al-Ṣāffāt);
+ * - 'after': it follows the twin of the ayah he just finished (he slid from one ending to what follows its twin).
+ * A move, even into that passage, starts elsewhere: at its head («وإن من شيعته لإبراهيم»), or at the twin of what he
+ * just read (to compare the two). Null: no such place.
+ */
+export function twinSlip(quran: Ayah[], due: Ayah, done: Ayah | null | undefined, to: Ayah): 'instead' | 'before' | 'after' | null {
+  const i = quran.indexOf(to);
+  if (i < 0 || to === due || to === done) return null;
+  if (twins(quran, due, to)) return 'instead';
+  const next = quran[i + 1], prev = quran[i - 1];
+  if (next && next.s === to.s && next !== due && twins(quran, due, next)) return 'before';
+  if (done && prev && prev.s === to.s && prev !== done && twins(quran, done, prev)) return 'after';
+  return null;
+}
+
+/**
+ * The word he said (`said`, right after `before`) where `ayah` has another: is it the wording of an ayah that reads
+ * like it? That ayah, when it has `said` right after `before` and `ayah` has not the word at all («…وقومه ماذا تعبدون»,
+ * al-Ṣāffāt 85, said for 26:70 «…وقومه ما تعبدون»). A transcript does not come by such a word by chance: it is the slip
+ * between the two ayat itself. Null: no such ayah.
+ */
+export function twinWording(quran: Ayah[], ayah: Ayah, before: string, said: string): Ayah | null {
+  const w = stem(normalizeTranscript(said)), b = stem(normalizeTranscript(before));
+  const A = tokens(ayah);
+  if (w.length < 2 || !b || A.includes(w) || !A.includes(b)) return null;
+  for (const x of quran) {
+    if (x === ayah) continue;
+    const B = tokens(x);
+    if (B.some((t, i) => i > 0 && t === w && B[i - 1] === b) && twins(quran, ayah, x)) return x;
+  }
+  return null;
+}
 
 export interface Similar {
   ayah: Ayah;

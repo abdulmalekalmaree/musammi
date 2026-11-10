@@ -57,6 +57,9 @@ export interface FirstHearing {
   words: number;
   reach: number;
   passed: number;
+  /** A word it wrote in another's place that is a similar ayah's own word there («ماذا», al-Ṣāffāt 85, for 26:70's «ما»):
+   *  what to call it in the reason. Unset: none. */
+  twin?: string;
 }
 
 const COVER = 0.7; // the second transcript must hold this share of the words the first one wrote
@@ -71,7 +74,13 @@ const COVER = 0.7; // the second transcript must hold this share of the words th
  *   «وابعث» the first transcript had heard is not among them);
  * - a word the first transcript heard him pass over, its two neighbours each heard as the mushaf has them, is not made
  *   good by a second one that writes it: the transcription fills such a word in from its own knowledge of the text
- *   (the same audio as «قالوا أرجه وأخاه وابعث في المدائن حاشرين», the whole ayah, 4 readings of 9).
+ *   (the same audio as «قالوا أرجه وأخاه وابعث في المدائن حاشرين», the whole ayah, 4 readings of 9);
+ * - nor is a word the first transcript wrote in another's place when it is a similar ayah's own word there: that is the
+ *   slip between two mutashabih ayat itself, which no transcript writes by chance, while the second one, given the ayah
+ *   before again as its lead, writes the surah's own word (12:41 replayed 31 times before this rule, his «…وقومه ماذا
+ *   تعبدون» for 26:70 «…وقومه ما تعبدون» right after 26:69: the first hearing wrote «ماذا» 21 times, the second «ما» 31
+ *   times of 31, and it took the «أعِد» back 19 times; said after «قالوا نعبد أصناما» instead, both wrote «ماذا» every
+ *   time. With the rule, 6 runs: the «أعِد» played in all 4 where the first hearing had «ماذا»).
  */
 export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard: string, first: FirstHearing): Opinion {
   // the opening letters spelled apart are one word (the tracker joins them, but only if they reach it: «ط س م» for 26:1,
@@ -94,6 +103,7 @@ export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard:
   // فاتيا فرعون فقولا», back to the ayah's start after «أعد»)
   if (t.heardSince(m).reach < first.reach) return no(`stops before «${t.printed(first.reach - 1, first.reach)}», which the first hearing has`);
   if (first.passed >= 0) return no(`the first hearing has «${t.printed(first.passed, first.passed + 1)}» passed over`);
+  if (first.twin) return no(`the first hearing has ${first.twin}`);
   return { right: true, why: r.broke ? 'corrected' : 'followed', words: said.length };
 }
 

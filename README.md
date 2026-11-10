@@ -209,6 +209,10 @@ sequenceDiagram
 - [`MushafLocator`](client/src/live/reference.ts) finds a recited stretch anywhere in the mushaf, waiting
   while mutashabihat still fit several places. Prayer mode uses it to find your place, and exams
   use it to catch an answer recited from somewhere else.
+- A place found in another surah is not followed as a move when it stands where memory slides to in a passage
+  that reads like yours (the twin of the ayah due, the ayah before that twin, or what follows the twin of the ayah
+  just finished): your place is kept, the «أعِد» and the fath come from it, and you are followed there only if you
+  read on.
 - In prayer, a «أعِد» after a stretch whose words all matched exactly and that stopped mid-ayah is muted (a pause
   mistaken for a slip).
 </details>
