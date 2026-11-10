@@ -44,6 +44,13 @@ const TEXT_SIZES = [0.8, 0.9, 1, 1.15, 1.3, 1.5];
 const OPEN_PAGE_MS = 1200; // a page he turned to and stayed on is where he will recite (not each page swiped past)
 const MISS_MS = 4000;
 const FRESH_MS = 1200; // a word just written keeps the ink colour this long
+// The connection is lost and has not come back at once (session.ts `lost`): what the reciter must know is that the
+// teacher does not hear him now. «لحظة، أستأنف الجلسة…» stood for ten minutes on 2026-11-10 12:41 while he recited.
+const LOST_STATUS = 'انقطع الاتصال: شيخك لا يسمعك';
+const LOST_NOTE = 'انقطع الاتصال وأحاول إعادته. شيخك لا يسمعك الآن.';
+const REFUSED_NOTE = 'هذه الجلسة لا تُحفظ إلا على هذا الجهاز: الرابط الخاص المحفوظ فيه مرفوض. افتح رابطك الخاص من جديد.';
+// with a Gemini key alone (no private link) nothing leaves the phone but the voice to Google: said where he starts
+const LOCAL_ONLY = 'جلساتك تُحفظ على هذا الجهاز وحده، ولا يُسجَّل صوتك.';
 
 const store = {
   get(key: string) {
@@ -264,7 +271,6 @@ export const App: React.FC = () => {
   // the mode on the screen: its title, address and manifest (what «Install app» installs); the mushaf's data, once
   useEffect(() => {
     modeRef.current = mushafMode ? 'mushaf' : undefined;
-    document.title = mushafMode ? MUSHAF_TITLE : TITLE;
     setManifest(accessKey, mushafMode);
     const path = mushafMode ? '/mushaf' : '/';
     if (location.pathname !== path) window.history.replaceState(null, '', path + location.search + location.hash);
@@ -275,6 +281,11 @@ export const App: React.FC = () => {
       .catch(() => setNote('تعذّر تحميل بيانات المصحف'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mushafMode]);
+  // The tab's title: the mode, and «انقطع الاتصال» while the teacher does not hear him. A tab in the background shows
+  // nothing else, and he may be reciting with it there (11-10 12:41: ten minutes, the laptop's tab hidden).
+  useEffect(() => {
+    document.title = (state === 'lost' ? 'انقطع الاتصال · ' : '') + (mushafMode ? MUSHAF_TITLE : TITLE);
+  }, [state, mushafMode]);
   const pageOf = useMemo(() => (layout ? pageIndex(layout) : null), [layout]);
   const wordsOn = useMemo(() => (layout ? pageWords(layout) : null), [layout]);
   // switched to the page mid-session: it opens where he is
@@ -339,7 +350,7 @@ export const App: React.FC = () => {
       .catch(() => {});
   }, [accessKey]);
 
-  const active = state === 'connecting' || state === 'listening' || state === 'reconnecting';
+  const active = state === 'connecting' || state === 'listening' || state === 'reconnecting' || state === 'lost';
 
   useEffect(() => {
     if (!active) return;
@@ -597,7 +608,9 @@ export const App: React.FC = () => {
           onState: (st, detail) => {
             if (session.current !== s) return; // replaced by a newer start(), or already stopped
             if (st === 'closed' && detail) {
-              // the session ended itself (idle, quota, connection): save it like «إنهاء»
+              // the session ended itself (idle, quota, connection): save it like «إنهاء», with why (11-10 12:41 ended
+              // with no event saying so)
+              onEvent('ended: ' + detail);
               setNote(detail);
               stop();
               return;
@@ -718,8 +731,13 @@ export const App: React.FC = () => {
   const status =
     state === 'connecting' ? 'جارٍ الاتصال…'
     : state === 'reconnecting' ? 'لحظة، أستأنف الجلسة…'
+    : state === 'lost' ? LOST_STATUS
     : state === 'listening' ? (mushaf ? `يُتلى: ${mushaf} — المس للإيقاف` : link === 'stalled' ? 'الشبكة بطيئة، صوتك لم يصل بعد' : speaking ? 'الشيخ يتكلّم' : praying ? 'معك في صلاتك' : link === 'unheard' ? 'لا تصلني كلماتك: قرّب الهاتف أو ارفع صوتك' : verdict === 'doubt' ? 'كلمة لم أتابعها في المصحف' : link === 'sending' ? 'صوتك يصلني' : 'أستمع إليك')
     : 'اضغط وتكلّم';
+
+  // while the connection is lost the screen says so in full (the status line is one short line, cut on the mushaf screen)
+  const shownNote = state === 'lost' ? LOST_NOTE : note;
+  const busy = state === 'connecting' || state === 'reconnecting' || state === 'lost';
 
   if (mushafMode) {
     const marks: MushafMarks = { on: written, fresh, missed, miss, play: playWord };
@@ -734,9 +752,10 @@ export const App: React.FC = () => {
         marks={marks}
         status={status}
         position={position}
-        note={note}
+        note={shownNote}
         active={active}
-        busy={state === 'connecting' || state === 'reconnecting'}
+        busy={busy}
+        lost={state === 'lost'}
         speaking={speaking || !!mushaf}
         link={state === 'listening' ? link : 'quiet'}
         heard={heard}
@@ -798,7 +817,7 @@ export const App: React.FC = () => {
       <main className={`stage ${lines.length || card ? 'has-content' : ''}`}>
         <button
           ref={orb}
-          className={`orb ${active ? 'on' : ''} ${speaking || mushaf ? 'speaking' : ''} ${state === 'connecting' || state === 'reconnecting' ? 'busy' : ''} ${state === 'listening' && verdict ? verdict : ''} ${state === 'listening' && link !== 'quiet' ? link : ''}`}
+          className={`orb ${active ? 'on' : ''} ${speaking || mushaf ? 'speaking' : ''} ${busy ? 'busy' : ''} ${state === 'lost' ? 'lost' : ''} ${state === 'listening' && verdict ? verdict : ''} ${state === 'listening' && link !== 'quiet' ? link : ''}`}
           onClick={mushaf ? () => session.current?.stopMushaf(true) : active ? stop : () => start()}
           aria-label={mushaf ? 'إيقاف التلاوة' : active ? 'إنهاء الجلسة' : 'ابدأ'}
         >
@@ -806,14 +825,14 @@ export const App: React.FC = () => {
           {heard > 0 && <span key={heard} className="ripple" aria-hidden="true" />}
           <span className="dot" aria-hidden="true" />
         </button>
-        <p className="status">{status}</p>
+        <p className={`status ${state === 'lost' ? 'lost' : ''}`}>{status}</p>
         {(position || (praying && active)) && (
           <p className="where">
             {praying && active && <span className="prayer">في الصلاة</span>}
             {position}
           </p>
         )}
-        {note && <p className="note">{note}</p>}
+        {shownNote && <p className="note" role={state === 'lost' ? 'alert' : undefined}>{shownNote}</p>}
 
         {card && (
           <button className="card" onClick={() => setCard(null)} aria-label="إخفاء">
@@ -873,8 +892,8 @@ export const App: React.FC = () => {
       )}
 
       {praying && active && veil && (
-        <button className="veil" onClick={() => setVeil(false)} aria-label="إظهار الشاشة">
-          <span>في الصلاة</span>
+        <button className={`veil ${state === 'lost' ? 'lost' : ''}`} onClick={() => setVeil(false)} aria-label="إظهار الشاشة">
+          <span>{state === 'lost' ? 'في الصلاة · انقطع الاتصال' : 'في الصلاة'}</span>
         </button>
       )}
 

@@ -259,6 +259,11 @@
   color: var(--parchment-dim);
 }
 
+/* the connection is lost and not back yet (index.css .orb.lost) */
+.mstatus.lost {
+  color: var(--miss);
+}
+
 .mstage {
   position: relative;
   min-height: 0;

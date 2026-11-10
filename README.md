@@ -70,6 +70,7 @@ Warsh by default, and seven other riwayat of the King Fahd Complex mushafs.**
 | **Review the session** | «راجع الجلسة» or «ما أخطائي حتى الآن؟»: what you have read, every «أعِد» with the words heard and the mushaf's, and where you are — from the app's record, so a reconnect loses nothing. |
 | **The mushaf page** | Say «افتح المصحف» or tap the book in the header, even mid-session: the Madina Warsh page replaces the conversation, open where you are, with what you have recited already written. Hide the writing and the page writes each word you recite right in its place; never a fath there. «ارجع إلى الكلام» or the menu brings the conversation back. See below. |
 | **Memory** | Past sessions stay on the phone, and the teacher can go over your earlier mistakes. |
+| **Says when it cannot hear you** | If the connection drops the app reconnects by itself, also with its tab in the background. While it has not, the screen, the tab's title and the orb say «انقطع الاتصال: شيخك لا يسمعك»; the last 75 seconds you recited are sent when it is back. A session that cannot recover ends, says since when it has not heard you, and frees the microphone. |
 
 ### Mushaf mode (experimental)
 
