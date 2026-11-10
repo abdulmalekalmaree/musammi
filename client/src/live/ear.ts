@@ -104,7 +104,10 @@ const FINAL_WAIT_MS = 1500;
 const QUEUE_MAX = 300; // frames (30 s) kept while the connection is not up: more is a stretch too old to matter
 const AGAIN_MAX = 80; // frames (8 s), from his first sound: a stretch longer than this is not sent again before the next one
 const LEAD_FRAMES = 3; // the quiet kept before his first sound
-const BEHIND_BYTES = 90_000; // ~2 s of audio waiting in its own socket: the link is slow, a frame more would only take from the teacher's
+// ~2 s of audio waiting in its own socket beyond what this stretch's start sent at once (the stretch before, again: up to
+// ~350 KB in one go, which alone tripped this check and left 45 % of the stretches unvouched in a live run, 11-10): the
+// link is slow, a frame more would only take from the teacher's
+const BEHIND_BYTES = 90_000;
 const MAX_FAILS = 3; // connections in a row that never came up or dropped at once: no second ear for a while
 const RETRY_MS = 60_000; // ...then one more try when he next recites
 const LIVED_MS = 5000; // a connection that lasted this long was no failure
@@ -134,6 +137,7 @@ export class LiveEar implements Ear {
   private upAt = 0;
   private open = false; // an activity is open on the connection
   private joined = false; // ...and it began with the stretch before, sent again
+  private burst = 0; // the bytes of that stretch, sent at once when this activity opened
   private early = ''; // a final that came while its activity was still open
   private awaiting: Cut | null = null; // activityEnd sent: its final is awaited, and nothing goes out meanwhile
   private queue: (Frame | Cut)[] = []; // frames and cuts not yet sent, in order
@@ -205,8 +209,11 @@ export class LiveEar implements Ear {
           this.send({ realtimeInput: { activityStart: {} } });
           this.open = true;
           // the stretch before goes first: the two are read as one, and a word at the cut between them keeps its neighbours
+          // (not on a link already behind: the window is then the stretch alone)
+          if ((this.ws?.bufferedAmount ?? 0) > BEHIND_BYTES) this.prev = null;
           this.joined = !!this.prev;
-          for (const f of this.prev ?? []) this.audio(f);
+          this.burst = 0;
+          for (const f of this.prev ?? []) this.burst += this.send({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data: f } } });
           this.prev = null;
         }
         this.audio(x.data);
@@ -236,7 +243,7 @@ export class LiveEar implements Ear {
   }
 
   private audio(data: string) {
-    if ((this.ws?.bufferedAmount ?? 0) > BEHIND_BYTES) {
+    if ((this.ws?.bufferedAmount ?? 0) > BEHIND_BYTES + this.burst) {
       this.whole = false; // not sent: the stretch cannot be vouched for
       return;
     }
@@ -264,6 +271,7 @@ export class LiveEar implements Ear {
     for (const x of this.queue) if ('done' in x) x.done(null);
     this.queue = [];
     this.open = this.joined = false;
+    this.burst = 0;
     this.whole = true;
     this.early = '';
     this.cur = [];
@@ -271,8 +279,12 @@ export class LiveEar implements Ear {
     this.prev = null;
   }
 
-  private send(obj: unknown) {
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(obj));
+  /** The bytes it put in the socket (0: not open). */
+  private send(obj: unknown): number {
+    if (this.ws?.readyState !== WebSocket.OPEN) return 0;
+    const m = JSON.stringify(obj);
+    this.ws.send(m);
+    return m.length;
   }
 
   private drop() {

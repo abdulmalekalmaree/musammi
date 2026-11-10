@@ -26,11 +26,14 @@ class FakeWS {
   onclose: ((e: { code: number; reason: string }) => void) | null = null;
   onerror: (() => void) | null = null;
   binaryType = '';
+  bufferedAmount = 0;
+  slow = false; // nothing it is given leaves: bufferedAmount only grows
   constructor(public url: string) {
     sockets.push(this);
   }
   send(x: string) {
     this.sent.push(JSON.parse(x));
+    if (this.slow) this.bufferedAmount += x.length;
   }
   close() {
     this.readyState = 3;
@@ -426,6 +429,39 @@ Date.now = realNow;
   ear.close();
   ear.feed('h0', true);
   check('closed: nothing more is taken', (await ear.cut()) === null, null);
+}
+{
+  // the stretch before, sent again at once when the next one opens (~4 KB a frame), is no sign of a slow link by itself
+  // (it was: 45 % of the stretches of a live run went unvouched, 11-10); a socket already behind is
+  const ear = new LiveEar(async () => ({ token: 'tok', model: 'models/x' }));
+  ear.warm();
+  await tick();
+  const ws = sockets.at(-1)!;
+  ws.up();
+  const big = (k: string) => k + 'A'.repeat(4300);
+  const final = (text: string) => ws.say({ serverContent: { inputTranscription: { text }, generationComplete: true } });
+  for (let i = 0; i < 3; i++) ear.feed(big('a' + i), true);
+  let p = ear.cut();
+  final('أول');
+  await p; // (the stretch under way when it began to listen: never vouched for)
+  for (let i = 0; i < 30; i++) ear.feed(big('b' + i), true);
+  p = ear.cut();
+  final('فلما تراءى الجمعان');
+  const hb = await p;
+  ws.slow = true;
+  for (let i = 0; i < 5; i++) ear.feed(big('c' + i), true);
+  const behind = ws.bufferedAmount;
+  p = ear.cut();
+  final('فلما تراءى الجمعان قال أصحاب موسى');
+  const hc = await p;
+  check('3 s of the stretch before sent again at once (~130 KB queued): the next stretch is still whole, both heard', hb?.stretches === 1 && hc?.stretches === 2 && behind > 120_000, { hb, hc, behind });
+  // the socket is behind before the next stretch opens: the one before is not sent again, and a frame is not sent either
+  for (let i = 0; i < 3; i++) ear.feed(big('d' + i), true);
+  p = ear.cut();
+  final('قال كلا');
+  const hd = await p;
+  check('…a socket already more than ~2 s behind: the stretch is not sent again, a frame is held back, no opinion', hd === null, { hd, buffered: ws.bufferedAmount });
+  ear.close();
 }
 {
   // connections that never come up: three, then none for a while
