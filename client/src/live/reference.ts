@@ -183,12 +183,23 @@ export function spokenForm(printed: string): string | undefined {
   );
   return v && !v.includes(' ') ? v : undefined;
 }
-const simWord = (w: string, x: { w: string; h?: string; v?: string }) => Math.max(sim(w, x.w), x.h ? sim(w, x.h) : 0, x.v ? sim(w, x.v) : 0);
+// The hamza on its seat as the letter of the seat: the transcription writes «ائت», «بئر», «يؤمنون» where a riwaya with
+// ibdal has «ايت», «بير», «يومنون». A short word fell under every threshold on that one letter (26:9 «أَنِ اِ۪يتِ» read
+// right was never followed: 2026-11-09 22:52 on the phone and again in the 11-10 replay, where it cost a «أعد»).
+const seatFold = (w: string) => (/[ؤئ]/.test(w) ? w.replace(/ؤ/g, 'و').replace(/ئ/g, 'ي') : w);
+const simWord = (w: string, x: { w: string; h?: string; v?: string }) => {
+  const f = seatFold(w);
+  return Math.max(sim(w, x.w), x.h ? sim(w, x.h) : 0, x.v ? sim(w, x.v) : 0, f !== w ? sim(f, seatFold(x.w)) : 0);
+};
 
 const SEATS = new Set('اءأإآئؤ'); // the hamza, its seats, the alif the transcription writes or drops («السموات»)
 // a hamza seat for the letter of its vowel (Warsh's ibdal is written «يومنون», the transcription writes «يؤمنون»)
+// ...and a letter for its emphatic twin, which the transcription swaps freely («وعسيهم» for «وعصيهم», 26:43 read right:
+// a «أعد» in the 11-10 replay): no slip of memory changes a word by its emphasis alone
+const TWINS = ['سص', 'تط', 'دض', 'ذظ'];
 const sameSeat = (x: string, y: string) =>
-  (SEATS.has(x) && SEATS.has(y)) || (/[وؤ]/.test(x) && /[وؤ]/.test(y)) || (/[يئ]/.test(x) && /[يئ]/.test(y));
+  (SEATS.has(x) && SEATS.has(y)) || (/[وؤ]/.test(x) && /[وؤ]/.test(y)) || (/[يئ]/.test(x) && /[يئ]/.test(y)) ||
+  TWINS.some((t) => t.includes(x) && t.includes(y));
 const PREFIX = new Set('يتناأ'); // a first letter it swaps («ينزل» for «ننزل»)
 const FADED = new Set('نهاوي'); // a last letter it loses at a stop («يجأرو»)
 /** The heard word differs from the mushaf's only the way the transcription errs (11-09 campaign, the recorded reciters):
@@ -228,7 +239,10 @@ export function noiseLike(heard: string, own: string): boolean {
       i--, j--;
     } else if (i > 0 && j > 0 && d[i][j] === d[i - 1][j - 1] + 1) {
       const [x, y] = [a[i - 1], b[j - 1]]; // substitution
-      if (!(sameSeat(x, y) || (i === 1 && j === 1 && PREFIX.has(x) && PREFIX.has(y)))) return false;
+      // (the last letter of a long word, ى for the rasm's alif: «تراءى» is how «تَرَٰٓءَا» is written by the transcription;
+      // not a short word: «إلى» / «إلا»)
+      const tail = i === m && j === n && Math.min(m, n) >= 5 && /[يا]/.test(x) && /[يا]/.test(y);
+      if (!(sameSeat(x, y) || tail || (i === 1 && j === 1 && PREFIX.has(x) && PREFIX.has(y)))) return false;
       i--, j--;
     } else if (j > 0 && d[i][j] === d[i][j - 1] + 1) {
       const y = b[j - 1]; // the mushaf's letter not heard
@@ -351,6 +365,41 @@ export class PositionTracker {
   /** The robust farsh words heard, each in Hafs's form or in this riwaya's own (rung 0 of the riwaya check, campaign
    *  2026-11-09): the session takes them (takeFarsh) and asks once when he reads Hafs's. */
   private farsh: FarshHeard[] = [];
+  /** Every word heard since the range was opened, in order: the mushaf's word it was followed at, or -1 (it fits
+   *  nowhere near); `loose`: the places in the trail followed but not as the mushaf has the word (another word that
+   *  looks like it, Hafs's form). What since() reads: where he left the text, and whether he went back and read it right. */
+  private trail: number[] = [];
+  private said: string[] = []; // the words themselves, beside the trail
+  private loose = new Set<number>();
+  /** The stretch being heard, as it comes in pieces (two words a piece on average): its words, and his place when it
+   *  began. A piece alone is too short to be placed; the stretch so far is (11-09 23:14: back to 26:60 after «أعد»,
+   *  read right in pieces of two and three words, and only «موسى» was followed, at the wrong ayah). */
+  private tail: string[] = [];
+  private tailAt = 0;
+  private placing = 0; // words of the stretch being placed that are on the trail already (its earlier pieces)
+  private placed = false; // placeStretch found the stretch a place
+
+  /** A word heard, onto the trail: followed at word k of the range (-1: nowhere), as the mushaf has it or not. */
+  private walked(w: string, k: number) {
+    this.trail.push(k);
+    this.said.push(w);
+    if (k >= 0 && this.strays(w, k)) this.loose.add(this.trail.length - 1);
+  }
+
+  /** Heard `w` at word k: not that word as the mushaf has it (the transcription's own kind of difference apart), or
+   *  Hafs's form of it. */
+  private strays(w: string, k: number): boolean {
+    const W = this.words[k];
+    const own = Math.max(sim(w, W.w.replace(/ءا/g, 'ا')), W.v ? sim(w, W.v) : 0, sim(seatFold(w), seatFold(W.w)));
+    const noise = own >= 0.88 || noiseLike(w, W.w) || (!!W.v && noiseLike(w, W.v));
+    return !noise || (!!W.h && sim(w, W.h) > own);
+  }
+
+  private trim(n: number) {
+    this.trail.length = Math.min(this.trail.length, Math.max(0, n));
+    this.said.length = this.trail.length;
+    for (const i of [...this.loose]) if (i >= this.trail.length) this.loose.delete(i);
+  }
 
   /**
    * A whole stretch (the transcript arrives per stretch): where in the range does it fit best? If clearly
@@ -361,22 +410,37 @@ export class PositionTracker {
     // start: the first word that fits (the search from k looks up to 6 words ahead for it)
     const fits = (k: number) => {
       let hit = 0, j = k, start = k;
-      const at: number[] = [], said: string[] = [];
+      const at: number[] = [], said: string[] = [], per: number[] = [];
       for (const w of ws) {
+        let found = -1;
         for (let t = j; t < Math.min(j + (hit ? 3 : 6), this.words.length); t++) {
-          if (simWord(w, this.words[t]) >= 0.8) { if (!hit) start = t; hit++; j = t + 1; at.push(t); said.push(w); break; }
+          if (simWord(w, this.words[t]) >= 0.8) { if (!hit) start = t; hit++; j = t + 1; at.push(t); said.push(w); found = t; break; }
         }
+        per.push(found);
       }
-      return { hit, start, end: j, at, said };
+      return { hit, start, end: j, at, said, per };
     };
-    const took = (f: { at: number[]; said: string[] }) => {
+    const took = (f: { at: number[]; said: string[]; per: number[] }) => {
       this.hits.push(...f.at);
       f.at.forEach((k, i) => this.heardFarsh(f.said[i], k));
+      // the stretch's words on the trail: each where it was placed (its pieces, already there, are taken back first)
+      this.trim(this.trail.length - this.placing);
+      f.per.forEach((k, i) => this.walked(ws[i], k));
+      // ...and the words heard just before it that the mushaf has just before its place: a first piece cut off from the
+      // stretch («فأتبعوهم مشرقين» | «فلما تراءى الجمعان…», back at 26:60 after a «أعد»: 11-09 23:14) is his reading too
+      const head = this.trail.length - ws.length;
+      for (let j = head - 1, k = f.at[0] ?? 0; j >= Math.max(0, head - 6) && k > 0 && this.trail[j] < 0 && simWord(this.said[j], this.words[k - 1]) >= 0.8; j--) {
+        k--;
+        this.trail[j] = k;
+        this.hits.push(k);
+        if (this.strays(this.said[j], k)) this.loose.add(j);
+      }
+      this.placed = true;
     };
     const here = fits(Math.max(0, this.ptr - 3));
     if (here.hit >= ws.length * 0.5) return; // continues where it was
     const enough = (f: { hit: number; start: number }) => f.start >= 0 && f.hit >= Math.max(4, ws.length * 0.7);
-    const none = { hit: 0, start: -1, end: 0, at: [] as number[], said: [] as string[] };
+    const none = { hit: 0, start: -1, end: 0, at: [] as number[], said: [] as string[], per: [] as number[] };
     if (this.matched < 6) {
       // The starting place is not confirmed yet (a range opened at the surah's start, or a quick restart where the
       // last session stopped, while he reads elsewhere in it): go where the stretch clearly fits, ahead or behind,
@@ -496,6 +560,8 @@ export class PositionTracker {
     this.pending = '';
     this.matched = 0;
     this.hits = [];
+    this.trim(0);
+    this.tail = [];
     this.reached = this.ptr;
     this.slipFrom = -1;
     this.onTrack = true;
@@ -510,6 +576,7 @@ export class PositionTracker {
     this.ptr = this.reached = k;
     this.slipFrom = -1;
     this.onTrack = true;
+    this.tail = [];
   }
 
   /** The ayah the reciter is in and how many of its words are behind him. */
@@ -554,12 +621,18 @@ export class PositionTracker {
     const done = joinLetters(normalizeTranscript(this.numbersAsWords(this.pending.slice(0, lastSpace))));
     this.pending = this.pending.slice(lastSpace + 1);
     const before = this.ptr;
-    this.placeStretch(done.split(' ').filter((w) => w.length >= 2));
+    const ws = done.split(' ').filter((w) => w.length >= 2);
+    if (ws.length >= 4) this.tail = []; // a piece long enough to be placed by itself
+    if (!this.tail.length) this.tailAt = this.ptr;
+    this.placed = false;
+    this.placing = 0;
+    this.placeStretch(ws);
     if (this.ptr !== before) {
       this.jumps++;
       this.reached = Math.max(this.reached, this.ptr);
       this.onTrack = true;
       this.wentOn();
+      this.tail = [];
       return true;
     }
     let words = 0, inOrder = 0;
@@ -575,10 +648,11 @@ export class PositionTracker {
         const sc = simWord(w, this.words[k]) - Math.abs(k - this.ptr) * 0.004;
         if (sc > bestScore) { bestScore = sc; best = k; }
       }
+      if (!this.placed) this.walked(w, best); // (a stretch placeStretch took where it was is on the trail already)
       if (best >= 0) {
         // exact only in this riwaya's own form: a Hafs form reaches the word but may be a real slip
         const W = this.words[best]; // «ءامنوا» is transcribed «امنوا»; the spoken form is this riwaya's own word too
-        const own = Math.max(sim(w, W.w.replace(/ءا/g, 'ا')), W.v ? sim(w, W.v) : 0);
+        const own = Math.max(sim(w, W.w.replace(/ءا/g, 'ا')), W.v ? sim(w, W.v) : 0, sim(seatFold(w), seatFold(W.w)));
         if (own - Math.abs(best - this.ptr) * 0.004 >= 0.88) this.exact++;
         else if (!noiseLike(w, W.w) && !(W.v && noiseLike(w, W.v))) this.odd++;
         if (W.h && sim(w, W.h) > own) this.hafs++;
@@ -596,7 +670,45 @@ export class PositionTracker {
     if (sure && !this.skipped) this.skipped = this.leftOut(before, this.hits.slice(h0));
     this.reached = Math.max(this.reached, this.ptr);
     this.wentOn();
+    if (ws.length < 4 && this.pieced(ws)) return true;
     return this.ptr !== before;
+  }
+
+  /** The stretch so far, in its pieces, does not read where the pieces were followed (under half its words in order):
+   *  placed as one stretch from where it began, as a transcript that came whole would have been. */
+  private pieced(ws: string[]): boolean {
+    this.tail.push(...ws);
+    if (this.tail.length > 14) this.tail.splice(0, this.tail.length - 14);
+    const n = this.tail.length;
+    if (n < 4 || n === ws.length) return false;
+    let inOrder = 0, p = -1;
+    for (const k of this.trail.slice(-n)) {
+      if (k >= 0 && (p < 0 || (k > p && k <= p + 3))) inOrder++;
+      if (k >= 0) p = k;
+    }
+    if (inOrder >= n * 0.5) return false;
+    const saved = this.ptr;
+    this.ptr = this.tailAt;
+    this.placed = false;
+    this.placing = n;
+    this.placeStretch(this.tail);
+    this.placing = 0;
+    if (!this.placed) {
+      this.ptr = saved;
+      return false;
+    }
+    this.placed = false;
+    this.jumps++;
+    this.reached = Math.max(this.reached, this.ptr);
+    this.onTrack = true;
+    this.wentOn();
+    this.tail = [];
+    return true;
+  }
+
+  /** A stretch ended (the session cut it): the pieces that come next are another stretch. */
+  cut() {
+    this.tail = [];
   }
 
   /** A whole ayah left out between two words the word loop followed one after the other (a short one: the loop looks
@@ -639,7 +751,13 @@ export class PositionTracker {
       }
     }
     if (best < 0) return false;
-    for (let k = best; k < best + bestN; k++) this.hits.push(k);
+    for (let k = best; k < best + bestN; k++) {
+      this.hits.push(k);
+      this.trail.push(k); // followed, but never trusted as read right (loose)
+      this.said.push('');
+      this.loose.add(this.trail.length - 1);
+    }
+    this.tail = [];
     if (best > this.ptr) this.jumps++;
     this.seen += bestN;
     this.matched += bestN;
@@ -695,20 +813,84 @@ export class PositionTracker {
   }
 
   mark() {
-    return { seen: this.seen, exact: this.exact, jumps: this.jumps, matched: this.matched, hafs: this.hafs, odd: this.odd, at: this.ptr };
+    return { seen: this.seen, exact: this.exact, jumps: this.jumps, matched: this.matched, hafs: this.hafs, odd: this.odd, at: this.ptr, trail: this.trail.length };
   }
 
   /** The whole state, to take a chunk back (his talk matched a word or two here and there: «اقرأ لي ثلاث آيات من
    *  سورة الشعراء» moved him to 26:3, 11-08 23:04). */
   save() {
-    const { ptr, pending, reached, matched, seen, exact, jumps, hafs, odd, slipFrom, slipTo, onTrack, skipped } = this;
-    return { ptr, pending, reached, matched, seen, exact, jumps, hafs, odd, slipFrom, slipTo, onTrack, skipped, hits: this.hits.length, ayat: this.ayat };
+    const { ptr, pending, reached, matched, seen, exact, jumps, hafs, odd, slipFrom, slipTo, onTrack, skipped, tailAt } = this;
+    return { ptr, pending, reached, matched, seen, exact, jumps, hafs, odd, slipFrom, slipTo, onTrack, skipped, tailAt, hits: this.hits.length, trail: this.trail.length, tail: [...this.tail], ayat: this.ayat };
   }
 
   restore(s: ReturnType<PositionTracker['save']>) {
     if (s.ayat !== this.ayat) return; // the range changed meanwhile: nothing to take back here
-    Object.assign(this, { ptr: s.ptr, pending: s.pending, reached: s.reached, matched: s.matched, seen: s.seen, exact: s.exact, jumps: s.jumps, hafs: s.hafs, odd: s.odd, slipFrom: s.slipFrom, slipTo: s.slipTo, onTrack: s.onTrack, skipped: s.skipped });
+    Object.assign(this, { ptr: s.ptr, pending: s.pending, reached: s.reached, matched: s.matched, seen: s.seen, exact: s.exact, jumps: s.jumps, hafs: s.hafs, odd: s.odd, slipFrom: s.slipFrom, slipTo: s.slipTo, onTrack: s.onTrack, skipped: s.skipped, tailAt: s.tailAt, tail: s.tail });
     this.hits.length = Math.min(this.hits.length, s.hits);
+    this.trim(s.trail);
+  }
+
+  /**
+   * His words since the mark, read against the mushaf from the place he was at then (`upTo`: only so far along the
+   * trail). `brk`: the first word of the mushaf he has not read right — passed over, or another word said in its place,
+   * or a word that only looks like it — and has not gone back to and read right since (-1: none). `broke`: there was
+   * such a word at some point. `pass`: the words of his last run read right in order, up to his place.
+   * (11-09 23:02: «قالوا يا موسى إما أن تلقي…» said for 26:42 was followed two ayat on, by «وقالوا», «موسى», «تلقف», and
+   * the fath he then asked for was «ما يافكون»; 23:14: «…بعصاك الحجر. أن اضرب بعصاك البحر فانفلق…», put right by himself
+   * in the same breath, got «أعد».)
+   */
+  since(m: { at?: number; trail?: number }, upTo = Infinity): { words: number; brk: number; broke: boolean; pass: number } {
+    let p = m.at ?? this.ptr, brk = -1, broke = false, pass = 0, words = 0, back = false;
+    const lose = (k: number) => {
+      brk = brk < 0 ? k : Math.min(brk, k);
+      broke = true;
+      pass = 0;
+      back = false;
+    };
+    for (let i = m.trail ?? this.trail.length; i < Math.min(upTo, this.trail.length); i++) {
+      const k = this.trail[i];
+      words++;
+      if (k < 0) {
+        lose(p++); // a word that fits nowhere near, said where word p was due (or added before it: a mistake too)
+        continue;
+      }
+      if (k > p) lose(p); // words p … k-1 passed over
+      else if (k < p - 1) {
+        pass = 0; // he went back: another run (k = p - 1 is the last word again: a stutter, a doubled word)
+        back = true;
+      }
+      if (this.loose.has(i)) lose(k);
+      else {
+        if (k === brk && back) brk = -1; // gone back to and read right this time (the due word after an added one is no mending)
+        pass++;
+      }
+      p = k + 1;
+    }
+    return { words, brk, broke, pass };
+  }
+
+  /** The word of his not yet complete (feed keeps it until the next one comes) fits the next word of the mushaf. */
+  pendingFits(): boolean {
+    const last = normalizeTranscript(this.pending).trim();
+    return !last || this.ptr >= this.words.length || simWord(last, this.words[this.ptr]) >= 0.72;
+  }
+
+  /** After a «أعد»: word k is where he must go back to. A fath starts there, and a stretch that reads there is
+   *  followed back to it first, until he goes back or reads on past the ayah he is in now. */
+  slipAt(k: number) {
+    if (k < 0 || k >= this.ptr || (this.slipFrom >= 0 && this.slipFrom <= k)) return;
+    this.slipFrom = k;
+    this.slipTo = this.words[Math.min(this.ptr, this.words.length - 1)].idx;
+  }
+
+  /** Where he is to go on from: his place, or after a «أعد» the word he must go back to (the next session starts there). */
+  resumeAt(): { ayah: Ayah; word: number } | undefined {
+    const k = this.fathAt();
+    const w = this.words[Math.min(k, this.words.length - 1)];
+    if (!w) return undefined;
+    let word = 0;
+    while (k - word - 1 >= 0 && this.words[k - word - 1].idx === w.idx) word++;
+    return k >= this.words.length ? this.position() : { ayah: this.ayat[w.idx], word };
   }
 
   /** Since the mark: 3+ words heard and every one of them followed at the place, in order (going back over words read
@@ -830,6 +1012,14 @@ export class PositionTracker {
   ayahAt(k: number): Ayah | undefined {
     const w = this.words[k];
     return w && this.ayat[w.idx];
+  }
+
+  /** The index after the last word of the ayah word k is in. */
+  ayahEnd(k: number): number {
+    const i = Math.max(0, Math.min(k, this.words.length - 1));
+    let e = i;
+    while (e < this.words.length && this.words[e].idx === this.words[i].idx) e++;
+    return e;
   }
 
   /** What the teacher said, when it is the mushaf's words at a place in the range, as printed there, nearest place
