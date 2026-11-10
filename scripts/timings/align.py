@@ -436,7 +436,7 @@ def run(slug: str, s: int) -> dict:
     rows = []
     span = [[round(B[i]), round(B[i + 1])] for i in range(S.n)]
     for i in range(1, S.n):  # a skipped stretch between two ayat (reciters.json "skip"): it is their boundary
-        sk = rough[i - 1] and rough[i] and T.skip_between(slug, s, rough[i - 1][-1][2], rough[i][0][1])
+        sk = rough[i - 1] and rough[i] and T.skip_between(slug, s, rough[i - 1], rough[i])
         if sk:
             span[i - 1][1], span[i][0] = sk
     for i, a in enumerate(S.ayat):
