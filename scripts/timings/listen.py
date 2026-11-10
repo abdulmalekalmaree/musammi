@@ -48,6 +48,9 @@ def ayah(slug: str, key: str) -> dict:
     rows = O.load(O.words_file(riwaya, slug, s), [])
     if not any(x['a'] == a for x in rows):
         return {'error': f'no timings for {key}'}
+    if any(x['a'] == a and O.gone(x) for x in rows):
+        return {'error': f'{key} is not in this recording (reciters.json "absent")'}
+    rows = [x for x in rows if not O.gone(x)]
     review = O.load(O.review_file(riwaya, slug), {'ayat': {}})
     marks = [m for m in O.load(O.marks_file(riwaya, slug), {'marks': []})['marks'] if m['s'] == s]
     cur, ok, errors = O.effective(rows, s, review, marks)

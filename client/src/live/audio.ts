@@ -80,8 +80,15 @@ export async function ayahSpan(key: RiwayaKey, surah: number, from: number, to: 
     if (words?.length) {
       const a = words.find((x) => x.a === from);
       const b = words.find((x) => x.a === Math.min(Math.max(to, from), words[words.length - 1].a));
-      if (!a || !b || a.w[0] == null) return { error: 'لا توجد هذه الآية في التسجيل' };
-      return { url, start: from === 1 ? 0 : a.w[0] / 1000, end: b.e / 1000, reciter: r.name, missing: !asked };
+      if (!a || !b) return { error: 'لا توجد هذه الآية في التسجيل' };
+      // an ayah with no time at all is missing from the published file itself (Benkirane 13:15–26): never played
+      // across, the student would follow a recitation that skips ayat (scripts/timings/reciters.json "absent")
+      const gone = words.filter((x) => x.a >= a.a && x.a <= b.a && x.w[0] == null).map((x) => x.a);
+      if (gone.length || a.w[0] == null) {
+        const which = gone.length > 1 ? `الآيات ${gone[0]}–${gone[gone.length - 1]}` : `الآية ${gone[0] ?? from}`;
+        return { error: `${which} من هذه السورة ليست في تسجيل ${r.name} (نقص في الملف المنشور نفسه)؛ تُشغَّل بقارئ آخر.` };
+      }
+      return { url, start: from === 1 ? 0 : a.w[0]! / 1000, end: b.e / 1000, reciter: r.name, missing: !asked };
     }
     if (from > 1) return { error: `لا توجد توقيتات الآيات لتسجيل ${r.name}؛ يمكن تشغيل السورة كاملة من أولها فقط، أو هذه الآيات بقارئ آخر.` };
     return { url, start: 0, end: Infinity, reciter: r.name, missing: !asked };
@@ -148,6 +155,7 @@ export function wordsSpan(
   const j = list.findIndex((x) => x.a === (to?.ayah ?? from.ayah));
   if (i < 0 || j < i) return null;
   const A = list[i], B = list[j];
+  if (list.slice(i, j + 1).some((x) => x.w[0] == null)) return null; // not in the recording (ayahSpan says so)
   let k = Math.max(0, Math.min(from.word ?? 0, A.w.length - 1));
   if (at === 'jumla') k = jumlaOf(A, k).first;
   while (k > 0 && A.w[k] == null) k--; // a word with no time: from the one before it

@@ -157,13 +157,13 @@ def surah_rate(raw: dict, rel) -> float | None:
 def build_all(slug: str, surahs: list[int]) -> dict:
     cfg = T.reciter(slug)
     q = T.quran(cfg['riwaya'])
-    data = {}
-    for s in surahs:
-        if os.path.exists(T.path('raw', slug, s, 'json')):
-            data[s] = load(slug, s)
+    # the recording's own numbers are taken over every surah aligned, also when only some are rebuilt (finish.sh
+    # SURAHS=13): the checks of one surah must not depend on which others were built with it
+    every = {s: load(slug, s) for s in range(1, 115) if os.path.exists(T.path('raw', slug, s, 'json'))}
+    data = {s: every[s] for s in surahs if s in every}
     # the recording's own numbers: ms of voice per letter, the longest plausible word, the low tail of the scores
     rates, voices, scores = [], [], []
-    for s, (raw, rel) in data.items():
+    for s, (raw, rel) in every.items():
         for r in raw['ayat']:
             if 'words' not in r:
                 continue

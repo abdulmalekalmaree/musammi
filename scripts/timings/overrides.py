@@ -82,6 +82,11 @@ def save(path: str, data: dict) -> None:
     os.replace(path + '.tmp', path)
 
 
+def gone(x: dict) -> bool:
+    """An ayah the recording does not have (publish.py, reciters.json "absent"): no time at all, not even its start."""
+    return x['w'][0] is None
+
+
 def blank(x: dict) -> dict:
     """An entry without word times: the ayah plays from its start."""
     n = len(x['w'])
@@ -137,17 +142,20 @@ def problems(x: dict) -> list[str]:
 
 def effective(rows: list[dict], s: int, review: dict, marks: list[dict]) -> tuple[dict[int, dict], set[int], list[str]]:
     """A surah's entries as they stand after the marks (the aligner's entry + marks), the ayat a listener accepted,
-    and what is wrong with the marks. rows: the surah's published file (the entry of every ayah nothing touches)."""
-    index = {x['a']: i for i, x in enumerate(rows)}
+    and what is wrong with the marks. rows: the surah's published file (the entry of every ayah nothing touches). An
+    ayah the recording does not have (no time at all, reciters.json "absent") is not there for the marks, and the
+    neighbour a boundary mark moves skips it."""
+    index = {x['a']: i for i, x in enumerate(rows) if not gone(x)}
     # the aligner's entry where the review file has it (never the published one, which may hold older marks)
     cur = {a: copy.deepcopy(review['ayat'][f'{s}:{a}']['entry']) if f'{s}:{a}' in review['ayat'] else copy.deepcopy(rows[i]) for a, i in index.items()}
-    errors = [f'{s}:{m["a"]}: not in the words file' for m in marks if m['a'] not in cur]
+    missing = {x['a'] for x in rows if gone(x)}
+    errors = [f'{s}:{m["a"]}: ' + ('not in the recording (absent)' if m['a'] in missing else 'not in the words file') for m in marks if m['a'] not in cur]
     mine = [m for m in marks if m['a'] in cur]
     starts = lambda m: 'word' not in m and 'start' in m
     ends = lambda m: 'end' in m and ('word' not in m or m['word'] == len(cur[m['a']]['w']) - 1)
     own_start = {m['a'] for m in mine if starts(m)}
     own_end = {m['a'] for m in mine if ends(m)}
-    order = [x['a'] for x in rows]
+    order = [x['a'] for x in rows if not gone(x)]
     ok: set[int] = set()
     for m in mine:
         a = m['a']
@@ -188,6 +196,8 @@ def apply(riwaya: str, slug: str, quiet: bool = False) -> dict:
         cur, ok, errors = effective(rows, s, review, by_surah.get(s, []))
         stats['errors'] += errors
         for i, row in enumerate(rows):
+            if gone(row):
+                continue
             a = row['a']
             key = f'{s}:{a}'
             x = cur[a]
@@ -215,7 +225,7 @@ def keep_base(riwaya: str, slug: str, s: int, ayat: list[int], review: dict | No
     path = review_file(riwaya, slug)
     given = review is not None
     review = review if given else load(path, {'reciter': slug, 'riwaya': riwaya, 'ayat': {}})
-    rows = {x['a']: x for x in load(words_file(riwaya, slug, s), [])}
+    rows = {x['a']: x for x in load(words_file(riwaya, slug, s), []) if not gone(x)}
     changed = False
     for a in ayat:
         if f'{s}:{a}' not in review['ayat'] and a in rows:

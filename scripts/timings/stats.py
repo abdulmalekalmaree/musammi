@@ -18,7 +18,7 @@ import tlib as T  # noqa: E402
 def main():
     slug = sys.argv[1]
     n = {'surahs': 0, 'ayat': 0, 'words': 0, 'passed': 0, 'doubted': 0, 'words_published': 0, 'with_repeat': 0, 'repeat_passed': 0,
-         'boundaries': 0, 'boundaries_in_pause': 0, 'jumla_starts': 0, 'onsets_moved': 0}
+         'boundaries': 0, 'boundaries_in_pause': 0, 'jumla_starts': 0, 'onsets_moved': 0, 'absent': 0}
     why: dict[str, int] = {}
     diffs, lead_quiet, pause_len, hours = [], [], [], 0.0
     only = [int(x) for x in sys.argv[2:]]
@@ -32,6 +32,7 @@ def main():
         xc = {e['a']: e for e in xc_all['ayat']}
         n['onsets_moved'] += xc_all.get('moved', 0)
         n['surahs'] += 1
+        n['absent'] += len(T.absent(slug, s))  # not in the recording: not counted among the ayat
         hours += rep['info']['ms'] / 3.6e6
         for x, v in zip(rows, rep['ayat']):
             e = xc.get(x['a'], {'problems': ['not cross-checked']})

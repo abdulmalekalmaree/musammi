@@ -97,6 +97,33 @@ O.save(O.marks_file(RW, SL), data)
 st = O.apply(RW, SL, quiet=True)
 check('unmarked: the aligner\'s entry returns', read()[3]['w'] == [8800, 10030] and not st['errors'], (read()[3], st))
 
+# 9. ayat the recording does not have (reciters.json "absent"): published with no time, untouched by the marks, and
+#    a boundary mark moves the ayah heard before the gap, not the missing one
+data['marks'] = []
+O.save(O.marks_file(RW, SL), data)
+try:
+    import tlib as T
+except ImportError as e:
+    print('skipped the absent checks:', e)
+else:
+    gap = [ROWS[0], T.absent_row(2, 4, ROWS[0]['e']), {**ROWS[2], 'w': [5600, 10000]}]
+    check('an absent ayah: no time at all, the previous end', gap[1] == {'a': 2, 'e': 5000, 'w': [None] * 4, 'g': [None] * 4, 'j': [0]} and O.gone(gap[1]), gap[1])
+    st = publish(copy.deepcopy(gap), {})
+    check('apply leaves it as it is, with no error', read()[2] == gap[1] and not st['errors'] and st['held'] == 0, (read()[2], st))
+    st = O.add_marks(RW, SL, [{'s': 7, 'a': 3, 'start': 5400}])
+    r = read()
+    check('a start mark after the gap ends the ayah before the gap', r[3]['w'][0] == 5400 and r[1]['e'] == 5400 and r[2] == gap[1], r)
+    st = O.add_marks(RW, SL, [{'s': 7, 'a': 2, 'start': 5100}])
+    check('a mark on the absent ayah is refused and said', read()[2] == gap[1] and any('7:2' in e for e in st['errors']), (read()[2], st))
+    save_cfg = T.reciters
+    T.reciters = lambda: {'x': {'riwaya': 'warsh', 'absent': {'13': [[15, 17], [20, 20]]}}}
+    check('absent ranges are inclusive, per surah', T.absent('x', 13) == {15, 16, 17, 20} and T.absent('x', 12) == set(), T.absent('x', 13))
+    T.reciters = save_cfg
+    import numpy as np
+    db_ = np.concatenate([np.random.default_rng(1).uniform(-30, -10, 6000), np.full(9000, -120.0)]).astype(np.float32)
+    rel_ = T.rel_of(db_)
+    check('digital silence is quiet even where it fills the threshold window', T.speech_ms(rel_, 60_000, 150_000) == 0 and T.speech_ms(rel_, 0, 60_000) > 30_000, T.speech_ms(rel_, 60_000, 150_000))
+
 # ── the second model's comparison ──
 try:
     import crosscheck as X

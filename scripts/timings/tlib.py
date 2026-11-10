@@ -61,6 +61,21 @@ def surah_ayat(key: str, s: int) -> list[dict]:
     return [x for (ss, _a), x in sorted(quran(key).items()) if ss == s]
 
 
+def absent(slug: str, s: int) -> set[int]:
+    """The ayat a recording does not have (reciters.json "absent": {"13": [[15, 26]]}, ranges inclusive): a gap in
+    the published file itself, found by the second model (Benkirane al-Ra'd goes from 13:14 to the last words of
+    13:26). They are left out of the alignment, and published with no times at all (w[0] null), which the app reads
+    as «not in this recording» (audio.ts ayahSpan)."""
+    spans = reciter(slug).get('absent', {}).get(str(s), [])
+    return {a for lo, hi in spans for a in range(lo, hi + 1)}
+
+
+def absent_row(a: int, n: int, after_ms: int) -> dict:
+    """The words-file entry of an ayah the recording does not have: no times; its end is the previous ayah's end, so
+    the ends still increase."""
+    return {'a': a, 'e': after_ms, 'w': [None] * n, 'g': [None] * n, 'j': [0]}
+
+
 def words_path(key: str, slug: str, s: int) -> str:
     return os.path.join(PUB, key, 'words', slug, f'{s:03d}.json')
 
@@ -187,9 +202,17 @@ def local_threshold(db_: np.ndarray) -> np.ndarray:
     return thr
 
 
+DIGITAL_SILENCE_DB = -100  # loudness() writes -120 for zero samples
+
+
 def rel_of(db_: np.ndarray) -> np.ndarray:
-    """dB above the local quiet threshold, per 10 ms: quiet where < 0."""
-    return db_ - local_threshold(db_)
+    """dB above the local quiet threshold, per 10 ms: quiet where < 0. Digital silence is always quiet: where it lasts
+    ±30 s the local threshold is the silence itself and every frame was 0 dB above it, i.e. voice (Benkirane 13 ends in
+    290 s of zeros, counted as 278 s of trailing voice)."""
+    rel = db_ - local_threshold(db_)
+    zero = db_ <= DIGITAL_SILENCE_DB
+    rel[zero] = np.minimum(rel[zero], -30.0)
+    return rel
 
 
 JOIN_REL = 0.4

@@ -50,6 +50,11 @@ python3 scripts/timings/publish.py SLUG               # words files + review fil
    again (twice).
 5. `publish.py`: an ayah that passes everything is published with its word times. A doubted ayah is published with
    its boundaries only (the app plays it whole, from its start) and listed in the review file with the reason.
+   An ayah the recording does not have (`reciters.json` `"absent": {"13": [[15, 26]]}`) is left out of the text in
+   step 1 and published with no time at all (`w[0]` null): the app says it is not in this recording and refuses a
+   range across it (`audio.ts ayahSpan`) rather than play a recitation that skips ayat. A run of three ayat or more
+   that the second model does not hear as their text is printed and listed as `suspect_runs`: that is how such a gap
+   shows. After changing `absent` for a surah: `SURAHS=13 finish.sh SLUG 1 --redo`, then `publish.py`.
 
 `hear.py SLUG SURAH FROM_S TO_S` prints what the aligner hears in a stretch, `show.py SLUG SURAH` the verdicts,
 `crosscheck.py SLUG SURAH… --repo` audits the words files already in the app (any reciter of `reciters.json`).
@@ -106,3 +111,6 @@ Tests of this folder: `python3 scripts/timings/test_timings.py` (the correction 
   into one word (`align.Surah.one_per_word`), else the ayah's start was the last name's.
 - **A word's score** says its letters were found, not that the audio under it is its own: an unfound repeat hides
   under a neighbour that scores well. Hence the second model, and `repair.unexplained`.
+- **A gap in the published file**: Benkirane's al-Ra'd goes from 13:14 straight to the last words of 13:26 and ends in
+  290 s of zeros. Aligned as complete, 30 of its 44 ayat were wrong (and held). Now `absent`; digital silence is always
+  quiet (`tlib.rel_of`: where zeros fill the ±30 s window the local threshold was the silence itself).

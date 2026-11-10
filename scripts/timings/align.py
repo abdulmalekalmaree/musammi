@@ -77,7 +77,8 @@ class Surah:
         self.slug, self.s = slug, s
         self.cfg = T.reciter(slug)
         self.key = self.cfg['riwaya']
-        self.ayat = T.surah_ayat(self.key, s)
+        gone = T.absent(slug, s)  # not in the recording (a gap in the published file): not in the text either
+        self.ayat = [x for x in T.surah_ayat(self.key, s) if x['a'] not in gone]
         self.n = len(self.ayat)
         self.rel = T.rel_of(T.db(slug, s))
         self.end = len(self.rel) * 10

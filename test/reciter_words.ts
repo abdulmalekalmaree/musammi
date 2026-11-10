@@ -20,6 +20,10 @@ const made: AyahWords[] = [
   { a: 2, e: 14000, w: [9000, 10000, 12000], g: [0, 80, 500], j: [0, 2] },
   { a: 3, e: 20000, w: [14000, null, null, null], g: [0, null, null, null], j: [0] },
   { a: 4, e: 30000, w: [20000, 22000, 25000, 27000], g: [0, 20, 700, 60], j: [0, 2] },
+  // 5 and 6 are not in the recording (a gap in the published file: reciters.json "absent"), 7 follows 4 in the audio
+  { a: 5, e: 30000, w: [null, null], g: [null, null], j: [0] },
+  { a: 6, e: 30000, w: [null, null, null], g: [null, null, null], j: [0] },
+  { a: 7, e: 36000, w: [30500, 32000], g: [0, 40], j: [0] },
 ];
 let timingCalls = 0;
 (globalThis as any).fetch = async (url: string) => {
@@ -53,6 +57,17 @@ check('no words file: from ayah 1 only, as before', 'error' in s, s);
 s = await ayahSpan('warsh', 201, 1, 1, 'بنكيران');
 check('no words file: the whole surah', s.start === 0 && s.end === Infinity, s);
 
+s = await ayahSpan('warsh', 200, 5, 5, 'بنكيران');
+check('an ayah the file lacks (absent): said, by number', 'error' in s && s.error.includes('الآية 5') && s.error.includes('ليست في تسجيل'), s);
+s = await ayahSpan('warsh', 200, 4, 7, 'بنكيران');
+check('a range across a gap in the file: refused, not played skipping ayat', 'error' in s && s.error.includes('الآيات 5–6'), s);
+s = await ayahSpan('warsh', 200, 7, 7, 'بنكيران');
+check('the ayah after the gap: from its own onset', s.start === 30.5 && s.end === 36, s);
+s = await phraseSpan('warsh', 200, { ayah: 6, word: 1 }, undefined, { reciter: 'بنكيران' });
+check('from a word of an absent ayah: refused (not played from 0 s)', 'error' in s, s);
+s = await phraseSpan('warsh', 200, { ayah: 4, word: 0 }, { ayah: 7, word: 1 }, { reciter: 'بنكيران' });
+check('words across the gap: refused', 'error' in s, s);
+
 s = await phraseSpan('warsh', 200, { ayah: 4, word: 3 }, undefined, { reciter: 'بنكيران' });
 check('from a word: its jumla, 100 ms before the voice returns', s.exact && s.start === 24.9 && s.end === 30, s);
 s = await phraseSpan('warsh', 200, { ayah: 3, word: 2 }, undefined, { reciter: 'بنكيران' });
@@ -71,7 +86,10 @@ for (const [key, list] of Object.entries(RECITERS)) {
     const quran: Ayah[] = JSON.parse(readFileSync(`client/public/riwayat/${key}/quran.json`, 'utf8'));
     const files = readdirSync(dir).filter((f) => /^\d{3}\.json$/.test(f));
     const bad: string[] = [];
-    let ayat = 0, timed = 0;
+    let ayat = 0, timed = 0, gaps = 0;
+    // the ayat the published audio lacks, as scripts/timings/reciters.json lists them ("absent": {"13": [[15, 26]]})
+    const cfg = JSON.parse(readFileSync('scripts/timings/reciters.json', 'utf8'))[rec.words] ?? {};
+    const listed = new Set(Object.entries((cfg.absent ?? {}) as Record<string, number[][]>).flatMap(([sn, spans]) => spans.flatMap(([lo, hi]) => Array.from({ length: hi - lo + 1 }, (_, d) => `${sn}:${lo + d}`))));
     for (const f of files) {
       const sn = Number(f.slice(0, 3));
       const rows: AyahWords[] = JSON.parse(readFileSync(dir + f, 'utf8'));
@@ -81,7 +99,14 @@ for (const [key, list] of Object.entries(RECITERS)) {
         ayat++;
         const n = (text.find((t) => t.a === x.a)?.t ?? '').split(/\s+/).filter((t) => LETTERS.test(t)).length;
         if (x.w.length !== n || x.g.length !== n) bad.push(`${sn}:${x.a}: ${x.w.length} onsets for ${n} words`);
-        if (x.w[0] == null) bad.push(`${sn}:${x.a}: no start`);
+        if (x.w[0] == null) {
+          // not in the recording: only where reciters.json says so, with no time at all, its end the one before
+          gaps++;
+          if (!listed.has(`${sn}:${x.a}`)) bad.push(`${sn}:${x.a}: no start, and not listed as absent`);
+          if (x.w.some((v) => v != null) || (i && x.e !== rows[i - 1].e)) bad.push(`${sn}:${x.a}: absent but timed`);
+          return;
+        }
+        if (listed.has(`${sn}:${x.a}`)) bad.push(`${sn}:${x.a}: listed as absent but timed`);
         const known = x.w.filter((v): v is number => v != null);
         if (known.some((v, k) => k > 0 && v <= known[k - 1])) bad.push(`${sn}:${x.a}: onsets do not increase`);
         if (known[known.length - 1] >= x.e) bad.push(`${sn}:${x.a}: ends before its last word`);
@@ -90,7 +115,7 @@ for (const [key, list] of Object.entries(RECITERS)) {
         if (known.length === n) timed++;
       });
     }
-    check(`${rec.words}: ${files.length} surahs, ${ayat} ayat sound (${timed} with word times)`, files.length > 0 && !bad.length, bad.slice(0, 8));
+    check(`${rec.words}: ${files.length} surahs, ${ayat} ayat sound (${timed} with word times, ${gaps} not in the recording)`, files.length > 0 && !bad.length && gaps === listed.size, bad.slice(0, 8));
   }
 }
 

@@ -5,7 +5,9 @@
     "audio": "https://cdn.mp3quran.net/audio/abdelmoujib-benkirane/r1/{s:03d}.mp3",
     "folder": "https://cdn.mp3quran.net/audio/abdelmoujib-benkirane/r1/",
     "source": "mp3quran.net, reciter 21199, moshaf 10920 «ورش عن نافع - مرتل», 114 surahs; no ayah timings there",
-    "tareeq": "الأزرق"
+    "tareeq": "الأزرق",
+    "absent": {"13": [[15, 26]]},
+    "absent_note": "13: the file (1011 s) goes from the end of 13:14 «وهو شديد المحال» (313 s) to the last words of 13:26 «أولئك لهم اللعنة ولهم سوء الدار», then 13:27–44; its last 290 s are digital silence. Heard by the second model (Abdou/quran-asr-small) on 11-10; not listened to by a person"
   },
   "rachid-belalia": {
     "riwaya": "warsh",
