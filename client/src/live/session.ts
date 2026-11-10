@@ -27,6 +27,7 @@ import { FathPlayer } from './fath';
 import { riwayaOf, type RiwayaKey } from './riwayat';
 import { frameLevel, holdsStopWord, StopListener } from './stopword';
 import { asked, askedRange, type Played } from './requests';
+import { QUIET, QuietGain } from './quiet';
 
 /** The mushaf of one riwaya, as the session needs it. */
 export interface MushafData {
@@ -380,6 +381,8 @@ export class RecitationSession {
   private lastAliveAt = 0; // the last transcript (any text), generation end or tool call: the connection hears and answers
   private deadDrops = 0; // reconnects for a deaf connection since it last answered
   private salatGain = 1;
+  private quiet = new QuietGain(); // outside salat: a quiet voice raised (quiet.ts)
+  private wordEnd = 0; // the recorded word («أعِد») plays until then (outCtx time): its echo is not his voice
   private salatRms = 0; // running RMS of his voiced frames in salat
   private youHits = 0; // tracker.hits.length when the stretch began: its own hits come after
   private youOnTrack = false; // the tracker followed him before this stretch
@@ -903,13 +906,22 @@ export class RecitationSession {
 
   // ── mic & turns ────────────────────────────────────────────────────────
   /** In salat the stream to Gemini is raised to the replay's level: a gain that brings his voiced frames to −20 dBFS,
-   *  at most ×8, lowered at once on a loud frame so nothing clips. The recording (recorder.ts) keeps what the mic heard. */
+   *  at most ×8, lowered at once on a loud frame so nothing clips. Outside salat only a voice that stays quiet is raised
+   *  (quiet.ts). The recording (recorder.ts) keeps what the mic heard. */
   private raise(f32: Float32Array): number {
     if (!this.praying) {
       this.salatGain = 1;
       this.salatRms = 0;
-      return 1;
+      // outside salat a quiet voice is raised too (quiet.ts), never while something plays (its echo)
+      const ctx = this.outCtx;
+      const end = Math.max(this.playEnd, this.wordEnd);
+      const audible = !!(this.mushafAudio || this.fathClip || this.myVoice) || (!!ctx && end > 0 && ctx.currentTime < end + 0.5);
+      const flip = this.quiet.process(f32, audible);
+      if (flip === 'on') this.ev.onEvent(`quiet voice: gain ×${Math.min(QUIET.max, QUIET.target / this.quiet.level).toFixed(1)} (level ${this.quiet.level.toFixed(3)})`);
+      if (flip === 'off') this.ev.onEvent(`quiet voice: off (level ${this.quiet.level.toFixed(3)})`);
+      return this.quiet.last;
     }
+    this.quiet.skip();
     let sum = 0;
     let peak = 0;
     for (let i = 0; i < f32.length; i++) {
@@ -1361,6 +1373,7 @@ export class RecitationSession {
     g.gain.value = WORD_GAIN * this.voiceScale;
     src.connect(g).connect(ctx.destination);
     src.start();
+    this.wordEnd = ctx.currentTime + buf.duration;
     this.ev.onSpeaking(true);
     src.onended = () => this.ev.onSpeaking(false);
     return true;
