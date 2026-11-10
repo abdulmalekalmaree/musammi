@@ -144,8 +144,9 @@ The mode is app state (`mushafMode` in [`App.tsx`](../client/src/App.tsx)), set 
 `set_option screen` (the teacher's tool, on «افتح المصحف» / «ارجع إلى الكلام») or the two buttons. The session keeps
 running: `RecitationSession.setMode()` changes `deps.mode`, so the session's own rules hold at once (no fath clip,
 in salat nothing but «أعِد» on the page), tells the teacher in a note what holds from now on, and makes the handover
-due at the next quiet moment (the connection counts as 450 s old), which resumes the same session on a new
-connection with the mode's prompt and tools. The page's state (the words written, where «أعِد» fell) is kept by the
+due at the next quiet moment (the connection counts as 450 s old). That handover opens a new context with the mode's
+prompt and tools, told where the reciter is with the mushaf text: a resumed session keeps the prompt and tools it was
+opened with and ignores the new token's (probe 2026-11-10, archive/campaign-2026-11-10/N4-skills-data.md). The page's state (the words written, where «أعِد» fell) is kept by the
 app in both modes, so switching to the page shows what was recited; the page opens where the reciter is. The page
 is Warsh only, so another riwaya is switched to Warsh first. «افتح المصحف» is a request for the page, not a fath:
 the app's fath request excludes it (`SCREEN_ASKED`), and the prompt says so.
