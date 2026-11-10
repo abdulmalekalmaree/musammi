@@ -245,6 +245,16 @@ const has = (events: string[], start: string) => events.filter((e) => e.startsWi
   check('announced=true (he said he reads al-Ṣāffāt): opened', res.includes('[37:84]') && t.s.tracker.current()?.s === 37, res.slice(0, 40));
 }
 {
+  // …but a place he asked for in words is opened, though the model leaves `announced` out (as it did at 26 s and 136 s)
+  const t = session();
+  await t.tool('open_mushaf', { surah: 26, ayah: 69 });
+  t.read(3, 'واتل عليهم نبأ إبراهيم.');
+  t.silent();
+  t.read(3, 'سأقرأ من سورة الصافات');
+  const res = await t.tool('open_mushaf', { surah: 37, ayah: 84 });
+  check('he asked for al-Ṣāffāt in words, the model calls open_mushaf 37:84 with no `announced`: opened', res.includes('[37:84]') && t.s.tracker.current()?.s === 37, res.slice(0, 60));
+}
+{
   // a place that does not read like his: the model's unannounced open_mushaf is a move, as before
   const t = session();
   await t.tool('open_mushaf', { surah: 26, ayah: 69 });

@@ -731,6 +731,15 @@ export class RecitationSession {
       : `what follows the twin of ${done?.s}:${done?.a}, which he finished`;
   }
 
+  /** What the model's tool call answers was said, not recited: a word of talk in it and hardly a word read at his place
+   *  («عد إلى الموضع من سورة الشعراء»: the model opens the place with no `announced`, 12:41 at 136 s). His words may still
+   *  be on their way when the call comes (as for play_recitation): waited for a moment. */
+  private async askedInTalk(): Promise<boolean> {
+    for (let i = 0; i < 24 && !this.you.trim() && this.voiceSinceGen > 0 && this.heardWords === 0; i++) await new Promise((r) => setTimeout(r, 50));
+    if (!this.you.trim()) return this.talkedLast && Date.now() - this.lastAskedAt < ASKED_MS;
+    return isTalk(plain(this.you)) && this.tracker.matched - this.youMatched < this.heardOf(this.you) * 0.5;
+  }
+
   stop() {
     this.stopped = true;
     this.ready = false;
@@ -2750,9 +2759,10 @@ export class RecitationSession {
             response = {
               result: `لم يُفتح. أنهى الجلسة السابقة قبل قليل في سورة ${name}، الآية ${anchor.a}، وما قرأه الآن يشبه سورة ${other}، الآية ${range[0].a} (متشابه): فهي زلة. قل «أعِد» فقط، واحكم بنص سورة ${name} الذي معك. وإن قال صراحة إنه يريد سورة ${other} فاستدعِ open_mushaf مرة أخرى مع announced=true.`,
             };
-          } else if (range.length && !announced && cur && !this.praying && (twin = this.twinOf(range[0], true))) {
+          } else if (range.length && !announced && cur && !this.praying && (twin = this.twinOf(range[0], true)) && !(await this.askedInTalk())) {
             // He is followed at his place and what the model now hears stands, in a passage that reads like it, where
             // memory slides to (2026-11-10 12:41: «إذ جاء ربه بقلب سليم» after 26:69): the slip itself, not a move.
+            // (Not when he asked for the place in words: the model often leaves `announced` out.)
             const name = m.surahs.find((x) => x.no === cur.s)?.name_ar ?? '';
             const other = m.surahs.find((x) => x.no === range[0].s)?.name_ar ?? '';
             this.ev.onEvent(`slip ${range[0].s}:${range[0].a} (${twin}): not opened`);
