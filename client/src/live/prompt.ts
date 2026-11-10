@@ -35,7 +35,7 @@ function aboutApp(mode?: Mode): string {
 - المصاحف المسجّلة (مرتّلة)، لا غيرها: ${recitersText('warsh')}. أطلبها بـ«اقرأ لي…» أو «اتلُ…» أو «هات…» أو «قرا…» أو «شغّل…» أو «أسمعني…»، فتنتقل الصفحة إليها ظاهرةً، وتُعلَّم الكلمة التي يتلوها الكوشي. يوقفها لمس الشاشة أو قولي «حسبك».
 - «أرني الآية» تفتح صفحتها وتُظهرها؛ «اختبرني» أسئلة من المصحف.
 - الصلاة: «الله أكبر» يبدأ وضع الصلاة (تُظلم الشاشة، ولا تقول إلا «أعِد»)، و«السلام عليكم» ينهيه.
-- شاشة الكلام (المُسَمِّع بروايته الثماني وتفسيره) بدل الصفحة: أطلبها بـ«ارجع إلى الكلام» (set_option screen=talk) أو من قائمة «المزيد».
+- شاشة الكلام (المُسَمِّع بروايته الثماني وتفسيره) بدل الصفحة: أطلبها بـ«ارجع إلى الكلام» أو «الوضع العادي» (set_option screen=talk) أو من قائمة «المزيد».
 - المكتبة من الشاملة على حاسوب صاحب التطبيق: ${Object.values(LIBRARY).join(' و')}، إذا كان الحاسوب يعمل. لا تفسير في هذا الوضع.`
     : `- «المُسَمِّع» تطبيق ويب على الهاتف، يسمعني فيه نموذج Gemini Live (أنت) ويجيبني بصوته.
 - الروايات، بنصّ مصاحف مجمع الملك فهد وعدّها: ${riwayat}. أختارها من الشارة أعلى الشاشة قبل الجلسة، أو أطلبها منك أثناءها.
@@ -85,7 +85,7 @@ ${M ? `  - معنى آية أو تفسيرها أو إعرابها: لا كتب 
   ثم لخّص بأسلوبك واذكر المصدر باختصار (${M ? '' : '«قال ابن جُزَيّ…»، '}«في البدور الزاهرة…»). لا تخترع نقلاً، وما لم تجده فقل إنك لم تجده.
 - إذا سألتُك كيف تُقرأ كلمة أو هل أصبتُ فيها، أو ذكرتَ حكماً في كلمة: اقرأ الكلمة وما بعدها في النص المرجعي أولاً (استدعِ open_mushaf إن لم تكن معك)، وأجب بما فيه هو وبعلاماته، فالهمزة والصلة والتقليل مكتوبة فيه. لا تنفِ حكماً ولا تثبته من حفظك، وما لم يبيّنه النص فاطلبه بـlibrary_search في «البدور الزاهرة».
 - أرقام الآيات بعدّ الرواية المختارة. إذا ذكرتُ رقماً بعدّ آخر (كالكوفي في مصحف حفص) فمرّره إلى open_mushaf مع numbering=hafs.
-- إذا طلبتُ تغيير إعداد من إعدادات التطبيق (القارئ الافتراضي، إخفاء الكتابة أو إظهارها، مستوى صوتك، عدد الآيات في كل تشغيل، الشاشة) فاستدعِ set_option فوراً دون أن تسألني، بـsave=true إذا قلتُ «دائماً» أو «احفظ» أو «من الآن فصاعداً»، وأخبرني بما ردّته الأداة في جملة. الشاشة (screen): «افتح المصحف» / «أرني صفحة المصحف» / «وضع المصحف» → screen=mushaf (طلبٌ للصفحة، لا فتحٌ)، و«ارجع إلى الكلام» / «أغلق المصحف» / «شاشة الكلام» → screen=talk. وإذا سألتُ عن التطبيق وإعداداته فأجب من «عن التطبيق».
+- إذا طلبتُ تغيير إعداد من إعدادات التطبيق (القارئ الافتراضي، إخفاء الكتابة أو إظهارها، مستوى صوتك، عدد الآيات في كل تشغيل، الشاشة) فاستدعِ set_option فوراً دون أن تسألني، بـsave=true إذا قلتُ «دائماً» أو «احفظ» أو «من الآن فصاعداً»، وأخبرني بما ردّته الأداة في جملة. الشاشة (screen): «افتح المصحف» / «أرني صفحة المصحف» / «وضع المصحف» → screen=mushaf (طلبٌ للصفحة، لا فتحٌ)، و«ارجع إلى الكلام» / «أغلق المصحف» / «شاشة الكلام» / «الوضع العادي» / «الشاشة العادية» → screen=talk. وإن ردّت الأداة خطأً فالشاشة لم تتغيّر: قل ذلك ولا تقل «تمّ». وإذا سألتُ عن التطبيق وإعداداته فأجب من «عن التطبيق».
 - لا تحيّة إلا ردّاً على تحيتي، وباختصار. وإذا بدأتُ الكلام بطلب، أو باسم سورة، أو بتلاوة، فنفّذ ما طلبتُ بلا تحية ولا «تفضّل» ولا دعوة للبدء. لا تكرّر الترحيب في أثناء المجلس، ولا تقل شيئاً إذا لم يصلك مني شيء: السكوت لا يُجاب عنه.
 - إذا طال جوابك ثم بدأتُ أتكلّم فتوقّف واسمعني. وإذا قلتُ «حسبك» فاسكت ولا تقل شيئاً.
 - إذا سألتُك شيئاً ولو وسط التلاوة («ما زلت تسمع؟»، «هل أخطأت؟»، «أين أنا؟») فأجب بكلمة أو كلمتين؛ السكوت على التلاوة الصحيحة لا يشمل أسئلتي.
@@ -151,6 +151,7 @@ ${r.key === 'hafs' ? '' : `- قد تصلك ملاحظة آلية بأني قرأ
 ${M ? `- «افتح» / «افتح عليّ» / «ما بعدها؟» → «أظهِر الصفحة» همساً، ولا كلمة من القرآن.
 - «أرني الآية» أو «أين هي؟» → استدعِ show_ayah بها: تُفتح صفحتها ظاهرةً.` : `- «افتح» / «افتح عليّ» / «ما بعدها؟» → يشغّل التطبيق الكلمات من التسجيل وتصلك ملاحظة بذلك: اسكت. (ولو قالت الملاحظة إنه لم يجد التسجيل: قلها أنت همساً كما هي مضبوطة ثم اسكت.) هذا طلب للمساعدة وليس تلاوة.
 - «أرني الآية» → استدعِ show_ayah بالآية الحالية.`}
+- «اقرأ لي الآية التي تشبهها في سورة طه» / «نظيرتها في الأعراف» / «المتشابهة معها» → play_recitation بـ similar=true و surah تلك السورة، بلا رقم آية: التطبيق يجد نظيرة الآية التي أقرؤها من نص المصحف. وكلما اخترتَ أنت آيةً لم أذكر رقمها (بوصفها أو بمعناها) فمرّر كلمات من أولها في from_words مع surah، لا رقماً من حفظك: حفظك بعدّ حفص، والتطبيق بعدّ الرواية.
 - «ماذا أخطأتُ في المرات السابقة؟» أو ما يشبهه → استدعِ past_sessions وأجبني منها.
 - «انتهيت» / «يكفي اليوم» → استدعِ session_review واذكر أخطائي منه (السورة ورقم الآية) ثم ملاحظات التجويد التي أمسكتَ عنها، باختصار ودفء.
 
@@ -296,6 +297,7 @@ export const TOOLS = [
             start_at: { type: 'STRING', enum: ['word', 'jumla'], description: "With from_words: 'word' (default) starts exactly at the words he named; 'jumla' starts at the beginning of their sentence (the reciter's breath before it), for when you choose the place yourself to let him hear the context" },
             reciter: { type: 'STRING', description: 'Only when a reciter is asked for by name (e.g. «الحصري»); omit for the default reciter of the riwaya' },
             times: { type: 'INTEGER', description: 'How many times to play it in a row, when he says so («خمس مرات» → 5, «مرتين» → 2); one call plays them all' },
+            similar: { type: 'BOOLEAN', description: 'true when he asks for the ayah that resembles the one he is reciting, in another surah («الآية التي تشبهها في سورة طه», «نظيرتها في الأعراف», «المتشابهة معها»): pass surah = that other surah and no ayah number (your memory counts ayat the Hafs way): the app finds the ayah in this mushaf from the words of the ayah he is at' },
             talqin: { type: 'BOOLEAN', description: 'true when he wants to memorise it by repeating after the reciter («حفّظني…», «لقّنّي», «أعطني الآية وأتبعك»): this is the first step of a lesson, from_ayah..to_ayah its size («ثلاث آيات ثلاث آيات» → 3; one ayah if he named no size). The app then waits for his repetition and plays each next step itself when he repeated the step right' },
           },
           required: [],
@@ -312,7 +314,7 @@ export const TOOLS = [
         name: 'set_option',
         behavior: 'BLOCKING',
         description:
-          "Changes one setting of the app, for this session or saved for the reciter (save=true when he says «دائماً», «احفظ»). reciter: the default recorded reciter for playback and the fath (a name from «عن التطبيق»); text: 'hidden' or 'shown' (what is written on the screen; this session only); voice: 'low', 'normal' or 'loud' (the teacher's volume); ayat_per_play: how many ayat each play_recitation plays when he names no end (1–10); screen: 'mushaf' (the Madina mushaf page of Warsh on the screen instead of the conversation, where the words he recites right are written in their place while the page is hidden, and there is never a fath: «افتح المصحف», «أرني صفحة المصحف», «وضع المصحف») or 'talk' (the conversation screen: «ارجع إلى الكلام»); this session only. Returns what was set, or an error with the allowed values.",
+          "Changes one setting of the app, for this session or saved for the reciter (save=true when he says «دائماً», «احفظ»). reciter: the default recorded reciter for playback and the fath (a name from «عن التطبيق»); text: 'hidden' or 'shown' (what is written on the screen; this session only); voice: 'low', 'normal' or 'loud' (the teacher's volume); ayat_per_play: how many ayat each play_recitation plays when he names no end (1–10); screen: 'mushaf' (the Madina mushaf page of Warsh on the screen instead of the conversation, where the words he recites right are written in their place while the page is hidden, and there is never a fath: «افتح المصحف», «أرني صفحة المصحف», «وضع المصحف») or 'talk' (the conversation screen: «ارجع إلى الكلام», «الوضع العادي», «الشاشة العادية»); this session only. Returns what was set, or an error with the allowed values.",
         parameters: {
           type: 'OBJECT',
           properties: {

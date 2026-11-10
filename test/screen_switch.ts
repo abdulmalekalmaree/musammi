@@ -83,6 +83,14 @@ function session(key = 'warsh', mode?: 'mushaf') {
   check('…the event', events.some((e) => e === 'screen talk (voice)'), events.filter((e) => e.startsWith('screen')));
   r = await tool('set_option', { name: 'screen', value: 'xyz' });
   check('a value that is neither is refused', /mushaf أو talk/.test(r.error ?? ''), r);
+  check('…and the answer says nothing changed (11-09 22:51: the teacher said «تم الانتقال» twice, nothing had)', /لم تتغيّر/.test(r.error ?? ''), r);
+  // «انتقل إلى الوضع العادي»: his name for the conversation screen (11-09 22:51, asked twice from the mushaf page)
+  await tool('set_option', { name: 'screen', value: 'mushaf' });
+  r = await tool('set_option', { name: 'screen', value: 'الوضع العادي' });
+  check('screen=«الوضع العادي» is the conversation', deps.mode === undefined && /عادت شاشة الكلام/.test(r.result ?? ''), r.result?.slice(0, 60) ?? r);
+  await tool('set_option', { name: 'screen', value: 'mushaf' });
+  r = await tool('set_option', { name: 'screen', value: 'normal' });
+  check('screen=normal too', deps.mode === undefined && /عادت شاشة الكلام/.test(r.result ?? ''), r.result?.slice(0, 60) ?? r);
 }
 {
   // another riwaya: the page is Warsh only
