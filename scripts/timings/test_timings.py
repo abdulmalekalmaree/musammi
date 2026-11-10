@@ -115,7 +115,49 @@ else:
     check('a pause given to the wrong word', any(p.startswith('pause') for p in X.check_ayah(x, {**wt, 'first': [1040, 6050, 6800]})))
     check('a neighbour\'s word inside the clip', any(p.startswith('spill') for p in X.check_ayah(x, {**wt, 'after': 6})))
     check('a repeated passage', any(p.startswith('repeat') for p in X.check_ayah(x, {**wt, 'inside': 9})))
-    check('late alone is not an error (long madd)', X.check_ayah(x, {**wt, 'first': [1040, 4500, 6100]}) == [])
+    check('a little late alone is not an error (a ghunna, a madd)', X.check_ayah(x, {**wt, 'first': [1040, 3900, 6100]}) == [])
+    check('a word first heard 1.5 s after its onset is doubted', any(p.startswith('onset') for p in X.check_ayah(x, {**wt, 'first': [1040, 4500, 6100]})))
+
+    # ── an onset left inside the madd before a word that begins with a hamza: moved only when all three agree ──
+    import numpy as np
+    import tlib as T
+    words = ['أَيُّكُمُۥٓ', 'أَحْسَنُ', 'عَمَلاٗۖ']
+    rel = np.full(1000, 12.0, dtype=np.float32)  # 10 s of voice, 12 dB over the quiet threshold
+    rel[289:295] = 2.0  # the closure of the hamza at 2.89–2.95 s
+    base = {'a': 2, 'e': 9000, 'w': [500, 1500, 4000], 'g': [0, 0, 0], 'j': [0]}
+    heard = {'first': [520, 2900, 3990]}
+    letters = {0: [500, 600, 700, 800], 1: [1500, 2996, 3096, 3236], 2: [4000, 4100, 4200]}
+    x = copy.deepcopy(base)
+    moved = X.settle(x, heard, words, letters, rel)
+    check('a hamza left 1.4 s early in the madd is moved to where it is heard', moved == [[1, 1500, 2920]] and x['w'] == [500, 2920, 4000], (moved, x))
+    check('and the ayah then passes', X.check_ayah(x, {**wt, **heard, 'last': [900, 3500, 8000]}) == [], X.check_ayah(x, {**wt, **heard, 'last': [900, 3500, 8000]}))
+    x = copy.deepcopy(base)
+    check('no dip in the level at the heard time: not moved', X.settle(x, heard, words, letters, np.full(1000, 12.0, dtype=np.float32)) == [] and x == base)
+    x = copy.deepcopy(base)
+    check('the aligner\'s own letters are not at the heard time: not moved', X.settle(x, heard, words, {**letters, 1: [1500, 1600, 1700, 1800]}, rel) == [] and x == base)
+    x = copy.deepcopy(base)
+    check('a word that begins with a consonant (a ghunna before it) is not moved', X.settle(x, heard, ['رَجُلٞ', 'يَسْع۪ىٰ', 'عَمَلاٗۖ'], letters, rel) == [] and x == base)
+    x = {**copy.deepcopy(base), 'j': [0, 1]}
+    check('a jumla start is the pause\'s, not moved', X.settle(x, heard, words, letters, rel) == [])
+    x = copy.deepcopy(base)
+    check('a word heard where the aligner put it is not moved', X.settle(x, {'first': [520, 1490, 3990]}, words, letters, rel) == [])
+
+    # ── the aligner's helpers ──
+    check('a final vowel dropped at a stop does not say where the word ended', T.last_sound([353405, 354426, 355487]) == 354426 and T.last_sound([100]) == 100)
+    # a breath, then «أَنَّ لَهُمُ»: the hamza was left 2.4 s before its «a», before the breath (18:2)
+    spans = [[10, 27518, 28619, 0.29, [27518, 27558, 27598, 28599]], [11, 30861, 34103, 0.25, [30861, 33322, 33983, 34083]], [12, 34163, 34603, 0.21, [34163, 34243, 34343]]]
+    check('a word whose hamza is stranded before the breath is still the word after it', T.word_after_breath(spans, 32420, 33280, {11}) == 1, T.word_after_breath(spans, 32420, 33280, {11}))
+    check('but a consonant said before the breath is not', T.word_after_breath(spans, 32420, 33280) == 2, T.word_after_breath(spans, 32420, 33280))
+    check('where such a word begins after a stop', T.voice_start('أَنَّ', [30861, 33322, 33983, 34083], 33280 - 350) == 33322 and T.voice_start('لَهُمُ', [30861, 33322, 33983], 32930) == 30861)
+    # a breath, the first syllable of the next word, then the closure of its doubled letter (18:63 «فَارْتَدَّا»)
+    lvl = np.full(3000, 13.0, dtype=np.float32)
+    lvl[1000:1070] = -12.0  # the breath, 10.00–10.70 s
+    lvl[1095:1120] = -4.0  # the closure, 10.95–11.20 s
+    check('a breath is not joined to a closure across a spoken syllable', T.pauses(lvl, 9000, 12000, 100) == [(10000, 10700, 700, 700), (10950, 11200, 250, 250)], T.pauses(lvl, 9000, 12000, 100))
+    lvl[1070:1095] = 2.0  # an inhale instead of the syllable
+    check('but it is across an inhale', T.pauses(lvl, 9000, 12000, 100) == [(10000, 11200, 950, 700)], T.pauses(lvl, 9000, 12000, 100))
+    import align as AL
+    check('opening letters are one word (one start, every name\'s letters)', AL.Surah.one_per_word([(0, 'ya'), (0, 'sin'), (1, 'walquran')]) == [(0, 'yasin'), (1, 'walquran')])
 
 print('FAILED' if fails else 'all passed')
 sys.exit(1 if fails else 0)

@@ -32,16 +32,22 @@ python3 scripts/timings/publish.py SLUG               # words files + review fil
    then again from a few words back) is found in the model's own hearing and aligned as said twice.
 2. `build.py`: w, g, j as `build_word_timings.py` makes them, with a stricter idea of a breath: ≥ 300 ms of quiet
    (≥ 200 ms after a waqf mark) with 160 ms unbroken, **and between two words by the aligner's letters** (a ص, a ف
-   or the closure of a doubled ب is quiet for 200–400 ms inside a word). Checks on the audio: increasing onsets, voice
-   in every word, no onset inside a pause, the ayah's voiced time against its letters, the walk and the ayah-alone
-   alignment agreeing, a pause at each ayah boundary.
+   or the closure of a doubled ب is quiet for 200–400 ms inside a word). Two quiet runs are one pause only across
+   an inhale (a short sound under the speech level), never across a spoken syllable. Checks on the audio:
+   increasing onsets, voice in every word, no onset inside a pause, the ayah's voiced time against its letters, the
+   walk and the ayah-alone alignment agreeing, a pause at each ayah boundary.
 3. `crosscheck.py`: `Abdou/quran-asr-small` (another architecture, other training data) writes the letters it hears
    in each ayah, with times. Missing letters, a neighbour's word inside the ayah, a jumla's first word heard before
    its clip starts, a pause given to the wrong word, a repeated passage, a restart that is not where the timings
-   say: the ayah is doubted.
+   say, a word first heard 0.4 s before its onset or 1 s after it: the ayah is doubted.
+   One kind of onset is **corrected** here: a word that begins with a hamza or a vowel after a long vowel
+   («أَيُّكُمُۥٓ أَحْسَنُ»). The aligner leaves its first token anywhere in the madd before it (up to 1.4 s early; 2 % of
+   Benkirane's words). Where the second model's time, the aligner's own next letters and a dip in the level (the
+   hamza's closure) agree, the onset is moved there and `out/` is rewritten (`"moved"` in `xc/`).
 4. `repair.py`: in the doubted ayat, at every breath, every way the reciter may have gone back (up to 6 words) is
-   tried as text said twice, and kept only if all its words are heard and the restart is where the voice returns.
-   Then 2 and 3 again (twice).
+   tried as text said twice, and kept only if all its words are heard and the restart is where the voice returns;
+   of the tries that pass, the one that leaves the least voice unexplained under the other words. Then 2 and 3
+   again (twice).
 5. `publish.py`: an ayah that passes everything is published with its word times. A doubted ayah is published with
    its boundaries only (the app plays it whole, from its start) and listed in the review file with the reason.
 
@@ -87,4 +93,16 @@ to `RECITERS` in `client/src/live/audio.ts` with `words` and no `read`, run `tes
 A recording that exists only on YouTube ("yt": surah → video id; yt-dlp on the VM, never the laptop) is re-encoded
 once per surah to `$TIMINGS_WORK/hosted/SLUG/NNN.mp3` (64 kbps mono, constant bitrate): those are the files the
 timings are of, and they must be put on storage the app can fetch before the reciter is added to the app.
-Tests of this folder: `python3 scripts/timings/test_timings.py`.
+Tests of this folder: `python3 scripts/timings/test_timings.py` (the correction path, the comparison, the pauses);
+`scripts/timings/listen_e2e.sh` drives the listening page in a headless Chrome on a copy of the files (on hifz-vm).
+
+## What the aligner cannot know (found on Benkirane, 2026-11-10; each has a test)
+
+- **A final vowel dropped at a stop** («الكافرينَ» → «الكافرينْ»): its token is put anywhere in the breath, so a
+  word's end as aligned does not say the word ended before the breath (`tlib.last_sound`).
+- **A hamza or a vowel at the start of a word**: its token is put anywhere between the word before and the word's
+  next letter, in a madd or across a breath (`tlib.vowel_first`, `crosscheck.settle`).
+- **Opening letters** come from `words_of` as one entry per letter name with the same word index: they are joined
+  into one word (`align.Surah.one_per_word`), else the ayah's start was the last name's.
+- **A word's score** says its letters were found, not that the audio under it is its own: an unfound repeat hides
+  under a neighbour that scores well. Hence the second model, and `repair.unexplained`.

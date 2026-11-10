@@ -9,9 +9,10 @@ should follow it). For each such ayah, at each breath inside it, every way the r
 words [a, b) said before the breath and again after it (a up to 6 words before the word that follows the breath, b up
 to 6 after). A try is the ayah's letters with that passage twice, aligned between the ayah's boundaries. It is kept
 only if every word of both utterances is heard (letter probability ≥ 0.10; a word that is not there scores ≈ 0), the
-first utterance ends before the breath and the second begins where the voice returns. The best such try (highest
-lowest-word score) replaces the ayah's words in raw/; build.py and crosscheck.py are then run again, and the second
-model must hear the restart's first words where the timings say the voice returns (crosscheck «restart»).
+first utterance still sounds before the breath and the second begins where the voice returns. The best such try over
+all the ayah's breaths (the one whose worst-heard word of the whole ayah is best heard) replaces the ayah's words in
+raw/; build.py and crosscheck.py are then run again, and the second model must hear the restart's first words where
+the timings say the voice returns (crosscheck «restart»).
 A repeat of the ayah's own words that the walk had found is looked for again the same way (the walk places some a
 word or two off). Where nothing changes and the second model first hears the word before a breath just as the voice
 returns, the breath is given to that word ("breath_word"). An ayah is tried at most twice.
@@ -63,6 +64,18 @@ def put(S: AL.Surah, row: dict, script: list, el: list[list]) -> None:
     row['score'] = round(float(np.mean([x[3] for x in el])), 4)
 
 
+def unexplained(S: AL.Surah, row: dict, el: list[list]) -> int:
+    """Voice (ms) under the words beyond what their letters can fill (2.5 × the recording's time per letter): what a
+    try leaves unexplained. A long madd counts too, but the same under every try of the ayah."""
+    if not hasattr(S, '_rate'):
+        S._rate = T.speech_ms(S.rel, 0, S.end) / max(1, sum(S.nlet))
+    order = sorted(el, key=lambda x: x[1])
+    total = 0
+    for x, nxt in zip(order, order[1:] + [[None, row['hi']]]):
+        total += max(0, T.speech_ms(S.rel, x[1], nxt[1]) - 2.5 * len(x[4]) * S._rate)
+    return int(total)
+
+
 def strip_own(S: AL.Surah, i: int, row: dict) -> None:
     """Forget the repeats of the ayah's own words (the walk may have placed one a word or two off): its words once,
     with the next ayah's abandoned first words where they were, aligned again."""
@@ -77,21 +90,34 @@ def strip_own(S: AL.Surah, i: int, row: dict) -> None:
 
 
 def repair_ayah(S: AL.Surah, i: int, row: dict, done: set) -> list | None:
-    """The first repeat found at a breath not yet looked at: [a, b, pause start, pause end, lowest word score]."""
+    """The best repeat over the ayah's breaths not yet settled: [a, b, pause start, pause end, lowest word score].
+    A word's score says its letters were found, not that the audio under it is all its own: a wrong try leaves the
+    unexplained utterance under some other word, which then holds far more voice than its letters can fill. So the
+    best try is the one with the least such voice (unexplained, in half seconds), then the best worst-heard word.
+    (Until 11-10 the first breath that had a passing try won: in 18:31 «ثيابا» "said twice" at an earlier breath
+    hid the real repeat of «من سندس وإستبرق» at the next one; in 9:34 «إنَّ» alone "said twice" left a first
+    utterance of six words under «الذين ءامنوا».)"""
     index_of = {x['a']: k for k, x in enumerate(S.ayat)}
     kept = [list(x) for x in row['words']]
     extras = [[index_of[ea], j, st, en, p] for ea, j, st, en, p in row.get('extras', [])]
+    printed = T.printed(S.ayat[i]['t'])
+    stranded = {j for j, word in enumerate(printed) if T.vowel_first(word)}
+    was = {**{(k, j): p for k, j, _st, _en, p in extras}, **{(i, x[0]): x[3] for x in kept}}  # how well each word is heard now
+    best = None
     for rs, re_, _quiet in T.breaths(S.rel, kept[0][2], kept[-1][1] + 100, T.WAQF_BREATH_MS):
         if rs in done:
             continue
-        done.add(rs)
-        n = T.word_after_breath(kept, rs, re_)
+        n = T.word_after_breath(kept, rs, re_, stranded)
+        if n is None:
+            # A word laid across the breath is what an unfound repeat looks like (its first letters on the first
+            # utterance, the rest on the second: 18:14 «دونه»). The tries below are each proved on the audio, so
+            # the breath is still looked at, from the first word that lies mostly after it.
+            n = next((x for x in range(1, len(kept)) if sum(1 for t in kept[x][4] if t > rs + 40) * 2 > len(kept[x][4])), None)
         if n is None:
             continue
         before = sorted([(kept[x][1], x, None) for x in range(n)] + [(st, None, (k, j)) for k, j, st, _en, _p in extras if st < rs], key=lambda t: t[0])
         after = sorted([(max(kept[x][1], re_), x, None) for x in range(n, len(kept))] + [(st, None, (k, j)) for k, j, st, _en, _p in extras if st >= rs],
                        key=lambda t: (t[0], t[1] is None))
-        best = None
         for a in range(max(0, n - BACK), n + 1):
             for b in range(max(a + 1, n), min(len(kept), n + AHEAD) + 1):
                 # the order recited under this try: (1 kept / 0 a first utterance, ayah index, word)
@@ -114,22 +140,35 @@ def repair_ayah(S: AL.Surah, i: int, row: dict, done: set) -> list | None:
                     el = realign(S, row, script)
                 except ValueError:
                     continue
-                worst = min(el[m][3] for m in first_copy + list(second_copy.values()))
-                if worst < HEARD:
+                # every word of both utterances is heard: ≥ 0.10, or, for a word the aligner hardly hears even said
+                # once (a hamza carried to the word before, 18:76 «فَأَبَوَاْ اَنْ»: 0.02), 0.6 of that; one word of each ≥ 0.10
+                copies = [(m, x) for m, x in zip(first_copy, range(a, b))] + [(m, x) for x, m in second_copy.items()]
+                if any(el[m][3] < min(HEARD, 0.6 * kept[x][3]) for m, x in copies):
                     continue
-                if max(el[m][2] for m in first_copy) > rs + 150 or not re_ - 350 <= el[second_copy[a]][1] <= re_ + 200:
+                if max(el[m][3] for m in first_copy) < HEARD or max(el[m][3] for m in second_copy.values()) < HEARD:
                     continue
-                if any(x[3] < 0.03 for x in el):  # the try must not push another word out of the audio
+                worst = min(el[m][3] for m, _x in copies)
+                # the first utterance still sounds before the breath (T.last_sound: not its last letter's end), the
+                # second begins where the voice returns
+                again = T.voice_start(printed[kept[a][0]], el[second_copy[a]][4], re_ - 350)  # a hamza may be stranded before it
+                if max(T.last_sound(el[m][4]) for m in first_copy) > rs + 150 or not re_ - 350 <= again <= re_ + 200:
                     continue
-                if best is None or worst > best[0]:
-                    best = (worst, a, b, script, el)
-        if best:
-            worst, a, b, script, el = best
-            put(S, row, script, el)
-            found = [kept[a][0], kept[b - 1][0], rs, re_, round(worst, 3)]
-            row.setdefault('repaired', []).append(found)
-            return found
-    return None
+                scores = [x[3] for x in el]
+                # the try must not push another word out of the audio (a word hardly heard before it may stay so)
+                if any(x[3] < min(0.03, 0.6 * was.get(script[x[0]][1:], 1.0)) for x in el):
+                    continue
+                rank = (-(unexplained(S, row, el) // 500), round(min(scores), 3), float(np.mean(scores)))
+                if best is None or rank > best[0]:
+                    best = (rank, worst, a, b, script, el, rs, re_)
+    if best is None:
+        done.update(rs for rs, _re, _q in T.breaths(S.rel, kept[0][2], kept[-1][1] + 100, T.WAQF_BREATH_MS))
+        return None
+    _rank, worst, a, b, script, el, rs, re_ = best
+    put(S, row, script, el)
+    done.add(rs)
+    found = [kept[a][0], kept[b - 1][0], rs, re_, round(worst, 3)]
+    row.setdefault('repaired', []).append(found)
+    return found
 
 
 PAUSE_FLAG = re.compile(r'pause: word (\d+) is first heard ([+-]\d+) ms from the end of the pause before word (\d+)')

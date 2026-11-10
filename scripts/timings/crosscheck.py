@@ -16,11 +16,20 @@ Per ayah, the mushaf's letters of its words are matched to the letters heard, by
   cut      a word that begins a clip (the ayah, a jumla) is heard before the clip starts, or the last word of the
            ayah is still heard after its end: the extract would not be the complete phrase
   pause    the word before a jumla is first heard after the pause that should follow it: the pause is another word's
-  onset    a word is first heard more than 400 ms before the aligner's onset, or only after the next word's onset
+  onset    a word is first heard more than 400 ms before the aligner's onset, more than 1 s after it, or only after
+           the next word's onset
   repeat   a run of letters heard inside the ayah that its text does not have: the reciter went back and repeated
            (a breath, then again from a few words before); the timings of the repeated words need a listen
-The letter times of the second model come late inside long madd (it writes a word when it has heard enough of it), so
-"later than the aligner" alone proves nothing; "earlier" does.
+One kind of onset is corrected here, not only checked (settle): a word that begins with a hamza or a vowel, after a
+long vowel («أَيُّكُمُۥٓ أَحْسَنُ», «بِمَآ أَنزَلَ», «جَآءَ اَ۬لْحَقُّ»). The aligner has nothing to place its first token by (it rarely
+hears a hamza, and a vowel is the same sound as the madd before it): it leaves it anywhere in that madd, up to 1.4 s
+early, and puts the word's next letters where the word is (Benkirane, 7 surahs: 80 of the 91 words the two models
+placed ≥ 0.5 s apart in ayat that passed). The second model writes the hamza where it is said, and the level shows
+the closure there (a dip of ≥ 6 dB for 60–100 ms, none where the aligner put the onset). When all three agree (the
+second model's time, the aligner's own next letters, the dip) the onset is moved to the second model's time; the
+out/ file is rewritten and the moves are counted in xc/ ("moved").
+Elsewhere "a little later than the aligner" proves nothing (a tanween merged into the next word's و or ي: the
+aligner starts that word with the ghunna, the second model after it, 0.4–0.9 s); "earlier" does, and so does ≥ 1 s.
 Output xc/<slug>/NNN.json; what was heard is kept in heard/<slug>/NNN.json per clip, so a rerun after a change of
 timings only listens to the clips that moved. A flagged ayah is not proved wrong: it goes to the listen list.
 """
@@ -44,6 +53,9 @@ MARGIN_MS = 1500
 SPILL = 4  # letters heard outside the ayah's words in its own clip
 REPEAT = 5  # letters heard inside the ayah that its text does not have, in one run
 GROUP_MAX_MS = 90_000
+LATE_MS = 1000  # a word first heard this long after its onset (and before the next word's): a listen decides
+STRANDED_MS, DIP_DB = 200, 6  # settle: heard this much later than the aligner's onset, with this dip in the level
+MODEL_LEAD_MS = 20  # the second model writes a letter this long before the aligner's onset where they agree (median)
 MAP = {'ٱ': 'ا', 'أ': 'ا', 'إ': 'ا', 'آ': 'ا', 'ؤ': 'و', 'ئ': 'ي', 'ى': 'ي', 'ے': 'ي', 'ۓ': 'ي', 'ة': 'ه', 'ء': ''}
 BASE = re.compile('[^ء-غف-يٱےۓ]')  # the letters only (no tatweel, marks, small letters)
 
@@ -156,6 +168,36 @@ def word_times(x: dict, text: str, s: int, heard: list[list], own: bool, extras:
     return best
 
 
+def settle(x: dict, wt: dict, words: list[str], letters: dict[int, list[int]], rel) -> list[list[int]]:
+    """Onsets the aligner left inside the madd before a word that begins with a hamza or a vowel, moved (in place) to
+    where the second model hears the word, when the aligner's own next letters and the level agree (see the top).
+    letters: per word, the aligner's start of each letter. Returns [word, old onset, new onset] of each move."""
+    w, g, e = x['w'], x['g'], x['e']
+    moved = []
+    for k in range(1, len(w)):
+        f = wt['first'][k]
+        if f is None or w[k] is None or k in x['j'] or not T.vowel_first(words[k]) or k not in letters:
+            continue
+        nxt = next((w[m] for m in range(k + 1, len(w)) if w[m] is not None), e)
+        new = f + MODEL_LEAD_MS
+        if f - w[k] < STRANDED_MS or new > nxt - 100:
+            continue
+        # the aligner's own letters: at most the hamza and its vowel before the heard time, the next one at it
+        early = [t for t in letters[k] if t < f - 120]
+        rest = [t for t in letters[k] if t >= f - 120]
+        if len(early) > 2 or not rest or rest[0] > f + 250:
+            continue
+        # the level: the closure of the hamza (or the break between the two vowels) at the heard time
+        at, before = rel[max(0, (f - 60) // 10): (f + 130) // 10], rel[max(0, (f - 400) // 10): max(0, (f - 80) // 10)]
+        if not len(at) or not len(before) or float(np.median(before) - at.min()) < DIP_DB:
+            continue
+        moved.append([k, w[k], new])
+        w[k] = new
+        lo, hi = max(0, new // 10 - 12), max(0, new // 10)
+        g[k] = int((rel[lo:hi] < 0).sum()) * 10  # build.quiet_before
+    return moved
+
+
 def check_ayah(x: dict, wt: dict) -> list[str]:
     w, g, j, e = x['w'], x['g'], x['j'], x['e']
     first, last = wt['first'], wt['last']
@@ -182,6 +224,8 @@ def check_ayah(x: dict, wt: dict) -> list[str]:
             bad.append(f'onset: word {k} is heard {round(w[k] - first[k])} ms before its onset')
         elif first[k] > nxt + CUT_MS:
             bad.append(f'onset: word {k} is first heard {round(first[k] - nxt)} ms after the next word\'s onset')
+        elif first[k] > w[k] + LATE_MS:
+            bad.append(f'onset: word {k} is first heard {round(first[k] - w[k])} ms after its onset')
     return bad
 
 
@@ -196,8 +240,11 @@ def check_surah(slug: str, s: int, repo: bool = False) -> dict:
     else:
         rows = json.load(open(T.path('out', slug, s, 'json')))
         rep = {v['a']: v for v in json.load(open(T.path('rep', slug, s, 'json')))['ayat']}
+        letters = {r['a']: {wd[0]: wd[4] for wd in r.get('words', []) if len(wd) > 4} for r in json.load(open(T.path('raw', slug, s, 'json')))['ayat']}
+        rel = T.rel_of(T.db(slug, s))
     H = Hearing(slug, s)
     res = []
+    moves = 0
     for i, x in enumerate(rows):
         a = x['a']
         if any(v is None for v in x['w']):
@@ -218,12 +265,16 @@ def check_surah(slug: str, s: int, repo: bool = False) -> dict:
         best = None
         for lo, hi, own in views:
             wt = word_times(x, text, s, H.clip(lo, hi), own, extras)
-            bad = check_ayah(x, wt)
+            x2 = {**x, 'w': list(x['w']), 'g': list(x['g'])}
+            moved = [] if repo else settle(x2, wt, T.printed(text), letters.get(a, {}), rel)
+            bad = check_ayah(x2, wt)
             if best is None or len(bad) < len(best[1]):
-                best = (wt, bad, [lo, hi])
+                best = (wt, bad, [lo, hi], x2, moved)
             if not bad:
                 break
-        wt, bad, clip = best
+        wt, bad, clip, x, moved = best
+        rows[i] = x
+        moves += len(moved)
         if extras:
             bad = [p for p in bad if not p.startswith('repeat')] if wt['inside'] < REPEAT + sum(len(sk) for _st, _k, sk in extras) else bad
             # Each restart inside the ayah: from where the timings say the voice returns to the ayah's end, the second
@@ -244,9 +295,12 @@ def check_surah(slug: str, s: int, repo: bool = False) -> dict:
                     bad.append(f'restart: where word {j} is said again the second model hears «{"".join(c for c, _t in heard[:len(tail) + 4])}»')
         res.append({'a': a, 'cer': wt['cer'], 'heard': wt['heard'] if len(wt['heard']) < 400 else wt['heard'][:400] + '…', 'clip': clip,
                     'onset_diffs': [None if f is None else round(f - v) for f, v in zip(wt['first'], x['w'])], 'problems': bad,
-                    **({'repeated': len(extras)} if extras else {})})
+                    **({'repeated': len(extras)} if extras else {}), **({'moved': moved} if moved else {})})
     H.save()
-    out = {'surah': s, 'ayat': res}
+    if moves:  # the entries with the settled onsets are what is published
+        with open(T.path('out', slug, s, 'json'), 'w', encoding='utf-8') as f:
+            f.write(T.dump_words(rows))
+    out = {'surah': s, 'moved': moves, 'ayat': res}
     json.dump(out, open(T.path('xc-repo' if repo else 'xc', slug, s, 'json'), 'w'), ensure_ascii=False)
     return out
 

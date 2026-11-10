@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The numbers of a recording after finish.sh: python3 scripts/timings/stats.py SLUG
+"""The numbers of a recording after finish.sh: python3 scripts/timings/stats.py SLUG [surah ...]
 
 Coverage and failure rates, how the two models agree on the word onsets of the ayat that pass, where the cuts fall
 (ayah boundaries in a pause or joined, jumla starts and the quiet before them), and the repeats.
@@ -21,7 +21,8 @@ def main():
          'boundaries': 0, 'boundaries_in_pause': 0, 'jumla_starts': 0}
     why: dict[str, int] = {}
     diffs, lead_quiet, pause_len, hours = [], [], [], 0.0
-    for s in range(1, 115):
+    only = [int(x) for x in sys.argv[2:]]
+    for s in only or range(1, 115):
         paths = [T.path(k, slug, s, 'json') for k in ('out', 'rep', 'xc')]
         if not all(os.path.exists(p) for p in paths):
             continue

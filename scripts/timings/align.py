@@ -84,10 +84,24 @@ class Surah:
         m = T.meta(slug, s)
         self.fms = m['frame_ms']
         self.em = torch.from_numpy(np.load(T.path('em', slug, s, 'npy')).astype(np.float32))
-        self.toks = [A.words_of(a['t'], s, a['a']) for a in self.ayat]  # per ayah: [(printed word, romanized)]
+        self.toks = [self.one_per_word(A.words_of(a['t'], s, a['a'])) for a in self.ayat]  # per ayah: [(printed word, romanized)]
         self.nlet = [sum(len(r) for _, r in t) for t in self.toks]
         self.star = A.DICT['*']
         self.chars = {v: k for k, v in A.DICT.items()}
+
+    @staticmethod
+    def one_per_word(toks: list[tuple[int, str]]) -> list[tuple[int, str]]:
+        """One entry per printed word. words_of gives the opening letters one entry per letter name, all with the
+        printed word's index («يسٓ» → (0, ya), (0, sin)); everything here is keyed by (ayah, word), so the names
+        after the first replaced it: the ayah alone was aligned as «sin sin», and the word's onset, which is the
+        ayah's start in the app's file, was that of the last name (36:1 began at «سين», 0.5 s late, and passed)."""
+        out: list[tuple[int, str]] = []
+        for j, r in toks:
+            if out and out[-1][0] == j:
+                out[-1] = (j, out[-1][1] + r)
+            else:
+                out.append((j, r))
+        return out
 
     def seq(self, text_or_i) -> list[tuple[int, int]]:
         """(word, token id) of every letter of ayah i, or of a free text (the isti'adha, the basmala)."""
@@ -274,12 +288,21 @@ class Surah:
                 good = []
                 for a, b in reps:
                     both = [el2[n][2] for n, (x, _kept) in enumerate(script) if a <= x < b]
-                    first_end = max(el2[n][1] for n, (x, kept) in enumerate(script) if a <= x < b and not kept)
-                    again = min(el2[n][0] for n, (x, kept) in enumerate(script) if a <= x < b and kept)
+                    # heard: ≥ 0.12, or for a word the model hardly hears even said once (a hamza carried to the
+                    # word before, «فَأَبَوَاْ اَنْ»: 0.02) 0.6 of that; and one word of the passage really heard
+                    heard = max(both) >= REPEAT_HEARD and all(el2[n][2] >= min(REPEAT_HEARD, 0.6 * el[x][2]) for n, (x, _kept) in enumerate(script) if a <= x < b)
+                    # where the first utterance still sounds (not its last letter's end: a final vowel dropped at the
+                    # stop is put anywhere in the breath, and 54 repeats heard well were refused for it on 11-10)
+                    first_end = max(T.last_sound(el2[n][3]) for n, (x, kept) in enumerate(script) if a <= x < b and not kept)
+                    n2 = next(n for n, (x, kept) in enumerate(script) if x == a and kept)
+                    word = T.printed(self.ayat[W[a][0]]['t'])[W[a][1]]
+                    # where the second utterance may begin: its first letter; if it begins with a hamza or a vowel,
+                    # any of its first three (the first ones may be stranded before the breath, T.vowel_first)
+                    starts = el2[n2][3][:3] if T.vowel_first(word) else el2[n2][3][:1]
                     # if he breathed in between, the second utterance begins where the voice returns
-                    stops = [(rs, re_) for rs, re_, _q in T.breaths(self.rel, first_end - 300, again + 300, T.WAQF_BREATH_MS)]
-                    anchored = not stops or any(re_ - 350 <= again <= re_ + 200 and first_end <= rs + 150 for rs, re_ in stops)
-                    if min(both) >= REPEAT_HEARD and anchored:
+                    stops = [(rs, re_) for rs, re_, _q in T.breaths(self.rel, first_end - 300, starts[-1] + 300, T.WAQF_BREATH_MS)]
+                    anchored = not stops or any(first_end <= rs + 150 and any(re_ - 350 <= t <= re_ + 200 for t in starts) for rs, re_ in stops)
+                    if heard and anchored:
                         good.append((a, b))
                     else:
                         for entry in log:

@@ -192,9 +192,29 @@ def rel_of(db_: np.ndarray) -> np.ndarray:
     return db_ - local_threshold(db_)
 
 
+JOIN_REL = 0.4
+_loud: dict = {}
+
+
+def join_db(rel_: np.ndarray) -> float:
+    """The level under which a short sound between two quiet runs is an inhale or a noise, not speech: 0.4 of the
+    recording's loud level (the 90th percentile of the dB over the quiet threshold). Measured on Benkirane (7 surahs,
+    414 such sounds): the ones in which two letters or more begin peak at 9.8 dB (median), the ones with no letter
+    at 1.2 dB; the loud level is 12.6 dB, so the line is at 5 dB."""
+    key = (id(rel_), len(rel_))
+    if key not in _loud:
+        _loud.clear()  # one recording at a time
+        _loud[key] = JOIN_REL * float(np.percentile(rel_, 90))
+    return _loud[key]
+
+
 def pauses(rel_: np.ndarray, lo_ms: float, hi_ms: float, min_ms: int) -> list[tuple[int, int, int, int]]:
     """(start ms, end ms, ms of quiet in it, its longest unbroken quiet) of every pause with ≥ min_ms of quiet in
-    [lo, hi]; quiet runs ≥ 100 ms are joined across an inhale (< 350 ms of sound between them)."""
+    [lo, hi]; quiet runs ≥ 100 ms are joined across an inhale: < 350 ms of sound between them that stays under the
+    speech level (join_db). Joined across any sound, a breath ran on through the first syllable of the next word to
+    the closure of a doubled letter after it (18:63 «فَارْتَدَّا»: the breath "ended" 0.7 s late, in the «دّ»): the
+    word had its onset "inside a pause", and an ayah boundary put in the middle of such a pause fell on the next
+    ayah's first letter."""
     lo, hi = max(0, int(lo_ms // 10)), min(len(rel_), int(hi_ms // 10) + 1)
     if hi <= lo:
         return []
@@ -202,8 +222,9 @@ def pauses(rel_: np.ndarray, lo_ms: float, hi_ms: float, min_ms: int) -> list[tu
     edges = np.flatnonzero(np.diff(np.concatenate(([0], q.astype(np.int8), [0]))))
     runs = [[int(a + lo) * 10, int(b + lo) * 10, int(b - a) * 10, int(b - a) * 10] for a, b in zip(edges[::2], edges[1::2]) if b - a >= 10]
     out: list[list[int]] = []
+    limit = join_db(rel_) if len(runs) > 1 else 0.0
     for r in runs:
-        if out and r[0] - out[-1][1] < INHALE_MS:
+        if out and r[0] - out[-1][1] < INHALE_MS and float(rel_[out[-1][1] // 10: r[0] // 10].max()) < limit:
             out[-1][1] = r[1]
             out[-1][2] += r[2]
             out[-1][3] = max(out[-1][3], r[3])
@@ -240,7 +261,27 @@ def pause_at(rel_: np.ndarray, ms: float, min_ms: int = 200) -> tuple[int, int] 
     return None
 
 
-def word_after_breath(words: list[list], rs: int, re_: int) -> int | None:
+VOWEL_FIRST = set('ءأإآؤئاٱ')
+
+
+def vowel_first(word: str) -> bool:
+    """A printed word that begins with a hamza or a vowel. The aligner has nothing to place its first token by (it
+    rarely hears a hamza; a vowel is the same sound as a madd before it) and leaves it anywhere between the word
+    before and the word's next letter: in the madd before it, or in the silence of a breath (Benkirane 18:2: the
+    hamza of «أَنَّ» 2.4 s before its «a», across the breath)."""
+    ls = LETTERS.findall(word)
+    return bool(ls) and ls[0] in VOWEL_FIRST
+
+
+def voice_start(word: str, letters: list[int], not_before: int) -> int:
+    """Where a word said after a stop begins: its first letter; for a word that begins with a hamza or a vowel, the
+    first of its first three letters that is not before `not_before` (the stranded ones are skipped)."""
+    if vowel_first(word):
+        return next((t for t in letters[:3] if t >= not_before), letters[0])
+    return letters[0]
+
+
+def word_after_breath(words: list[list], rs: int, re_: int, stranded: set | frozenset = frozenset()) -> int | None:
     """Is the quiet run [rs, re_] a stop between two words, and which word begins after it (its index in words)?
     words: [word, start, end, score, [start of each letter]] as the aligner placed them.
     The level alone cannot tell: a ص or a ف is under the quiet threshold for 200 ms («مِن صَلْصَٰلٖ»), the closure of
@@ -249,7 +290,8 @@ def word_after_breath(words: list[list], rs: int, re_: int) -> int | None:
     quiet (soft consonants, not silence). One letter may be misplaced by the aligner: the last of the word before,
     late in the silence, or the first of the word after, early in it. The word after the breath is the first that
     starts no sooner than 200 ms before the quiet and whose letters, all but perhaps the first, begin after the quiet
-    starts. None: no breath, or no such word."""
+    starts. stranded: the words (their numbers, x[0]) that begin with a hamza or a vowel: their first letter may lie
+    anywhere before the quiet (vowel_first). None: no breath, or no such word."""
     if not words or any(len(x) < 5 for x in words):  # no letters kept: by the spans
         for n, (_j, st, en, *_r) in enumerate(words):
             if n and rs - 200 <= st < re_ - 60 and en > re_ + 60:
@@ -260,10 +302,19 @@ def word_after_breath(words: list[list], rs: int, re_: int) -> int | None:
         inside = sum(1 for t in letters if rs + 40 < t < re_ - 40)
         if (before >= 2 and len(letters) - before >= 2) or inside >= 3:
             return None
-    for n, (_j, _st, _en, _p, letters) in enumerate(words):
-        if n and letters[0] >= rs - 200 and sum(1 for t in letters if t > rs + 40) >= max(1, len(letters) - 1):
+    for n, (j, _st, _en, _p, letters) in enumerate(words):
+        if n and (letters[0] >= rs - 200 or (j in stranded and len(letters) >= 3)) and sum(1 for t in letters if t > rs + 40) >= max(1, len(letters) - 1):
             return n
     return None
+
+
+def last_sound(letters: list[int]) -> int:
+    """Where a word said before a stop surely still sounds: the onset of its last letter but one. The last letter
+    of such a word is often a final vowel the reciter drops at the stop («الكافرينَ» → «الكافرينْ»); the aligner must
+    still put it somewhere and puts it anywhere in the silence, up to the next word (Benkirane 67:29: 1.06 s after
+    the ن, at the end of the breath). So a word's end as the aligner gives it cannot say that the word ended before
+    a breath; this can."""
+    return letters[-2] if len(letters) >= 2 else letters[0]
 
 
 # ── letters against letters ──

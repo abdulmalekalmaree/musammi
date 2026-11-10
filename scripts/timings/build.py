@@ -68,12 +68,13 @@ def build_one(rel, text: str, a: int, lo: int, hi: int, spans: list[list], rule:
     if w[0] is None:
         w[0], g[0] = lo, 0
     stops = lambda k, ms: ms >= T.BREATH_MS or ms >= T.WAQF_BREATH_MS and T.WAQF.search(printed[k - 1])
+    stranded = {j for j, word in enumerate(printed) if T.vowel_first(word)}  # their hamza may lie before the breath
     jumla = {0}
     for rs, re_, quiet in T.breaths(rel, ws[0][2] - 100, ws[-1][1] + 100, T.WAQF_BREATH_MS) if len(ws) > 1 else []:
         if any(re_ - 150 <= st <= re_ + 400 for _a, _j, st, _en, _p in extras):
             continue
         # Is it a stop between two words, and which word begins after it? (T.word_after_breath: by the letters)
-        m = T.word_after_breath(spans, rs, re_)
+        m = T.word_after_breath(spans, rs, re_, stranded)
         k = spans[m][0] if m is not None and spans[m][0] < n else None
         if k is not None and breath_word and str(k) in breath_word and w[breath_word[str(k)]] is not None:
             k = breath_word[str(k)]  # repair.py: the second model hears this word begin where the voice returns
