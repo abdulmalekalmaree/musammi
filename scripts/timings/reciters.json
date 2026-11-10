@@ -1,0 +1,26 @@
+{
+  "abdelmoujib-benkirane": {
+    "riwaya": "warsh",
+    "name": "عبد المجيب بنكيران",
+    "audio": "https://cdn.mp3quran.net/audio/abdelmoujib-benkirane/r1/{s:03d}.mp3",
+    "folder": "https://cdn.mp3quran.net/audio/abdelmoujib-benkirane/r1/",
+    "source": "mp3quran.net, reciter 21199, moshaf 10920 «ورش عن نافع - مرتل», 114 surahs; no ayah timings there",
+    "tareeq": "الأزرق"
+  },
+  "rachid-belalia": {
+    "riwaya": "warsh",
+    "name": "رشيد بلعالية",
+    "audio": "https://cdn.mp3quran.net/audio/rachid-belalia/r1/{s:03d}.mp3",
+    "folder": "https://cdn.mp3quran.net/audio/rachid-belalia/r1/",
+    "source": "mp3quran.net, reciter 27, moshaf 27 «ورش عن نافع - مرتل», 114 surahs; no ayah timings there",
+    "tareeq": "الأصبهاني (archive.org uploads of the same mushaf say so; mp3quran does not name the tareeq)"
+  },
+  "abdelkebir-hadidi": {
+    "riwaya": "warsh",
+    "name": "عبد الكبير الحديدي",
+    "audio": "https://archive.org/download/mp3quran34/{s:03d}.mp3",
+    "folder": "https://archive.org/download/mp3quran34/",
+    "source": "archive.org item mp3quran34, uploaded 2018 by mp3quran.net's own account (mp3qurandotnet), CC BY-ND 4.0; the reciter is no longer listed on mp3quran.net",
+    "tareeq": "الأزرق"
+  }
+}

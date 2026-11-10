@@ -1,0 +1,287 @@
+"""Shared helpers of the word-timing pipeline for recordings that have no ayah timings (scripts/timings/README.md).
+
+Heavy files stay in the work folder (TIMINGS_WORK, default ~/timings-work; on hifz-vm ~/hw/night/N2/work):
+  audio/<slug>/NNN.mp3   the surah as published (never re-encoded: the app plays the same bytes by range)
+  db/<slug>/NNN.npy      dB per 10 ms (float16), as scripts/build_word_timings.py loudness()
+  em/<slug>/NNN.npy      the aligner's log-probabilities per 20 ms frame (float16), computed once
+  meta/<slug>/NNN.json   length, frame duration, mp3 header
+The quiet threshold is local (per second over the ±30 s around it): a recording whose level changes keeps its soft
+speech out of the pauses (11-08 audit, al-Kouchi surah 4).
+"""
+import json
+import os
+import re
+import subprocess
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+PUB = os.path.join(ROOT, 'client', 'public', 'riwayat')
+WORK = os.path.expanduser(os.environ.get('TIMINGS_WORK', '~/timings-work'))
+SR = 16000
+HOP = SR // 100  # 10 ms
+FFMPEG = next((p for p in (os.path.expanduser('~/.local/bin/ffmpeg'), '/usr/bin/ffmpeg') if os.path.exists(p)), 'ffmpeg')
+
+LETTERS = re.compile('[ء-يٱ-ۓ]')  # PositionTracker.setRange `printed`
+WAQF = re.compile('[ۖ-ۛ]')
+BREATH_MS, WAQF_BREATH_MS, INHALE_MS = 300, 200, 350  # scripts/build_word_timings.py
+MUQATTAAT = {2, 3, 7, 10, 11, 12, 13, 14, 15, 19, 20, 26, 27, 28, 29, 30, 31, 32, 36, 38, 40, 41, 42, 43, 44, 45, 46, 50, 68}
+
+
+def opening(s: int, a: int) -> bool:
+    """An ayah that starts with opening letters: few letters, long madd (no rate or word-length check)."""
+    return s in MUQATTAAT and (a == 1 or (s, a) == (42, 2))
+
+
+def reciters() -> dict:
+    return json.load(open(os.path.join(HERE, 'reciters.json'), encoding='utf-8'))
+
+
+def reciter(slug: str) -> dict:
+    r = reciters()[slug]
+    r['slug'] = slug
+    return r
+
+
+def printed(t: str) -> list[str]:
+    return [w for w in t.split() if LETTERS.search(w)]
+
+
+_quran: dict = {}
+
+
+def quran(key: str) -> dict[tuple[int, int], dict]:
+    if key not in _quran:
+        _quran[key] = {(x['s'], x['a']): x for x in json.load(open(os.path.join(PUB, key, 'quran.json'), encoding='utf-8'))}
+    return _quran[key]
+
+
+def surah_ayat(key: str, s: int) -> list[dict]:
+    return [x for (ss, _a), x in sorted(quran(key).items()) if ss == s]
+
+
+def words_path(key: str, slug: str, s: int) -> str:
+    return os.path.join(PUB, key, 'words', slug, f'{s:03d}.json')
+
+
+def dump_words(rows: list[dict]) -> str:
+    """Byte-identical to build_word_timings.py's writer."""
+    return json.dumps(rows, ensure_ascii=False, separators=(',', ':'))
+
+
+# ── audio ──
+def path(kind: str, slug: str, s: int, ext: str) -> str:
+    p = os.path.join(WORK, kind, slug, f'{s:03d}.{ext}')
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    return p
+
+
+def audio_url(cfg: dict, s: int) -> str:
+    return cfg['audio'].format(s=s)
+
+
+def fetch(slug: str, s: int) -> str:
+    """The surah's published file, downloaded once."""
+    p = path('audio', slug, s, 'mp3')
+    if os.path.exists(p) and os.path.getsize(p) > 1000:
+        return p
+    cfg = reciter(slug)
+    subprocess.run(['curl', '-sS', '-L', '--fail', '--retry', '4', '--retry-delay', '3', '-A', 'Mozilla/5.0', '-o', p + '.tmp', audio_url(cfg, s)], check=True)
+    os.replace(p + '.tmp', p)
+    return p
+
+
+def decode(slug: str, s: int) -> np.ndarray:
+    """The surah as 16 kHz mono float32 (in memory: PCM of a whole recording would not fit the disk). From the
+    published file while it is there, else from the small copy kept for the checks (lo/<slug>/NNN.opus)."""
+    lo = path('lo', slug, s, 'opus')
+    src = lo if os.path.exists(lo) and not os.path.exists(path('audio', slug, s, 'mp3')) else fetch(slug, s)
+    pcm = subprocess.run([FFMPEG, '-loglevel', 'error', '-i', src, '-ac', '1', '-ar', str(SR), '-f', 's16le', '-'],
+                         check=True, capture_output=True).stdout
+    return np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
+
+
+def keep_small(slug: str, s: int) -> None:
+    """A 16 kHz mono copy (opus, ~11 MB per hour) for the second model and the clips; the published file (up to
+    144 MB per hour) is then removed unless KEEP_AUDIO is set."""
+    lo, mp3 = path('lo', slug, s, 'opus'), path('audio', slug, s, 'mp3')
+    if not os.path.exists(lo):
+        subprocess.run([FFMPEG, '-loglevel', 'error', '-y', '-i', mp3, '-ac', '1', '-ar', str(SR), '-c:a', 'libopus', '-b:a', '24k', '-f', 'opus', lo + '.tmp'], check=True)
+        os.replace(lo + '.tmp', lo)
+    if not os.environ.get('KEEP_AUDIO') and os.path.exists(mp3):
+        os.remove(mp3)
+
+
+def loudness(wav: np.ndarray) -> np.ndarray:
+    n = len(wav) // HOP
+    return 20 * np.log10(np.sqrt((wav[: n * HOP].reshape(n, HOP) ** 2).mean(1)) + 1e-6)
+
+
+def mp3_header(p: str) -> dict:
+    """Bitrate of the first frames, and whether every sampled frame has it (the app cuts by byte range: constant
+    bitrate only, client/src/live/fath.ts)."""
+    out = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_name,sample_rate,bit_rate,channels:format=duration,size',
+                          '-of', 'json', p], capture_output=True, text=True).stdout
+    try:
+        d = json.loads(out)
+        st, fm = d['streams'][0], d['format']
+    except Exception:  # noqa
+        return {}
+    info = {'codec': st.get('codec_name'), 'rate': int(st.get('sample_rate', 0)), 'kbps': round(int(st.get('bit_rate', 0)) / 1000),
+            'channels': st.get('channels'), 'duration': float(fm.get('duration', 0)), 'size': int(fm.get('size', 0))}
+    # constant bitrate: packet sizes of the first 2000 frames differ only by the padding byte
+    pk = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'packet=size', '-of', 'csv=p=0', '-read_intervals', '%+60', p],
+                        capture_output=True, text=True).stdout.split()
+    sizes = sorted({int(x.strip(',')) for x in pk if x.strip(',').isdigit()})
+    info['cbr'] = bool(sizes) and sizes[-1] - sizes[0] <= 1
+    with open(p, 'rb') as f:  # where the audio bytes begin (fath.ts headerOf)
+        h = f.read(10)
+    info['id3'] = 10 + ((h[6] << 21) | (h[7] << 14) | (h[8] << 7) | h[9]) if h[:3] == b'ID3' else 0
+    return info
+
+
+def meta(slug: str, s: int) -> dict:
+    return json.load(open(path('meta', slug, s, 'json')))
+
+
+def db(slug: str, s: int) -> np.ndarray:
+    return np.load(path('db', slug, s, 'npy')).astype(np.float32)
+
+
+# ── pauses (build_word_timings.quiet_runs on a local threshold) ──
+WIN_S = 30
+
+
+def local_threshold(db_: np.ndarray) -> np.ndarray:
+    """build_word_timings' threshold ((p5 + p70) / 2), per second over the ±30 s around it."""
+    n, step, half = len(db_), 100, WIN_S * 100
+    thr = np.empty(n, dtype=np.float32)
+    for b in range(0, n, step):
+        x = db_[max(0, b - half): min(n, b + half)]
+        thr[b:b + step] = (np.percentile(x, 5) + np.percentile(x, 70)) / 2
+    return thr
+
+
+def rel_of(db_: np.ndarray) -> np.ndarray:
+    """dB above the local quiet threshold, per 10 ms: quiet where < 0."""
+    return db_ - local_threshold(db_)
+
+
+def pauses(rel_: np.ndarray, lo_ms: float, hi_ms: float, min_ms: int) -> list[tuple[int, int, int, int]]:
+    """(start ms, end ms, ms of quiet in it, its longest unbroken quiet) of every pause with ≥ min_ms of quiet in
+    [lo, hi]; quiet runs ≥ 100 ms are joined across an inhale (< 350 ms of sound between them)."""
+    lo, hi = max(0, int(lo_ms // 10)), min(len(rel_), int(hi_ms // 10) + 1)
+    if hi <= lo:
+        return []
+    q = rel_[lo:hi] < 0
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], q.astype(np.int8), [0]))))
+    runs = [[int(a + lo) * 10, int(b + lo) * 10, int(b - a) * 10, int(b - a) * 10] for a, b in zip(edges[::2], edges[1::2]) if b - a >= 10]
+    out: list[list[int]] = []
+    for r in runs:
+        if out and r[0] - out[-1][1] < INHALE_MS:
+            out[-1][1] = r[1]
+            out[-1][2] += r[2]
+            out[-1][3] = max(out[-1][3], r[3])
+        else:
+            out.append(r)
+    return [(a, b, quiet, longest) for a, b, quiet, longest in out if quiet >= min_ms]
+
+
+def quiet_runs(rel_: np.ndarray, lo_ms: float, hi_ms: float, min_ms: int) -> list[tuple[int, int]]:
+    """build_word_timings.quiet_runs: (start ms, end ms) of every pause ≥ min_ms of quiet in [lo, hi]."""
+    return [(a, b) for a, b, _quiet, _longest in pauses(rel_, lo_ms, hi_ms, min_ms)]
+
+
+SOLID_MS = 160
+
+
+def breaths(rel_: np.ndarray, lo_ms: float, hi_ms: float, min_ms: int) -> list[tuple[int, int, int]]:
+    """The pauses that are a stop of the reciter: (start, end, ms of quiet), with ≥ 160 ms of unbroken quiet. A
+    compressed recording (al-Hadidi: speech −12 dB, room −27 dB) dips under the threshold for 100–130 ms at the
+    closure of a ق or a hamza; two such dips 150 ms apart were read as one pause of 350 ms inside «الملائكة»."""
+    return [(a, b, quiet) for a, b, quiet, longest in pauses(rel_, lo_ms, hi_ms, min_ms) if longest >= SOLID_MS]
+
+
+def speech_ms(rel_: np.ndarray, lo_ms: float, hi_ms: float) -> int:
+    lo, hi = max(0, int(lo_ms // 10)), min(len(rel_), int(hi_ms // 10))
+    return int((rel_[lo:hi] >= 0).sum()) * 10 if hi > lo else 0
+
+
+def pause_at(rel_: np.ndarray, ms: float, min_ms: int = 200) -> tuple[int, int] | None:
+    """The pause (≥ min_ms of quiet) the moment ms lies in, if any."""
+    for a, b in quiet_runs(rel_, ms - 4000, ms + 4000, min_ms):
+        if a <= ms <= b:
+            return a, b
+    return None
+
+
+def word_after_breath(words: list[list], rs: int, re_: int) -> int | None:
+    """Is the quiet run [rs, re_] a stop between two words, and which word begins after it (its index in words)?
+    words: [word, start, end, score, [start of each letter]] as the aligner placed them.
+    The level alone cannot tell: a ص or a ف is under the quiet threshold for 200 ms («مِن صَلْصَٰلٖ»), the closure of
+    a doubled ب lasts 350 ms («رَبِّكُمَا»). So the letters decide. No breath if a word is under way (two of its
+    letters begin before the quiet and it goes on after), or if two letters of a word begin inside the quiet (soft
+    consonants, not silence). Else the word after the breath is the first whose letters, all but perhaps the first
+    (the aligner may begin it in the silence), begin after the quiet starts. None: no breath, or no such word."""
+    if not words or len(words[0]) < 5:  # no letters kept: by the spans
+        for n, (_j, st, en, *_r) in enumerate(words):
+            if n and rs - 200 <= st < re_ - 60 and en > re_ + 60:
+                return n
+        return next((n for n, (_j, st, *_r) in enumerate(words) if n and st >= re_ - 60), None)
+    for _j, _st, _en, _p, letters in words:
+        before = sum(1 for t in letters if t <= rs + 40)
+        inside = sum(1 for t in letters if rs + 40 < t < re_ - 40)
+        if (before >= 2 and before < len(letters)) or inside >= 2:
+            return None
+    for n, (_j, _st, _en, _p, letters) in enumerate(words):
+        if n and sum(1 for t in letters if t > rs + 40) >= max(1, len(letters) - 1):
+            return n
+    return None
+
+
+# ── letters against letters ──
+def infix(e: str, h: str, sub: int = 1, miss: int = 1, anchored: bool = False) -> tuple[int, list[int | None]]:
+    """The expected letters matched inside the heard ones (what is heard after them costs nothing, and what is heard
+    before them too unless anchored): the edit distance, and for each expected letter the heard letter it equals
+    (None: missing or replaced). Costs: an extra heard letter 1, a missing expected letter `miss`, a replaced one
+    `sub`. With miss = 2, sub = 3 the match keeps as many equal letters as it can, so a passage heard twice shows as
+    one run of extra letters instead of being paid for with missing ones."""
+    n, m = len(e), len(h)
+    d = np.zeros((n + 1, m + 1), dtype=np.int32)
+    d[:, 0] = np.arange(n + 1) * miss
+    steps = np.arange(m + 1)
+    if anchored:
+        d[0, :] = steps
+    hh = np.frombuffer(h.encode('utf-32-le'), dtype=np.uint32) if m else np.zeros(0, dtype=np.uint32)
+    for i in range(1, n + 1):
+        best = np.minimum(d[i - 1, :-1] + sub * (hh != ord(e[i - 1])), d[i - 1, 1:] + miss)  # without the extra letters
+        row = d[i]
+        # extra letters: row[j] = min(best[j-1], row[j-1] + 1)  → a running minimum of (best[k] - k) + j
+        row[:] = np.minimum.accumulate(np.concatenate(([row[0]], best)) - steps) + steps
+    j = int(np.argmin(d[n]))
+    dist = int(d[n, j])
+    match: list[int | None] = [None] * n
+    i = n
+    while i > 0 and j > 0:
+        same = e[i - 1] == h[j - 1]
+        if d[i, j] == d[i - 1, j - 1] + (0 if same else sub):
+            if same:
+                match[i - 1] = j - 1
+            i, j = i - 1, j - 1
+        elif d[i, j] == d[i - 1, j] + miss:
+            i -= 1
+        else:
+            j -= 1
+    return dist, match
+
+
+def lev(a: str, b: str) -> int:
+    """Edit distance of two short strings."""
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
