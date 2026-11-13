@@ -30,7 +30,8 @@ After a waqf mark inside an ayah (word m, then k = m + 1; searched from m's onse
   drop    the file has a jumla at k and he does not stop there: {"word":k,"jumla":false} (the clip runs on)
   add     the file has no jumla at k and he stops beyond doubt (≥ 400 ms under the quiet level, 250 unbroken; k's
           onset in the pause or within 200 ms after it; word m sounding ≥ 150 ms before it): {"word":k,"jumla":true}
-          and the pause's bounds
+          and the pause's bounds. A stop the file has is kept by the same measure where the first one finds no pause
+          (a soft word m read as part of the pause): what one pass decides, the next does not undo.
 The surah's last ayah, or the last before a gap of the file: an end in the voice moves to 0.5 s after it stops, the
 middle of a shorter pause (`last end`; the next ayah the file has keeps its start); where the file itself ends in the
 voice, to the file's end (al-Jazairi's 111: the recording's own cut, which stops.py lists as 'file').
@@ -151,7 +152,15 @@ def fix_pass(L, rows: list[dict], s: int, q: dict, counts: dict, places: list, f
                 count('jumla decided by another mark')
                 continue
             lo, hi = x['w'][m] + 80, nxt - 20
-            p = mark_pause(stops_in(L, lo, hi) if has else sure_stops(L, lo, hi), lo, x['w'][k])
+            sure = lambda: next((p for p in [mark_pause(sure_stops(L, lo, hi), lo, x['w'][k])]
+                                 if p and p[0] - x['w'][m] >= 150 and p[0] - 50 <= x['w'][k] <= p[1] + 200), None)
+            p = mark_pause(stops_in(L, lo, hi), lo, x['w'][k]) if has else sure()
+            if has and p is None:
+                # word m itself may be soft, under the speech level, and read as part of one long pause that began
+                # before it (al-Kouchi 10:53 «أَحَقٌّ هُوَۖ قُلِ»: 2 s "of pause" around «هُوَ», 0.98 s of it after the
+                # word): a stop beyond doubt after it, by the measure a stop is added by, is his stop. (Dropped here,
+                # it was added in the next pass and dropped again in the one after: 6 of al-Kouchi's stops.)
+                p = sure()
             if has and p is None:
                 counts['drop'] = counts.get('drop', 0) + 1  # (in every pass: a pause rewritten beside it may show it)
                 mk = {'s': s, 'a': a, 'word': k, 'jumla': False, 'by': BY, 'note': f'the reciter does not stop after the waqf mark of word {m} ({words[m]}): no pause of 0.4 s on the audio'}
@@ -169,9 +178,6 @@ def fix_pass(L, rows: list[dict], s: int, q: dict, counts: dict, places: list, f
                 if ve0[0] == 'ok' and vs0[0] in ('ok', 'soft') and x['w'][k] <= pe + LATE_MS and (x['g'][k] or 0) >= MIN_FREE_MS:
                     count('stop ok')
                     continue
-            elif not (ps - x['w'][m] >= 150 and ps - 50 <= x['w'][k] <= pe + 200):
-                count('read through (a stop near, not clearly this word\'s)')
-                continue
             # the pause's bounds into the entry. The word's onset: the file's if it lies in the pause with 250 ms of
             # silence before it (a soft first letter the aligner heard under the quiet level), else the voice's return
             y = copy.deepcopy(x)

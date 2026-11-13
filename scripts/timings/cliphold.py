@@ -14,8 +14,8 @@ A stretch between two stops of the reciter whose clip, heard alone, is not its w
           first word, inside the word before (al-Kouchi 2:26 began at the «ـقين» of 2:25's «الفاسقين»: the quiet of
           its ق, 350 ms, had passed for his pause between two ayat he joins)
 `after` alone: the reciter said the next words and took them up again after a breath (al-Kouchi 6:23: «…كنتم تزعمون»,
-then «ثم لم تكن فتنتهم إلا أن قالوا», 10 s, then the next ayah from its start; Benkirane does it in one ayah in ten),
-and the timings have the stretch end after them.
+then «ثم لم تكن فتنتهم إلا أن قالوا», 10 s, then the next ayah from its start; the model hears it at some 130 of
+Benkirane's ayah ends), and the timings have the stretch end after them.
 - At an ayah's end, when he stops between its last word and those words: the ayah's end moves to that stop and the
   next ayah keeps its start (marks {"s","a","end"} and {"s","a+1","start"}, by "cliphold"): what he abandoned is in
   neither ayah.
@@ -159,7 +159,9 @@ def main():
             O.hold(riwaya, words_slug, s, a, why, review)
         sig = lambda m: (m['s'], m['a'], m.get('word'), 'end' in m, 'start' in m, 'jumla' in m)
         have = {sig(m) for m in data['marks'] if m.get('by') == BY}
-        marks = [m for m in marks if sig(m) not in have]
+        # (one mark per place: an ayah whose boundary is late is found twice, by the clip before it, which holds its
+        # first words, and by its own, which starts late)
+        marks = [m for n, m in enumerate(marks) if sig(m) not in have and sig(m) not in {sig(o) for o in marks[:n]}]
         for m in marks:
             m.setdefault('at', time.strftime('%Y-%m-%d'))
             O.keep_base(riwaya, words_slug, m['s'], [m['a']], review)

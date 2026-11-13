@@ -1,6 +1,6 @@
 {
  "reciter": "yassen-jazairi",
- "made": "2026-11-13 11:49 UTC",
+ "made": "2026-11-13 12:20 UTC",
  "by": "scripts/timings/stops.py --review",
  "words": "f6c0e6529a43882a",
  "counts": {"ayah ends joined to the next (no cut there)": 339, "end ayah": 5875, "end ayah: file": 1, "end ayah: ok": 5874, "end waqf": 3429, "end waqf: ok": 3429, "marks inside ayat": 4914, "marks inside ayat: read through": 1485, "marks inside ayat: the reciter stops": 3429, "start ayah": 5761, "start ayah: ok": 5758, "start ayah: soft": 3, "start waqf": 3429, "start waqf: ok": 3429},

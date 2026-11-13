@@ -272,11 +272,13 @@ else:
     check('a clip placed after a stop starts up to 250 ms before the voice (audio.ts leadBefore)', S.lead_before(x, 2, True) == 3350 and S.lead_before(x, 2, False) == 3500 and S.lead_before(x, 1, False) == 1940 and S.lead_before(x, 0, True) == 1000)
 
     # a level track: voice 12 dB over the quiet level, his pauses under it
-    def level(spans, n=4000, noise=()):
+    def level(spans, n=4000, noise=(), soft=()):
         L = S.Level.__new__(S.Level)
         rel = np.full(n, 12.0, dtype=np.float32)
         for a, b in spans:
             rel[a // 10: b // 10] = -10.0
+        for a, b in soft:  # a soft word: over the quiet level, under the level a pause may hold
+            rel[a // 10: b // 10] = 2.0
         for a, b in noise:  # the room riding at the threshold: 30 ms over it, 20 ms under
             for f in range(a // 10, b // 10):
                 rel[f] = 1.5 if (f % 5) < 3 else -2.0
@@ -312,6 +314,14 @@ else:
     check('nothing else is touched', len(marks) == 5 and counts.get('pause') == 1 and counts.get('drop') == 1 and counts.get('end') == 1 and counts.get('joined') == 1, (len(marks), counts))
     check('a second look changes nothing', F.fix_pass(Lf, rows, 9, q, {}, [], False) == [])
     check('the cuts are then in the silence', Lf.end(S.rest_after(rows[0], 1), rows[0]['w'][2])[0] == 'ok' and Lf.start(S.lead_before(rows[0], 2, True))[0] == 'ok' and Lf.end(rows[0]['e'], None, True)[0] == 'ok')
+    # a soft word before the stop («أَحَقٌّ هُوَۖ قُلِ»): the level reads it as part of one long pause that began before it
+    # (2600–5000), and he stops beyond doubt after it (4000–5000). The stop stays, in every pass.
+    qs = {(9, 1): {'t': 'كلمة كلمة كلمةۖ كلمة كلمة'}}
+    soft_rows = [{'a': 1, 'e': 9000, 'w': [1000, 2000, 3400, 5000, 7000], 'g': [0, 60, 60, 900, 60], 'j': [0, 3]}]
+    Ls = level([(0, 900), (2600, 3400), (4000, 5000), (8500, 10000)], n=1000, soft=[(3400, 4000)])
+    check('…the level reads the soft word as part of his pause', [p[:2] for p in Ls.pauses(2000, 6000, 400)] == [(2600, 5000)], Ls.pauses(2000, 6000, 400))
+    passes = [F.fix_pass(Ls, soft_rows, 9, qs, {}, [], n == 0) for n in range(3)]
+    check('a stop after a soft word is kept, and no pass undoes what another did', soft_rows[0]['j'] == [0, 3] and not any(m.get('jumla') is False for ms in passes for m in ms) and passes[1] == [] and passes[2] == [], (soft_rows, passes))
     # a surah's last ayah whose end is in the voice: to 0.5 s after the voice stops; a file that ends in the voice: to its end
     last = lambda e, spans, n: (lambda r, c: (F.fix_pass(level(spans, n=n), r, 9, q, c, [], True), r[0]['e'], c))([{'a': 3, 'e': e, 'w': [15000, 17000], 'g': [0, 60], 'j': [0]}], {})
     mk1, e1, _c1 = last(18000, [(18400, 21000)], 2100)

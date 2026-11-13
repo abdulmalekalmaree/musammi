@@ -1,8 +1,8 @@
 {
  "reciter": "abdelmoujib-benkirane",
- "made": "2026-11-13 12:06 UTC",
+ "made": "2026-11-13 12:22 UTC",
  "by": "scripts/timings/stops.py --review",
- "words": "40ee9fd8043710b7",
- "counts": {"ayah ends joined to the next (no cut there)": 1070, "end ayah": 5132, "end ayah: ok": 5132, "end waqf": 4346, "end waqf: ok": 4346, "marks inside ayat": 4893, "marks inside ayat: read through": 547, "marks inside ayat: the reciter stops": 4346, "start ayah": 5018, "start ayah: ok": 4943, "start ayah: soft": 75, "start waqf": 4346, "start waqf: ok": 4335, "start waqf: soft": 11},
+ "words": "0d596de993b08d16",
+ "counts": {"ayah ends joined to the next (no cut there)": 1070, "end ayah": 5132, "end ayah: ok": 5132, "end waqf": 4347, "end waqf: ok": 4347, "marks inside ayat": 4893, "marks inside ayat: read through": 546, "marks inside ayat: the reciter stops": 4347, "start ayah": 5018, "start ayah: ok": 4943, "start ayah: soft": 75, "start waqf": 4347, "start waqf: ok": 4336, "start waqf: soft": 11},
  "faults": []
 }
