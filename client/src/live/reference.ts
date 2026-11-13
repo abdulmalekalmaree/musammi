@@ -1228,6 +1228,19 @@ export class PositionTracker {
     return w && { id: this.ayat[w.idx].id, k: w.pk };
   }
 
+  /** The words followed since hit `from` read `phrase` (two words, e.g. «الله اكبر») where the mushaf has it, in order
+   *  from his place: the word before it followed too, or his place at its first word when `from` began (`startedAt`).
+   *  A takbir that is the ayah's own (29:45 «ولذكر الله اكبر») is recitation, not the start of a salat. */
+  readPhrase(phrase: RegExp, from: number, startedAt: number): boolean {
+    const h = this.hits;
+    for (let i = Math.max(1, from + 1); i < h.length; i++) {
+      const k = h[i - 1];
+      if (h[i] !== k + 1 || !this.words[k] || !phrase.test(`${this.words[k].w} ${this.words[k + 1].w}`)) continue;
+      if (startedAt === k || (i >= 2 && h[i - 2] === k - 1)) return true;
+    }
+    return false;
+  }
+
   /** The ayah of the word at index k. */
   ayahAt(k: number): Ayah | undefined {
     const w = this.words[k];

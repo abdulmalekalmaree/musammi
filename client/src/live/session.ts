@@ -134,7 +134,8 @@ const QUOTA_MSG = 'انتهت الحصة المجانية من Gemini لهذا �
 const IDLE_MS = 3 * 60 * 1000; // no recitation and no reply from the teacher for this long → end (saves the quota)
 const PRAYER_IDLE_MS = 20 * 60 * 1000; // sujud, tashahhud and du'a are long silences
 const LAPSE_MS = 3500; // in salat: silence inside an ayah this long → the fath (outside salat only when asked, user 2026-11-06)
-const FATH_ASKED = /(^| )(ا?فتح|تفتح|ما بعدها|ما بعده)( |$)/; // «افتح» / «افتح عليّ» / «ما بعدها؟»
+// («ماذا بعد؟» too: 11-09 23:10, 135 s, the teacher said the words in its own voice; «فماذا بعد الحق» 10:32 has its «ف»)
+const FATH_ASKED = /(^| )(ا?فتح|تفتح|ما بعدها|ما بعده|و?ماذا بعد(ها|ه)?)( |$)/; // «افتح» / «افتح عليّ» / «ما بعدها؟»
 // «افتح المصحف», «أرني الصفحة»: the mushaf page on the screen (set_option screen), not a fath
 const SCREEN_ASKED = /(^| )(المصحف|الصفحه|وضع المصحف|شاشه الكلام)( |$)/;
 const IDLE_MSG = 'انتهت الجلسة تلقائياً بعد 3 دقائق دون تلاوة أو حوار، توفيراً للحصة.';
@@ -289,6 +290,8 @@ const SKIP_SHARE = 0.6; // the unexplained time must hold this share of the word
 const LOSS_DOUBT_MS = 45_000;
 const OPENING = /^(?:(?:اعوذ بالله(?: السميع العليم)? من الشيطان الرجيم|بسم الله الرحمن الرحيم)(?: |$))+/;
 const ISTIADHA = 'أعوذ بالله من الشيطان الرجيم';
+// the prayer's words said aloud between the ayat: takbir, tasmi' and tahmid (salatWords)
+const SALAT_WORDS = /^(?:(?:الله ?اكبر|سمع الله(?: لمن حمده)?|ربنا و?لك الحمد)(?: |$))+$/;
 // the same in Latin letters, by their consonant skeletons («Bismillahirrahmanirrahim»)
 const LATIN_OPENINGS = ['بسم الله الرحمن الرحيم', 'اعوذ بالله من الشيطان الرجيم', 'اعوذ بالله من الشيطان الرجيم بسم الله الرحمن الرحيم'].map((text) => ({
   text,
@@ -1549,6 +1552,15 @@ export class RecitationSession {
     return '';
   }
 
+  /** The reply so far is only the start of the correction word («سبحان», «أعِ»): nothing is decided on it yet. The
+   *  transcript comes in pieces, and on «سبحان» alone the salat guard muted every «سبحان الله» as «not a fath» (11-10
+   *  19:01: 34, 97, 142, 150 s); at a place with «سبحان…» near, the model's own audio played instead of the word. */
+  private redoSoon(norm: string): boolean {
+    if (!norm) return false;
+    const words: string[] = this.praying ? ['اعد', 'سبحان الله'] : ['اعد'];
+    return words.some((w) => w.length > norm.length && w.startsWith(norm));
+  }
+
   /** Why this reply is not played (empty: it is). Checked on its first words, before any audio plays. */
   private whyMute(norm: string, first: string, redo: Word | ''): string {
     // the model's own annotations, spoken: «🧠[ar]<already ar>وجعلنا الليل لباسا✨», «🧠[ِا۬لَارْضَ]...» (11-09 campaign: 17
@@ -2131,7 +2143,11 @@ export class RecitationSession {
         // (11-08 23:00 and 23:02: after the basmala, 28–44 s stretches cut as talk)
         const open = this.opening(t);
         if (open) this.youOpening = `${this.youOpening} ${open.text}`.trim();
-        const ayahWords = open ? open.rest : t;
+        let ayahWords = open ? open.rest : t;
+        // a chunk of the prayer's own words is no ayah (the takbir that opens the salat too): off the tracker and out of
+        // the words that find his place (11-10 19:01, 129 s and 199 s: «سمع الله لمن حمده، الله أكبر», «الله أكبر» and
+        // al-Fatiha's head placed as 2:215, «…منه اكبر عند الله والفتنه اكبر…»)
+        if (this.salatWords(ayahWords)) ayahWords = '';
         const chunkWords = plain(t).split(/\s+/).filter((w) => w.length >= 2).length;
         const before = this.tracker.save();
         let moved = ayahWords.trim() ? this.tracker.feed(ayahWords + ' ') : false;
@@ -2228,7 +2244,8 @@ export class RecitationSession {
         const said = plain(this.you);
         // «يكفي», «صافي»: talk, not an ayah that has «حسبك» in it (8:64) or the like
         if (this.lesson && asked(said).stop && this.tracker.matched - this.youMatched <= 1) this.endLesson(`«${said.trim().slice(0, 30)}»`);
-        if (!this.praying && TAKBIR.test(said))
+        // (not the «الله أكبر» of the ayah he is reciting, followed in order: 29:45, 9:73, 40:9 in Warsh started a salat)
+        if (!this.praying && TAKBIR.test(said) && !this.tracker.readPhrase(TAKBIR, this.youHits, this.youFrom))
           this.setPraying(true, '(ملاحظة آلية من التطبيق: كبّر تكبيرة الإحرام، فهو الآن في الصلاة. طبّق قواعد الصلاة، ولا تقل شيئاً الآن.)');
         else if (this.praying && TASLIM.test(said))
           this.setPraying(false, '(ملاحظة آلية من التطبيق: سلّم المصلي وانتهت صلاته. اسكت ولا تقل شيئاً، واسمعه إن كلّمك.)');
@@ -2255,7 +2272,9 @@ export class RecitationSession {
       const norm = normalizeTranscript(cleanSpoken(this.teacher));
       const first = norm.split(' ')[0];
       const redo = this.redoWord(norm);
-      if (!this.voiced && !this.muted && !this.earWait && first) {
+      // the start of the correction word: held unjudged until the next piece (or the turn's end) tells
+      const soon = !this.voiced && !this.muted && this.redoSoon(norm);
+      if (!this.voiced && !this.muted && !this.earWait && first && !soon) {
         const why = this.whyMute(norm, first, redo);
         if (why) {
           if (why === 'echo') this.ev.onEvent('echo: ' + this.heardText.trim());
@@ -2267,7 +2286,7 @@ export class RecitationSession {
       if (this.voiced && this.spoken) this.spoken.text = this.teacher;
       // the mushaf's words at his place may be the start of an unasked fath: held until three words tell (whyMute
       // judges a quote on three; on the first one it let «…ربهم وأولئك…» and «أن لهم أجراً حسناً» play, 11-09 campaign)
-      const held = !this.voiced && !this.muted && !redo && this.mayQuote(norm);
+      const held = soon || (!this.voiced && !this.muted && !redo && this.mayQuote(norm));
       if (!this.voiced && !this.muted && !held && !this.earWait && cleanSpoken(this.teacher)) {
         // no guard vouches for the stretch and the second ear's words of it are a moment away: the «أعِد» waits for them
         if (redo && this.earOpinion() === 'wait') this.earWait = { timer: setTimeout(() => this.earDecide(), EAR_WAIT_MS), ended: [], at: Date.now() };
@@ -2283,8 +2302,16 @@ export class RecitationSession {
       this.answered = true;
       const said = cleanSpoken(this.teacher);
       if (!this.voiced && !this.muted && said) {
+        const norm = normalizeTranscript(said);
+        // a reply that never got past the start of the correction word («سبحان» alone) was held unjudged: judged now
+        const why = this.redoSoon(norm) ? this.whyMute(norm, norm.split(' ')[0], '') : '';
+        if (why) {
+          this.muted = true;
+          this.mutedWhy = why;
+          this.pending = [];
+        }
         // a short reply held as a possible quote: all of it the mushaf's words at his place → an unasked fath, not played
-        if (this.mayQuote(normalizeTranscript(said), Infinity)) {
+        else if (this.mayQuote(norm, Infinity)) {
           this.muted = true;
           this.mutedWhy = 'unasked fath';
           this.pending = [];
@@ -2825,6 +2852,13 @@ export class RecitationSession {
     const span = p.length >= 2 ? words - p[0].words : 0;
     const per = span >= 6 ? Math.min(3, Math.max(0.3, (p[p.length - 1].at - p[0].at) / 1000 / span)) : PACE_S;
     return { spare: Math.max(0, this.skipGapMs / 1000 - this.skipWords * per), need: leftWords * per * SKIP_SHARE };
+  }
+
+  /** The chunk is only the prayer's own words (takbir, tasmi', tahmid), and they are not the mushaf's next words (29:45
+   *  «…ولذكر / الله أكبر…» cut between the two). */
+  private salatWords(t: string): boolean {
+    const n = normalizeTranscript(t);
+    return SALAT_WORDS.test(n) && !this.tracker.nextWords(2).startsWith(n.split(' ').slice(0, 2).join(' '));
   }
 
   /** The isti'adha and the basmala heading a chunk: what follows them is the recitation. Not when they are the mushaf's
