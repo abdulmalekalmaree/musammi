@@ -54,8 +54,8 @@ def main():
             n['passed'] += 1
             n['repeat_passed'] += rep_here
             n['words_published'] += len(x['w'])
-            n['jumla_starts'] += len(x['j']) - 1
-            lead_quiet += [x['g'][k] for k in x['j'][1:]]
+            n['jumla_starts'] += sum(1 for k in x['j'] if k)  # (no 0 in j: the ayah is joined to the one before)
+            lead_quiet += [x['g'][k] for k in x['j'] if k]
             diffs += [d for k, d in enumerate(e.get('onset_diffs', [])) if k and d is not None]
     print(json.dumps(n, ensure_ascii=False))
     print(f'hours {hours:.1f}; passed {100 * n["passed"] / max(1, n["ayat"]):.1f} % of the ayat, {100 * n["words_published"] / max(1, n["words"]):.1f} % of the words')

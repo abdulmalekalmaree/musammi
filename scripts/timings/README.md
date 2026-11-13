@@ -82,6 +82,50 @@ Two things the recording itself decides:
   first utterance stays at the end of the stretch before it. So a clip that ends just before the restart word holds
   the abandoned words too (the reciter's own stop), and the fath, which stops at the next jumla, stops there.
 
+## Where a clip may end: the reciter's stops (2026-11-13)
+
+No playback stops inside a jumla (owner 2026-11-13, after al-Kouchi's faths and ayat that stopped mid-phrase). In the
+app (`audio.ts stopsAfter`) a clip ends only where the reciter stops: after an ayah's last word, unless he joins the
+next ayah to it, or after a word that carries a waqf mark when the word after it begins a jumla. It ends in the middle
+of his pause (at most 400 ms before the voice returns); a clip the app places itself starts at such a stop, up to
+250 ms before the voice. A breath where the mushaf has no mark, a mark he reads through and a count of words end
+nothing: the clip runs on. So three things in the words files carry it, and each is checked on the audio:
+
+- `j` at the word after a waqf mark: he stops there. The pause is `[w − g, w]` of that word.
+- **no 0 in `j`**: he joins the ayah to the one before (no pause between them): no clip ends or starts there.
+- `e` / the next ayah's `w[0]`: inside his pause between two ayat.
+
+A stop is a pause of at least 0.4 s. Under it the quiet may be a letter (the closure of a doubled consonant lasts up
+to 440 ms: al-Kouchi 2:217 «تَتَفَكَّرُونَ»), and a cut needs silence on both sides.
+
+```
+export TIMINGS_WORK=~/hw/night/K1/work                        # on hifz-vm: db/ (loudness), lo/ (audio copies), heard/
+python3 scripts/timings/stops.py SLUG [--mq] [--list 20]      # every cut of the app, judged on the level
+python3 scripts/timings/stopfix.py SLUG [--write]             # marks (by "stopfix") that put every cut in his pause
+~/.venvs/asr-eval/bin/python scripts/timings/clipstops.py SLUG OUT.json SURAH…   # every stretch heard alone (second model)
+~/.venvs/asr-eval/bin/python scripts/timings/cliphold.py SLUG OUT*.json [--write]  # what it finds wrong: held, or its end moved
+python3 scripts/timings/stopfix.py SLUG --write               # again: the held ayat changed the stretches
+python3 scripts/timings/stops.py SLUG --review                # the record: review/<riwaya>/<slug>-stops.json
+```
+
+- `stops.py` mirrors `audio.ts` (same constants and functions, `test_timings.py` holds both to the same made ayah) and
+  judges each cut on the loudness track: in a pause, the voice stopped ≥ 50 ms before, nothing left of the phrase
+  before the next word. Its pauses tolerate the room's noise riding at the quiet level (`Level.pauses`), which
+  `tlib.pauses` does not. `--review` writes the record that `test/playback_stops.ts` holds the repo's files to: the
+  test fails when a words file changed since the audit, so **run it again on the VM after any change of timings**.
+- `stopfix.py` writes marks only (`overrides.py`): `end` (a boundary moved into his pause), word 0 `jumla: false` (an
+  ayah joined to the one before), `start` + `end` of the words around a waqf (the pause's bounds: first timings put
+  the word after its first syllable, «وَ|الصَّٰبِرِينَ»), `jumla: false` (no stop there), `jumla: true` (a stop the
+  timings lack, only beyond doubt). It works from the aligner's entries + the listener's marks, never from its own
+  marks: a run replaces them. What it cannot put in the silence becomes no stop, and is listed for a listen.
+- `clipstops.py` gives every stretch between two stops to the second model. It catches what the level cannot: a clip
+  that holds words the reciter said and took up again (al-Kouchi 6:23: the timings had the ayah end after the next
+  ayah's first seven words, abandoned and said again), or other words altogether (an ayah the first aligner
+  misplaced). `cliphold.py` moves such an ayah's end before the abandoned words, or holds the ayat (review file,
+  `why`): they play whole and the teacher whispers a fath in them, until a listener's `ok`.
+- The second model writes the rest of a Hafs ayah from memory when a clip ends before it (a Warsh ayah end, a waqf):
+  letters after the stretch's last word count only when they span 2 s or more.
+
 ## Correcting by ear (any time, any reciter with word files)
 
 ```
