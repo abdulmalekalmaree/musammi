@@ -15,12 +15,14 @@ writes is compared with the mushaf's letters of the stretch:
   cer        letters that differ / letters expected, over the whole stretch
   first,     how many of the stretch's first letters, last letters it does not write (first ≥ 3: the clip starts
   last       after the first word began)
-  before,    letters it writes before the stretch's first word, after its last one, and the time they span: the clip
-  after      holds more than the stretch when they take time (≥ 120 ms a letter): the next words, or words the
-  (+ _ms)    reciter said and took up again after a breath (al-Kouchi 6:23 ends «…كنتم تزعمون», then «ثم لم تكن
-             فتنتهم إلا أن قالوا», the next ayah's beginning, 10 s, which he then says again: the first timings have
-             the ayah end after it). Letters one frame apart at the clip's end are an ending it writes from memory
-             (the rest of the Hafs ayah where Warsh's ayah, or a waqf, ends before it: 1:6, 2:6) and mean nothing.
+  before,    letters it writes before the stretch's first word, after its last one, the time they span (_ms) and how
+  after      many of them are written where the voice sounds (_v, on the level). Letters written in the voice: the
+             clip holds more than the stretch, the words before or after it (a pause given to the wrong word: 2:251
+             «…ولكن اختلفوا | فمنهم» began at «ولكن»), or words the reciter said and took up again after a breath
+             (al-Kouchi 6:23 ends «…كنتم تزعمون», then «ثم لم تكن فتنتهم إلا أن قالوا», the next ayah's beginning,
+             10 s, which he then says again: the first timings have the ayah end after it). Letters written into
+             the clip's closing silence are an ending it writes from memory (the rest of the Hafs ayah where
+             Warsh's ayah, or a waqf, ends before it: 1:6, 2:6, 67:20) and mean nothing.
 Opening letters (الٓمٓ…) are not compared. OUT_JSON: {"S:A:K": {"to": "A2:K2", "lo", "hi", "start", "end", "cer"}}
 per stretch (K: its first word), kept between runs: only clips that moved are heard again (heard/<slug>/).
 """
@@ -80,6 +82,7 @@ def main():
             continue
         rows = json.load(open(p, encoding='utf-8'))
         H = X.Hearing(slug, s)
+        rel = T.rel_of(T.db(slug, s))
         res = {k: v for k, v in res.items() if not k.startswith(f'{s}:')}
         for i0, k0, i1, k1 in stretches(rows, q, s):
             A, B = rows[i0], rows[i1]
@@ -111,6 +114,11 @@ def main():
                     v['after'] = max(0, (len(heard) - 1 - m_b) - (len(exp) - 1 - i_b))
                     v['before_ms'] = letters[m_a][1] - letters[0][1] if v['before'] else 0
                     v['after_ms'] = letters[-1][1] - letters[m_b][1] if v['after'] else 0
+                    # …and how many of them are written where the voice sounds (the level): an ending written from
+                    # memory is written into the clip's closing silence
+                    voiced = lambda t: bool((rel[max(0, (t - 60) // 10): (t + 70) // 10] >= 0).any())
+                    v['before_v'] = sum(1 for _c, t in letters[:m_a][:v['before']] if voiced(t)) if v['before'] else 0
+                    v['after_v'] = sum(1 for _c, t in letters[m_b + 1:] if voiced(t)) if v['after'] else 0
                 head, tail = heard, heard
             else:
                 head = ''.join(c for c, _ in H.clip(lo, lo + EDGE_MS))

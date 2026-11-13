@@ -321,6 +321,10 @@ check('…and another that he does stop there', read4()[2]['j'] == [0, 2], read4
 O.hold(RW, SL4, 3, 1, 'second model (clipstops.py): the clip from word 1 is not its words')
 st = O.apply(RW, SL4, quiet=True)
 check('an ayah held after a check: published without word times, its entry kept for the listener', read4()[1]['w'] == [1000, None, None] and st['held'] == 1 and O.load(O.review_file(RW, SL4), {})['ayat']['3:1']['entry']['w'] == [1000, 2000, 3000], read4()[1])
+O.add_marks(RW, SL4, [{'s': 3, 'a': 2, 'word': 0, 'jumla': False}])
+O.hold(RW, SL4, 3, 2, 'second model (clipstops.py): the clip from word 2 is not its words')
+O.apply(RW, SL4, quiet=True)
+check('a held ayah that is joined to the one before stays joined (no 0 in its j)', read4()[2] == {'a': 2, 'e': 9000, 'w': [5000, None, None, None], 'g': [0, None, None, None], 'j': []}, read4()[2])
 st = O.add_marks(RW, SL4, [{'s': 3, 'a': 1, 'ok': True}])
 check('…until a listener accepts it', read4()[1]['w'] == [1000, 2000, 3000] and st['accepted'] == 1, read4()[1])
 

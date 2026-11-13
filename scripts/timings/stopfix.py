@@ -34,7 +34,8 @@ After a waqf mark inside an ayah (word m, then k = m + 1; searched from m's onse
 The surah's last ayah: an end in the voice moves to 0.5 s after it stops (`last end`).
 A proposal is kept only if the entry it gives is sound (overrides.problems) and its cuts are then in the silence
 (stops.Level). A stop or a boundary of the file that cannot be put in the silence is made no stop (`unfixed stop`:
-jumla false; `unfixed boundary`: joined), so that no clip is cut there, and listed in the report for a listen. A soft word under the quiet level reads
+jumla false; `unfixed boundary`: joined), so that no clip is cut there, and listed in the report for a listen.
+A jumla that another mark decides (a listener's, cliphold.py's: {"word":k,"jumla":…}) is left as that mark has it. A soft word under the quiet level reads
 as a pause (al-Kouchi 66:8 «يقولون»): of the pauses before a word the longest is taken, not the nearest, and the second
 model's hearing of every clip (clipstops.py) is the check after.
 """
@@ -112,8 +113,9 @@ def base_rows(riwaya: str, words_slug: str, s: int, review: dict, others: list[d
     return out
 
 
-def fix_pass(L, rows: list[dict], s: int, q: dict, counts: dict, places: list, first: bool) -> list[dict]:
-    """One look at every place of the surah; the marks proposed are applied to `rows` as they are made."""
+def fix_pass(L, rows: list[dict], s: int, q: dict, counts: dict, places: list, first: bool, pinned: frozenset = frozenset()) -> list[dict]:
+    """One look at every place of the surah; the marks proposed are applied to `rows` as they are made. pinned: the
+    (ayah, word) whose jumla another mark decides (a listener's, cliphold.py's): left as they are."""
     marks: list[dict] = []
 
     def count(k: str):
@@ -137,6 +139,9 @@ def fix_pass(L, rows: list[dict], s: int, q: dict, counts: dict, places: list, f
             count('marks')
             nxt = next((v for v in x['w'][k + 1:] if v is not None), x['e'])
             has = k in x['j']
+            if (a, k) in pinned:
+                count('jumla decided by another mark')
+                continue
             lo, hi = x['w'][m] + 80, nxt - 20
             p = mark_pause(stops_in(L, lo, hi) if has else sure_stops(L, lo, hi), lo, x['w'][k])
             if has and p is None:
@@ -218,6 +223,9 @@ def fix_pass(L, rows: list[dict], s: int, q: dict, counts: dict, places: list, f
         if y['w'][0] is None or y['w'][0] - x['e'] > 30_000:
             continue  # an ayah the file lacks, a stretch left out of it: nothing is played across
         count('boundaries')
+        if (y['a'], 0) in pinned:
+            count('joined or not by another mark')
+            continue
         # between the last word of the one and the second word of the next (an ayah held without word times: 2.5 s)
         last_on = x['w'][-1] if x['w'][-1] is not None else max(x['w'][0], x['e'] - 2500)
         second = y['w'][1] if len(y['w']) > 1 and y['w'][1] is not None else min(y['e'], y['w'][0] + 2500)
@@ -272,8 +280,9 @@ def fix_surah(slug: str, riwaya: str, words_slug: str, s: int, q: dict, review: 
     rows = base_rows(riwaya, words_slug, s, review, others)
     L = S.Level(slug, s)
     marks: list[dict] = []
+    pinned = frozenset((m['a'], m['word']) for m in others if m['s'] == s and 'jumla' in m and 'word' in m)
     for n in range(PASSES):  # a corrected place moves the search of its neighbours: looked at again until nothing changes
-        new = fix_pass(L, rows, s, q, report['counts'], report['places'], n == 0)
+        new = fix_pass(L, rows, s, q, report['counts'], report['places'], n == 0, pinned)
         marks += new
         if not new:
             break

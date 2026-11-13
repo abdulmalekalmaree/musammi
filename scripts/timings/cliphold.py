@@ -1,20 +1,32 @@
 #!/usr/bin/env python3
 """What the second model's hearing of the clips (clipstops.py) finds wrong is taken out of what the app cuts.
 
-  ~/.venvs/asr-eval/bin/python scripts/timings/cliphold.py SLUG CLIPS_JSON... [--write] [--report FILE]     (the VM)
+  ~/.venvs/asr-eval/bin/python scripts/timings/cliphold.py SLUG CLIPS_JSON... [--write [--reset]] [--report FILE]     (the VM)
 
 A stretch between two stops of the reciter whose clip, heard alone, is not its words:
-  late    its first 3 letters or more are not heard: the clip starts after its first word began
+  far     more than a third of its letters differ: other words
   before  ≥ 4 letters heard before its first word, over ≥ 2 s: the clip holds what came before it
   after   ≥ 4 letters heard after its last word, over ≥ 2 s: the clip holds what comes after it. (Fewer seconds fit in
-          the clip's closing silence: there the model writes the rest of the Hafs ayah from memory, 67:20.)
-  far     more than a third of its letters differ: other words
-`after`, at an ayah's end: the reciter said the next words and took them up again after a breath (al-Kouchi 6:23:
-«…كنتم تزعمون», then «ثم لم تكن فتنتهم إلا أن قالوا», 10 s, then the next ayah from its start), and the timings have the
-ayah end after them. Its end moves to his first stop after its last word is heard, and the next ayah keeps its start
-(marks {"s","a","end"} and {"s","a+1","start"}, by "cliphold"): what he abandoned is in neither.
+          the clip's closing silence: there the model writes the rest of the Hafs ayah from memory, 67:20, and it
+          writes it early, over the last word's madd: no count of letters "in the voice" tells the two apart.)
+  late    its first 3 letters or more are not heard: the clip starts after its first word began
+  edge    2 letters or more heard before its first word, over ≥ 0.4 s or in the voice: the clip starts before its
+          first word, inside the word before (al-Kouchi 2:26 began at the «ـقين» of 2:25's «الفاسقين»: the quiet of
+          its ق, 350 ms, had passed for his pause between two ayat he joins)
+`after` alone: the reciter said the next words and took them up again after a breath (al-Kouchi 6:23: «…كنتم تزعمون»,
+then «ثم لم تكن فتنتهم إلا أن قالوا», 10 s, then the next ayah from its start; Benkirane does it in one ayah in ten),
+and the timings have the stretch end after them.
+- At an ayah's end, when he stops between its last word and those words: the ayah's end moves to that stop and the
+  next ayah keeps its start (marks {"s","a","end"} and {"s","a+1","start"}, by "cliphold"): what he abandoned is in
+  neither ayah.
+- Else the stop after the stretch is made no stop, and the clip runs on through the words he took up again to his
+  next stop: {"word":k,"jumla":false} inside an ayah, {"word":0,"jumla":false} on the next ayah (joined) at its end.
+`late` or `edge` alone: the stop before the stretch is not where the timings have it. It is made no stop the same way
+(the jumla of the stretch's first word, or the ayah joined to the one before). stopfix.py leaves a jumla that another
+mark decides alone.
 Every other one: the ayat of the stretch are held (overrides.hold: no word times until a listener's "ok"): the app then
 plays them whole from their start, and the teacher whispers a fath in them. Run stopfix.py again after this.
+A run adds to what earlier runs held or moved (--reset: starts again from nothing of its own).
 """
 import json
 import os
@@ -31,7 +43,7 @@ import stopfix as F  # noqa: E402
 import tlib as T  # noqa: E402
 
 BY = 'cliphold'
-SPILL, SPILL_MS, LATE, FAR = 4, 2000, 3, 0.34
+SPILL, SPILL_MS, LATE, FAR, EDGE_MS = 4, 2000, 3, 0.34, 400
 
 
 def verdict(v: dict) -> list[str]:
@@ -40,6 +52,8 @@ def verdict(v: dict) -> list[str]:
         out.append('late')
     if v.get('before', 0) >= SPILL and v.get('before_ms', 0) >= SPILL_MS:
         out.append('before')
+    elif v.get('before', 0) >= 2 and (v.get('before_ms', 0) >= EDGE_MS or v.get('before_v', 0) >= 2):
+        out.append('edge')
     if v.get('after', 0) >= SPILL and v.get('after_ms', 0) >= SPILL_MS:
         out.append('after')
     if v.get('cer', 0) > FAR:
@@ -98,36 +112,65 @@ def main():
                     marks.append({'s': s, 'a': nxt['a'], 'start': int(nxt['w'][0]), 'by': BY, 'note': f'the ayah starts where it did; {s}:{a2} now ends at {new}, before words said and taken up again'})
                     report.append({'key': key, 'to': v['to'], 'why': why, 'fix': 'end', 'was': B['e'], 'end': new, 'said': said[:60]})
                     fixed = True
+        if not fixed and why == ['after']:
+            # no stop of his before the words taken up again: the stop after the stretch is none, the clip runs on
+            if k2 < len(B['w']) - 1:
+                marks.append({'s': s, 'a': a2, 'word': k2 + 1, 'jumla': False, 'by': BY,
+                              'note': f'second model (clipstops.py): the clip to word {k2} holds {v.get("after")} letters over {v.get("after_ms")} ms after it (words said and taken up again): no stop there'})
+                report.append({'key': key, 'to': v['to'], 'why': why, 'fix': 'no stop'})
+                fixed = True
+            elif nxt is not None and nxt['w'][0] is not None:
+                marks.append({'s': s, 'a': nxt['a'], 'word': 0, 'jumla': False, 'by': BY,
+                              'note': f'second model (clipstops.py): the clip of {s}:{a2} holds {v.get("after")} letters over {v.get("after_ms")} ms after its last word (words said and taken up again): joined to it, no cut between them'})
+                report.append({'key': key, 'to': v['to'], 'why': why, 'fix': 'joined'})
+                fixed = True
+        if not fixed and set(why) <= {'late', 'edge'} and (k > 0 or idx[a] > 0):
+            # the stop before the stretch is not where the timings have it: no stop there, the clip runs on through
+            word = k
+            what = f'the clip from word {k} ' + ('starts after its first word began' if 'late' in why else f'starts before it ({v.get("before")} letters of the word before, {v.get("before_ms")} ms)')
+            marks.append({'s': s, 'a': a, 'word': word, 'jumla': False, 'by': BY,
+                          'note': 'second model (clipstops.py): ' + what + (': no stop before this word' if k else ': joined to the ayah before, no cut between them')})
+            report.append({'key': key, 'to': v['to'], 'why': why, 'fix': 'no stop' if k else 'joined'})
+            fixed = True
         if not fixed:
             text = {'late': f'the clip from word {k} starts after its first word began ({v.get("first")} letters not heard)',
                     'before': f'the clip from word {k} holds {v.get("before")} letters over {v.get("before_ms")} ms before its first word',
                     'after': f'the clip to word {k2} of {s}:{a2} holds {v.get("after")} letters over {v.get("after_ms")} ms after its last word',
+                    'edge': f'the clip from word {k} starts before its first word ({v.get("before")} letters, {v.get("before_ms")} ms)',
                     'far': f'the clip from word {k} is not its words (cer {v.get("cer")})'}
             for ay in range(a, a2 + 1):
                 holds.append((s, ay, 'second model (clipstops.py): ' + '; '.join(text[w] for w in why)))
             report.append({'key': key, 'to': v['to'], 'why': why, 'fix': 'hold', 'ayat': [a, a2]})
-    print(f'{slug}: {len(clips)} stretches, {len(flagged)} flagged; {len(marks) // 2} ayah ends moved before words taken up again, {len({(s, a) for s, a, _ in holds})} ayat held')
+    ends = sum(1 for m in marks if 'end' in m)
+    print(f'{slug}: {len(clips)} stretches, {len(flagged)} flagged; {ends} ayah ends moved before words taken up again, {sum(1 for m in marks if "jumla" in m)} stops made no stop, {len({(s, a) for s, a, _ in holds})} ayat held')
     for r in report:
         print('  ', json.dumps(r, ensure_ascii=False))
     if '--write' in opt:
         review = O.load(O.review_file(riwaya, words_slug), {'reciter': words_slug, 'riwaya': riwaya, 'ayat': {}})
-        # (a re-run starts again from nothing of its own: its holds are known by their reason, its marks by "by")
-        for key, e in list(review['ayat'].items()):
-            e['why'] = [w for w in e.get('why', []) if not w.startswith('second model (clipstops.py)')]
+        path = O.marks_file(riwaya, words_slug)
+        data = O.load(path, {'reciter': words_slug, 'riwaya': riwaya, 'marks': []})
+        # What it held or moved before stays: a held ayah has no clips of its own to be found wrong again, and an end it
+        # moved is found right. --reset drops them first (then run the whole chain again: stopfix, clipstops, this).
+        if '--reset' in opt:
+            for e in review['ayat'].values():
+                e['why'] = [w for w in e.get('why', []) if not w.startswith('second model (clipstops.py)')]
+            data['marks'] = [m for m in data['marks'] if m.get('by') != BY]
         for s, a, why in holds:
             O.hold(riwaya, words_slug, s, a, why, review)
+        sig = lambda m: (m['s'], m['a'], m.get('word'), 'end' in m, 'start' in m, 'jumla' in m)
+        have = {sig(m) for m in data['marks'] if m.get('by') == BY}
+        marks = [m for m in marks if sig(m) not in have]
         for m in marks:
             m.setdefault('at', time.strftime('%Y-%m-%d'))
             O.keep_base(riwaya, words_slug, m['s'], [m['a']], review)
         O.save(O.review_file(riwaya, words_slug), review)
-        path = O.marks_file(riwaya, words_slug)
-        data = O.load(path, {'reciter': words_slug, 'riwaya': riwaya, 'marks': []})
-        data['marks'] = [m for m in data['marks'] if m.get('by') != BY] + marks
+        data['marks'] += marks
         O.save(path, data)
         st = O.apply(riwaya, words_slug, quiet=True)
         print('applied:', json.dumps({k: v for k, v in st.items() if k != 'errors'}), 'errors:', st['errors'][:8])
     if rep_path:
-        json.dump({'reciter': slug, 'flagged': len(flagged), 'ends': len(marks) // 2, 'held': sorted({f'{s}:{a}' for s, a, _ in holds}), 'places': report}, open(rep_path, 'w'), ensure_ascii=False)
+        json.dump({'reciter': slug, 'flagged': len(flagged), 'ends': sum(1 for r in report if r['fix'] == 'end'), 'nostop': sum(1 for r in report if r['fix'] in ('no stop', 'joined')),
+                   'held': sorted({f'{s}:{a}' for s, a, _ in holds}), 'places': report}, open(rep_path, 'w'), ensure_ascii=False)
 
 
 if __name__ == '__main__':

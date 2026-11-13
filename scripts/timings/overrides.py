@@ -92,9 +92,10 @@ def gone(x: dict) -> bool:
 
 
 def blank(x: dict) -> dict:
-    """An entry without word times: the ayah plays from its start."""
+    """An entry without word times: the ayah plays from its start. (No 0 in j stays so: the reciter joins the ayah to
+    the one before, and no clip is cut between them.)"""
     n = len(x['w'])
-    return {'a': x['a'], 'e': x['e'], 'w': [x['w'][0]] + [None] * (n - 1), 'g': [0] + [None] * (n - 1), 'j': [0]}
+    return {'a': x['a'], 'e': x['e'], 'w': [x['w'][0]] + [None] * (n - 1), 'g': [0] + [None] * (n - 1), 'j': [0] if 0 in x['j'] else []}
 
 
 def apply_mark(x: dict, m: dict) -> None:
