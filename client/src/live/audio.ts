@@ -69,14 +69,28 @@ export function recitersText(key: RiwayaKey): string {
 
 const timings = new Map<string, Promise<{ ayah: number; start_time: number; end_time: number }[]>>();
 
-/** Where ayat `from`..`to` of a surah are in the recording (from ayah 1, with the basmala before it). */
-export async function ayahSpan(key: RiwayaKey, surah: number, from: number, to: number, reciter?: string): Promise<Span | { error: string }> {
+/** Where ayat `from`..`to` of a surah are in the recording (from ayah 1, with the basmala before it).
+ *  The ayah's start and end come from the recording's word timings when it has them for the surah (first onset, end:
+ *  the middle of the reciter's pause between two ayat, measured on the audio and correctable, scripts/timings), also for
+ *  a recording mp3quran has ayah timings for. Those (the `read` id) are the fallback for a surah with no words file.
+ *  Measured on the audio of the four Warsh recordings that have both (K1, 2026-11-13, scripts/timings/stops.py):
+ *  mp3quran's end of a surah's last ayah falls before the voice stops in 71 (al-Kouchi) to 104 (al-Qazabri) of the 114
+ *  surahs, by 0.2 s or more in 23 to 70 of them (al-Husary's Ibrahim: 13.7 s before the end), and of al-Kouchi's 6214
+ *  ayah ends 272 of mp3quran's are not in his silence (in the voice, or at its brink), against 103 of the words
+ *  file's before its corrections and none after. */
+export async function ayahSpan(
+  key: RiwayaKey,
+  surah: number,
+  from: number,
+  to: number,
+  reciter?: string,
+  marks?: Marks,
+): Promise<(Span & { ayat?: [number, number] }) | { error: string }> {
   const asked = reciterOf(key, reciter);
   const r = asked ?? RECITERS[key][0];
   const url = r.folder + String(surah).padStart(3, '0') + '.mp3';
-  if (!r.read) {
-    // no mp3quran timings: the ayah's start and end are in the recording's word timings (first onset, end)
-    const words = await surahWords(key, r, surah);
+  const words = await surahWords(key, r, surah);
+  if (!r.read || words?.length) {
     if (words?.length) {
       const a = words.find((x) => x.a === from);
       const b = words.find((x) => x.a === Math.min(Math.max(to, from), words[words.length - 1].a));
@@ -91,7 +105,12 @@ export async function ayahSpan(key: RiwayaKey, surah: number, from: number, to: 
       const k = seamIn(words, words.indexOf(a), words.indexOf(b));
       if (k !== null)
         return { error: `لا تُشغَّل الآيات ${a.a}–${b.a} متصلةً في تسجيل ${r.name}: بين الآيتين ${words[k - 1].a} و${words[k].a} مقطعٌ من الملف المنشور تُرك (مكرَّر فيه أو أعاده القارئ)؛ تُشغَّل الآيات حتى ${words[k - 1].a} ثم من ${words[k].a}، أو بقارئ آخر.` };
-      return { url, start: from === 1 ? 0 : a.w[0]! / 1000, end: b.e / 1000, reciter: r.name, missing: !asked };
+      // from the reciter's last stop before the first ayah to his first stop after the last one: where he joins an
+      // ayah to its neighbour the clip takes in the neighbour's words up to his stop, never a cut in the voice
+      const ws = wordsSpan(words, { ayah: a.a, word: 0 }, { ayah: b.a }, 'jumla', marks);
+      if (!ws) return { error: 'لا توجد هذه الآية في التسجيل' };
+      const first = ws.from.ayah === words[0].a && !ws.from.word; // from ayah 1: the file's start, the basmala before it
+      return { url, start: first ? 0 : ws.start, end: ws.end, reciter: r.name, missing: !asked, ayat: [ws.from.ayah, ws.to.ayah] };
     }
     if (from > 1) return { error: `لا توجد توقيتات الآيات لتسجيل ${r.name}؛ يمكن تشغيل السورة كاملة من أولها فقط، أو هذه الآيات بقارئ آخر.` };
     return { url, start: 0, end: Infinity, reciter: r.name, missing: !asked };
@@ -147,59 +166,131 @@ export interface WordPlace {
   word?: number;
 }
 
-/** Where playback starts: 'jumla' (the default) at the beginning of the jumla the word is in; 'word' at the word
- *  itself (the reciter named it; a fath). Where it ends: 'word' right after `to`'s word; 'jumla' at the end of its jumla. */
+/** Where playback starts: 'jumla' (the default) at the beginning of the stretch the word is in (the word after the
+ *  last stop of the reciter before it: stopsAfter); 'word' at the word itself (the reciter named it; a fath). Where it
+ *  ends is not a choice: the next stop of the reciter. */
 export type StartAt = 'word' | 'jumla';
 
 // A word clip starts up to 100 ms before the word's aligned onset (the pilot clips the user approved), not into the
 // word before it (the free time g); at least 30 ms, as the aligned onset tends to be a little late.
 const LEAD_MS = 100, MIN_LEAD_MS = 30;
+// After a waqf the reciter is silent for 0.2–2 s (g of the word that begins the next jumla). A clip that starts there
+// starts up to 250 ms before the voice returns: a soft first consonant is under the level the pause was measured by
+// (one jumla clip in eight began after its first sound, N2b 11-10). A clip that ends there ends in the middle of the
+// silence, at most 400 ms before the voice returns: after the last word has died away, before the breath he takes
+// for the next one. (Measured from the voice's return, not from the pause's start: g overstates one pause in ten.)
+const PAUSE_LEAD_MS = 250, PAUSE_EDGE_MS = 60, REST_MS = 400;
 
-/** The jumla word k of this ayah is in: its first word, and the first word after it (= word count at the ayah end). */
-export function jumlaOf(x: AyahWords, k: number): { first: number; next: number } {
-  const first = Math.max(0, ...x.j.filter((m) => m <= k));
-  return { first, next: x.j.find((m) => m > k) ?? x.w.length };
+const LETTERS = /[ء-يٱ-ۓ]/;
+const WAQF = /[ۖ-ۛ]/;
+
+/** The printed words of an ayah, as the word timings count them (the tokens with letters), that carry a waqf mark (on
+ *  the word, inside it before a last alif: «مَفْعُولۖاً», or as a token of its own after it). */
+export function waqfWords(text: string): number[] {
+  const out: number[] = [];
+  let k = -1;
+  for (const t of text.split(/\s+/)) {
+    if (LETTERS.test(t)) k++;
+    if (k >= 0 && WAQF.test(t) && out[out.length - 1] !== k) out.push(k);
+  }
+  return out;
+}
+
+/** The waqf marks of the ayat of the surah played: per ayah, the words that carry one (waqfWords). */
+export type Marks = (ayah: number) => readonly number[];
+
+/** The marks of a surah's ayat, from the mushaf's text. */
+export function marksOf(quran: Ayah[], surah: number): Marks {
+  const seen = new Map<number, number[]>();
+  return (a) => {
+    let v = seen.get(a);
+    if (!v) seen.set(a, (v = waqfWords(quran.find((x) => x.s === surah && x.a === a)?.t ?? '')));
+    return v;
+  };
+}
+
+/**
+ * Does the recorded reciter stop after word m of ayah list[i], where a clip may end? A playback never stops inside a
+ * jumla (owner 2026-11-13: «must end at the end of an ayah or at a waqf», every playback of every reciter, after
+ * faths that stopped at a count of words or at a breath, and ayat cut before their last word had ended). So a clip
+ * ends only where both hold:
+ * - the mushaf allows it: the ayah's last word, or a word that carries a waqf mark;
+ * - he does stop there: the word after it begins a jumla (a pause measured on the audio, scripts/timings; for an
+ *   ayah's last word, the next ayah's first word: an ayah he joins to the one before has no 0 in its j).
+ * A mark he reads through is no place to cut, the voice runs on (a quarter of al-Kouchi's 4914 marks inside ayat, and
+ * 72 of his ayah ends; one ayah end in six of Benkirane's), and a breath he takes where the mushaf has no mark is no
+ * end either (2 in 7 of those in al-Kouchi's first timings were no pause at all but the closure of a ت or a ق: the
+ * fath of 2:16 stopped inside «استوقد»). Past the surah's last ayah, an ayah the file lacks or a stretch left out of
+ * it (SEAM_MS) there is nothing to run on into: a stop.
+ */
+export function stopsAfter(list: AyahWords[], i: number, m: number, marks?: Marks): boolean {
+  const x = list[i];
+  if (x.w[0] == null) return true; // not in the recording: nothing runs through it
+  if (m < x.w.length - 1) return !!marks && marks(x.a).includes(m) && x.j.includes(m + 1) && x.w[m + 1] != null;
+  const next = list[i + 1];
+  return !next || next.w[0] == null || next.j.includes(0) || next.w[0] - x.e > SEAM_MS;
+}
+
+/** The last word of the stretch that word k of ayah list[i] is in: the first word from it on that the reciter stops
+ *  after (stopsAfter), in this ayah or, when he joins the next to it, further on. */
+export function stopWord(list: AyahWords[], i: number, k: number, marks?: Marks): { i: number; k: number } {
+  k = Math.max(0, Math.min(k, list[i].w.length - 1));
+  while (!stopsAfter(list, i, k, marks)) k < list[i].w.length - 1 ? k++ : ((i += 1), (k = 0));
+  return { i, k };
+}
+
+/** The first word of that stretch: the word after the last stop before word k of ayah list[i]. */
+export function stretchStart(list: AyahWords[], i: number, k: number, marks?: Marks): { i: number; k: number } {
+  k = Math.max(0, Math.min(k, list[i].w.length - 1));
+  for (;;) {
+    if (k > 0 ? stopsAfter(list, i, k - 1, marks) : i === 0 || stopsAfter(list, i - 1, list[i - 1].w.length - 1, marks)) return { i, k };
+    k > 0 ? k-- : ((i -= 1), (k = list[i].w.length - 1));
+  }
+}
+
+/** Where a clip that ends after word m of this ayah (a stop) ends, ms: the ayah's end (the middle of the pause after
+ *  it), or inside the reciter's pause before the next word: its middle, at most REST_MS before the voice returns. */
+function restAfter(x: AyahWords, m: number): number {
+  const k = m + 1;
+  if (k >= x.w.length || x.w[k] == null) return x.e;
+  return x.w[k]! - Math.max(MIN_LEAD_MS, Math.min(REST_MS, (x.g[k] ?? 0) / 2));
+}
+
+/** Where a clip that starts at word k of this ayah starts, ms: the ayah's own start for its first word; after a stop
+ *  of the reciter (stopsAfter the word before), in his pause: up to PAUSE_LEAD_MS before the voice returns (not in the
+ *  pause's first 60 ms: the word before is dying away); else just before the word's onset, not into the word before. */
+function leadBefore(x: AyahWords, k: number, afterStop: boolean): number {
+  if (k === 0) return x.w[0]!;
+  const free = x.g[k] ?? 0;
+  const lead = afterStop && free > LEAD_MS + PAUSE_EDGE_MS ? Math.min(PAUSE_LEAD_MS, free - PAUSE_EDGE_MS) : Math.max(MIN_LEAD_MS, Math.min(LEAD_MS, free));
+  return x.w[k]! - lead;
 }
 
 /** Pure: seconds to play from `from` through `to` (inclusive; none = the end of `from`'s ayah, no word = the end of
- *  that ayah). `from` in the answer: where it really starts. null: not in these timings. */
+ *  that ayah) and on to the reciter's next stop (stopsAfter: never the middle of a jumla). `from`, `to` in the answer:
+ *  the first and the last word really played. marks: the waqf marks of the surah's ayat (marksOf); none given: a clip
+ *  ends at an ayah end only. null: not in these timings. */
 export function wordsSpan(
   list: AyahWords[],
   from: WordPlace,
   to: WordPlace | undefined,
   at: StartAt = 'jumla',
-  until: StartAt = 'word',
-): { start: number; end: number; from: WordPlace } | null {
-  const i = list.findIndex((x) => x.a === from.ayah);
+  marks?: Marks,
+): { start: number; end: number; from: WordPlace; to: WordPlace } | null {
+  let i = list.findIndex((x) => x.a === from.ayah);
   const j = list.findIndex((x) => x.a === (to?.ayah ?? from.ayah));
   if (i < 0 || j < i) return null;
-  const A = list[i], B = list[j];
   if (list.slice(i, j + 1).some((x) => x.w[0] == null)) return null; // not in the recording (ayahSpan says so)
   if (seamIn(list, i, j) !== null) return null; // the file does not go on there (ayahSpan says so)
-  let k = Math.max(0, Math.min(from.word ?? 0, A.w.length - 1));
-  if (at === 'jumla') k = jumlaOf(A, k).first;
-  while (k > 0 && A.w[k] == null) k--; // a word with no time: from the one before it
-  const onset = (x: AyahWords, m: number) => (m === 0 ? x.w[0]! : x.w[m]! - Math.max(MIN_LEAD_MS, Math.min(LEAD_MS, x.g[m] ?? 0)));
-  const start = onset(A, k);
-  let end = B.e;
-  if (to?.word !== undefined) {
-    const after = until === 'jumla' ? jumlaOf(B, to.word).next : to.word + 1;
-    for (let m = after; m < B.w.length; m++)
-      if (B.w[m] != null) {
-        end = onset(B, m); // up to the next word
-        break;
-      }
-  }
-  return end > start ? { start: start / 1000, end: end / 1000, from: { ayah: A.a, word: k } } : null;
-}
-
-/** Pure: how many words, from word `first` of ayah `a`, a fath of `count` words keeps when it stops where the recorded
- *  reciter really paused (a jumla start after `first`), even for the wasl: never mid-madd, never an ugly stop, and
- *  short (user 2026-11-08: «عند علامة الوقف أو وقف فعلي من القارئ ولو لأجل الوصل»). */
-export function pausedCount(list: AyahWords[], a: number, first: number, count: number): number {
-  const x = list.find((y) => y.a === a);
-  const m = x?.j.find((k) => k > first);
-  return m !== undefined && m - first < count ? m - first : count;
+  let k = Math.max(0, Math.min(from.word ?? 0, list[i].w.length - 1));
+  if (at === 'jumla') ({ i, k } = stretchStart(list, i, k, marks));
+  while (k > 0 && list[i].w[k] == null) k--; // a word with no time: from the one before it
+  const A = list[i];
+  const start = leadBefore(A, k, k > 0 && stopsAfter(list, i, k - 1, marks));
+  const last = stopWord(list, j, to?.word ?? list[j].w.length - 1, marks);
+  const B = list[last.i];
+  const end = restAfter(B, last.k);
+  return end > start ? { start: start / 1000, end: end / 1000, from: { ayah: A.a, word: k }, to: { ayah: B.a, word: last.k } } : null;
 }
 
 const wordFiles = new Map<string, Promise<AyahWords[] | null>>();
@@ -223,24 +314,25 @@ export function surahWords(key: RiwayaKey, r: Reciter, surah: number): Promise<A
 }
 
 /**
- * Where to play from (surah, from) through `to` in the recording — from the start of `from`'s jumla unless
- * opts.at = 'word' — when the reciter's word timings have this surah; else from the ayah start (exact = false).
- * Meant for the fath and the mutashabihat too, later.
+ * Where to play from (surah, from) through `to` in the recording and on to the reciter's next stop — from the start of
+ * `from`'s stretch unless opts.at = 'word' — when the reciter's word timings have this surah; else from the ayah start
+ * (exact = false). `to` in the answer: the last word played (none: the timings do not say). opts.marks: the waqf marks
+ * of the surah (marksOf), without which a clip ends at an ayah end only.
  */
 export async function phraseSpan(
   key: RiwayaKey,
   surah: number,
   from: WordPlace,
   to?: WordPlace,
-  opts: { reciter?: string; at?: StartAt; until?: StartAt } = {},
-): Promise<(Span & { exact: boolean; from: WordPlace }) | { error: string }> {
+  opts: { reciter?: string; at?: StartAt; marks?: Marks } = {},
+): Promise<(Span & { exact: boolean; from: WordPlace; to?: WordPlace }) | { error: string }> {
   const asked = reciterOf(key, opts.reciter);
   const r = asked ?? RECITERS[key][0];
   const list = await surahWords(key, r, surah);
-  const ws = list && wordsSpan(list, from, to, opts.at ?? 'jumla', opts.until ?? 'word');
-  if (ws) return { url: r.folder + String(surah).padStart(3, '0') + '.mp3', start: ws.start, end: ws.end, reciter: r.name, missing: !asked, exact: true, from: ws.from };
-  const span = await ayahSpan(key, surah, from.ayah, to?.ayah ?? from.ayah, opts.reciter);
-  return 'error' in span ? span : { ...span, exact: !from.word, from: { ayah: from.ayah, word: 0 } };
+  const ws = list && wordsSpan(list, from, to, opts.at ?? 'jumla', opts.marks);
+  if (ws) return { url: r.folder + String(surah).padStart(3, '0') + '.mp3', start: ws.start, end: ws.end, reciter: r.name, missing: !asked, exact: true, from: ws.from, to: ws.to };
+  const span = await ayahSpan(key, surah, from.ayah, to?.ayah ?? from.ayah, opts.reciter, opts.marks);
+  return 'error' in span ? span : { ...span, exact: !from.word, from: { ayah: span.ayat?.[0] ?? from.ayah, word: 0 }, to: span.ayat ? { ayah: span.ayat[1] } : undefined };
 }
 
 /** play_recitation's arguments (prompt.ts). */
@@ -263,8 +355,8 @@ export function namesAnEnd(said: string): boolean {
     || /سوره|كامل|حزب|جزء|ثمن|ربع|صفحه|(الي|حتي) (ال)?(اخر|نهايه|الايه|ايه|قوله|اثن|ثاني|ثلاث|ثالث|اربع|رابع|خمس|ست|سادس|سبع|سابع|ثمان|تسع|تاسع|عشر|عاشر|مئه|مائه)|ايتين|(ثلاث|اربع|خمس|ست|سبع|ثمان|ثماني|تسع|عشر|عشرين|ثلاثين)ه? (ايات|ايه)|ايات (ال)?(ثلاث|اربع|خمس|ست|سبع|ثمان|تسع|عشر)/.test(normalizeArabic(said));
 }
 
-const LETTERS = /[ء-يٱ-ۓ]/;
-const printedWords = (x: Ayah) => x.t.split(/\s+/).filter((t) => LETTERS.test(t)).map((t) => t.replace(/[ۖ-ۛ]/g, ''));
+/** The printed words of an ayah as the word timings count them, without their waqf marks. */
+export const printedWords = (x: Ayah) => x.t.split(/\s+/).filter((t) => LETTERS.test(t)).map((t) => t.replace(/[ۖ-ۛ]/g, ''));
 
 /**
  * The tool call → what to play. The phrase named is looked for in the ayah given, else the surah, else the whole
@@ -275,8 +367,12 @@ export async function recitationSpan(
   args: RecitationArgs,
   surahNow?: number,
   said?: string, // what he asked in, when the end of the range should be checked against it
-): Promise<{ span: Span; label: string; note: string; ayat: Ayah[] } | { error: string }> {
+): Promise<{ span: Span; label: string; note: string; ayat: Ayah[]; heard?: Ayah[] } | { error: string }> {
+  // ayat: the ayat asked for; heard: those the clip holds, more when the reciter joins the first or the last of them
+  // to its neighbour (the clip runs from his stop before to his stop after: stopsAfter)
   const played = (s: number, from: number, to: number) => m.quran.filter((x) => x.s === s && x.a >= from && x.a <= to);
+  const joinNote = (r: string, a: number, b: number, h0: number, h1: number) =>
+    h0 < a || h1 > b ? `يصل ${r} ${a === b ? 'هذه الآية' : 'هذه الآيات'} بما ${h0 < a && h1 > b ? 'قبلها وبعدها' : h0 < a ? 'قبلها' : 'بعدها'} بلا وقف، فيُسمع التسجيل من وقفه إلى وقفه (الآيات ${h0}–${h1}). ` : '';
   const nameOf = (s: number) => m.surahs.find((x) => x.no === s)?.name_ar ?? String(s);
   let s = Number(args.surah) || surahNow || 1;
   const knownSurah = !!(Number(args.surah) || surahNow);
@@ -320,9 +416,16 @@ export async function recitationSpan(
     // whole ayat, as before
     const a = fromAyah || 1;
     const last = upTo(a);
-    const span = await ayahSpan(m.key, s, a, last || a, args.reciter);
+    const span = await ayahSpan(m.key, s, a, last || a, args.reciter, marksOf(m.quran, s));
     if ('error' in span) return span;
-    return { span, label: `${span.reciter} · سورة ${nameOf(s)} ${a}${last > a ? '–' + last : ''}`, note: note + shortNote(), ayat: played(s, a, span.end === Infinity ? Infinity : last || a) };
+    const [h0, h1] = span.ayat ?? [a, last || a];
+    return {
+      span,
+      label: `${span.reciter} · سورة ${nameOf(s)} ${a}${last > a ? '–' + last : ''}`,
+      note: note + shortNote() + joinNote(span.reciter, a, last || a, h0, h1),
+      ayat: played(s, a, span.end === Infinity ? Infinity : last || a),
+      heard: played(s, h0, span.end === Infinity ? Infinity : h1),
+    };
   }
   let to: WordPlace | undefined;
   const endPhrase = String(args.to_words ?? '').trim();
@@ -335,13 +438,22 @@ export async function recitationSpan(
   } else if (Number(args.to_word) > 0) to = { ayah: Math.max(toAyah, from.ayah), word: Number(args.to_word) - 1 };
   else if (toAyah > from.ayah) to = { ayah: upTo(from.ayah) };
   const at: StartAt = args.start_at === 'jumla' ? 'jumla' : 'word';
-  const span = await phraseSpan(m.key, s, from, to, { reciter: args.reciter, at });
+  // the end he named («إلى قوله…», a hizb part that ends inside an ayah) is where the clip must reach, not where it is
+  // cut: it runs on to the reciter's next stop (phraseSpan: a waqf mark he stops at, or an ayah end)
+  const span = await phraseSpan(m.key, s, from, to, { reciter: args.reciter, at, marks: marksOf(m.quran, s) });
   if ('error' in span) return span;
   const ayah = m.quran.find((x) => x.s === s && x.a === span.from.ayah);
   const k = span.from.word ?? 0;
   const words = ayah ? printedWords(ayah).slice(k, k + 4).join(' ') : '';
   if (!span.exact) note += `ليس لهذه السورة توقيت للكلمات في تسجيل ${span.reciter} بعد، فيُتلى من أول الآية ${from.ayah}؛ أخبره بذلك. `;
-  else if (k < (from.word ?? 0)) note += `يبدأ من أول الجملة: «${words}…». `;
+  else if (span.from.ayah < from.ayah || k < (from.word ?? 0)) note += `يبدأ من أول الجملة: «${words}…». `;
   const last = to && to.ayah > span.from.ayah ? '–' + to.ayah : '';
-  return { span, label: `${span.reciter} · سورة ${nameOf(s)} ${span.from.ayah}${last} «${words}…»`, note: note + shortNote(), ayat: played(s, span.from.ayah, to?.ayah ?? span.from.ayah) };
+  const end = to?.ayah ?? from.ayah;
+  return {
+    span,
+    label: `${span.reciter} · سورة ${nameOf(s)} ${span.from.ayah}${last} «${words}…»`,
+    note: note + shortNote(),
+    ayat: played(s, span.from.ayah, end),
+    heard: played(s, span.from.ayah, Math.max(end, span.to?.ayah ?? end)),
+  };
 }

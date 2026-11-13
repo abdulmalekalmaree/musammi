@@ -10,6 +10,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { cleanSpoken, RecitationSession, type MushafData } from '../client/src/live/session.ts';
 import { askedRange, asked, partRange } from '../client/src/live/requests.ts';
+import { ayahSpan, marksOf } from '../client/src/live/audio.ts';
 import { normalizeTranscript } from '../client/src/utils/arabic.ts';
 
 const R = 'client/public/riwayat/warsh/';
@@ -124,11 +125,11 @@ const check = (what: string, ok: boolean, detail = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}${detail ? '  — ' + detail : ''}`);
   if (!ok) fails++;
 };
-const span = (s: number, a: number, b: number) => {
-  // the faked timings: ayah i (0-based) at 1000 i + 500 … 1000 i + 1500 ms; ayah 1 from 0
-  const ia = mushaf.quran.filter((x) => x.s === s).findIndex((x) => x.a === a);
-  const ib = mushaf.quran.filter((x) => x.s === s).findIndex((x) => x.a === b);
-  return `${a === 1 ? 0 : (1000 * ia + 500) / 1000}-${(1000 * ib + 1500) / 1000}`;
+// where the app plays these ayat from: the recording's words file (its ayah bounds, on to the reciter's stops; K1
+// 11-13), as the fake element reads them from the address (#t=a,b)
+const span = async (s: number, a: number, b: number) => {
+  const r: any = await ayahSpan('warsh', s, a, b, undefined, marksOf(mushaf.quran, s));
+  return `${r.start}-${r.end}`;
 };
 
 // 0. pure: the count and the range from his words
@@ -159,7 +160,8 @@ await sleep(200);
 const t5 = Date.now();
 while (plays.length < 5 && Date.now() - t5 < 20000) await sleep(100);
 await played();
-check('×5: five playbacks of 1–3', plays.length === 5 && plays.every((p) => p === span(67, 1, 3)), plays.join(' '));
+const s13 = await span(67, 1, 3);
+check('×5: five playbacks of 1–3', plays.length === 5 && plays.every((p) => p === s13), plays.join(' '));
 check('…logged', events.includes('mushaf again 5/5'), events.filter((e) => e.startsWith('mushaf')).join(' | '));
 check('…no lesson', !S.lesson);
 
@@ -178,7 +180,7 @@ check('…no lesson', !S.lesson);
 plays.length = 0;
 r = await call('play_recitation', { surah: 67, from_ayah: 4 }, 'التالية');
 await played();
-check('«التالية» → 4–6 once', plays.join() === span(67, 4, 6), plays.join(' '));
+check('«التالية» → 4–6 once', plays.join() === (await span(67, 4, 6)), plays.join(' '));
 
 // 3. the lesson
 plays.length = 0;
@@ -186,7 +188,7 @@ events.length = 0;
 r = await call('play_recitation', { surah: 67, from_ayah: 1, to_ayah: 1 }, 'احفظني ثلاث ايات ثلاث آيات من سورة الملك.');
 check('lesson: the model asked 1–1, 1–3 plays', /الآيات 1–3/.test(r.result) && /درس تلقين/.test(r.result), r.result);
 await played();
-check('…one playback', plays.join() === span(67, 1, 3), plays.join(' '));
+check('…one playback', plays.join() === (await span(67, 1, 3)), plays.join(' '));
 const note = sent.map((m) => m.realtimeInput?.text ?? '').find((t) => /وهو يعيدها الآن/.test(t)) ?? S.noteOnReopen;
 check('…his turn: the teacher gets the step text', /وهو يعيدها الآن/.test(note) && /تَبَٰرَكَ/.test(note), note.slice(0, 120));
 check('…the tracker on 67:1', S.tracker.current()?.a === 1 && S.lesson?.waiting);
@@ -209,7 +211,7 @@ await reads(67, 3, 3);
 await sleep(2500);
 await played();
 check('…his line for the step is written from the mushaf', !!lines.at(-1)?.words?.length && !JSON.stringify(lines.at(-1)).includes('لم أتابعها'), JSON.stringify(lines.at(-1)).slice(0, 120));
-check('the step read to its end, no «أعد»: 4–6 plays', plays.join() === span(67, 4, 6), plays.join(' ') + ' | ' + events.join(' | '));
+check('the step read to its end, no «أعد»: 4–6 plays', plays.join() === (await span(67, 4, 6)), plays.join(' ') + ' | ' + events.join(' | '));
 plays.length = 0;
 await reads(67, 4, 6, 'أعِد', 3);
 await sleep(2500);
@@ -217,7 +219,7 @@ check('a «أعد» on the step: nothing plays', plays.length === 0, events.join
 await reads(67, 4, 6);
 await sleep(2500);
 await played();
-check('then read right: 7–9 plays', plays.join() === span(67, 7, 9), plays.join(' '));
+check('then read right: 7–9 plays', plays.join() === (await span(67, 7, 9)), plays.join(' '));
 // «يكفي» ends it
 S.closing = false;
 S.handle({ serverContent: { inputTranscription: { text: 'يكفي جزاك الله خيرا ' } } });
@@ -241,7 +243,7 @@ check('78: «أعد» on 4–6, nothing plays', plays.length === 0);
 await reads(78, 6, 6);
 await sleep(2500);
 await played();
-check('…he reads 6 again from its start: 7–9 plays', plays.join() === span(78, 7, 9), plays.join(' ') + ' | ' + events.slice(-14).join(' | '));
+check('…he reads 6 again from its start: 7–9 plays', plays.join() === (await span(78, 7, 9)), plays.join(' ') + ' | ' + events.slice(-14).join(' | '));
 S.endLesson('test');
 
 // 3d. user 2026-11-09 (C's question 5: «يوقف»): words of the step left out and no «أعد»: the step is held until he
@@ -263,7 +265,7 @@ S.endLesson('test');
   await reads(78, 3, 3);
   await sleep(2500);
   await played();
-  check('…he reads 78:3 again whole: 4–6 plays', plays.join() === span(78, 4, 6), plays.join(' ') + ' | ' + events.slice(-6).join(' | '));
+  check('…he reads 78:3 again whole: 4–6 plays', plays.join() === (await span(78, 4, 6)), plays.join(' ') + ' | ' + events.slice(-6).join(' | '));
   S.endLesson('test');
   // the transcript never writes the words: after three held readings the step goes on
   r = await call('play_recitation', { surah: 78, from_ayah: 1, to_ayah: 3 }, 'حفظني سورة النبأ ثلاث آيات في كل مرة');
@@ -274,7 +276,7 @@ S.endLesson('test');
     await sleep(i ? 2500 : 5000);
     await played();
   }
-  check('…three readings held, the fourth goes on', plays.join() === span(78, 4, 6) && events.some((e) => e.startsWith('lesson: held 78:1–3 (3/3)')), plays.join(' ') + ' | ' + events.filter((e) => e.startsWith('lesson')).slice(-5).join(' | '));
+  check('…three readings held, the fourth goes on', plays.join() === (await span(78, 4, 6)) && events.some((e) => e.startsWith('lesson: held 78:1–3 (3/3)')), plays.join(' ') + ' | ' + events.filter((e) => e.startsWith('lesson')).slice(-5).join(' | '));
   S.endLesson('test');
 }
 
@@ -286,7 +288,7 @@ S.endLesson('test');
   plays.length = 0;
   r = await call('play_recitation', { surah: 67, from_ayah: 13 }, 'اقرأ لي من أول الصفحة.');
   await played();
-  check(`«من أول الصفحة» → page ${p}: 67:${on[0].a}–${on.at(-1)!.a}`, plays.join() === span(67, on[0].a, on.at(-1)!.a), plays.join(' '));
+  check(`«من أول الصفحة» → page ${p}: 67:${on[0].a}–${on.at(-1)!.a}`, plays.join() === (await span(67, on[0].a, on.at(-1)!.a)), plays.join(' '));
   S.shownPage = 0;
 }
 

@@ -4,7 +4,7 @@
 // Run:   node /tmp/hw/phrase.mjs   (from the repo root; exit 1 on a failure)
 import { existsSync, readFileSync } from 'node:fs';
 import { bestHits, findPhrase } from '../client/src/live/phrase';
-import { jumlaOf, namesAnEnd, recitationSpan, wordsSpan, type AyahWords } from '../client/src/live/audio';
+import { marksOf, namesAnEnd, recitationSpan, stopsAfter, stopWord, stretchStart, wordsSpan, type AyahWords } from '../client/src/live/audio';
 import type { Ayah, HafsDiffs, SurahInfo } from '../client/src/live/reference';
 
 const R = 'client/public/riwayat/warsh/';
@@ -26,6 +26,7 @@ const words = (s: number): AyahWords[] => JSON.parse(readFileSync(`${R}words/laa
   return { ok: true, json: async () => JSON.parse(body) };
 };
 
+const ms = (seconds: number) => Math.round(seconds * 1e4) / 10; // seconds × 1000 is not exact
 let fails = 0;
 const check = (label: string, ok: boolean, info: unknown = '') => {
   console.log(`${ok ? 'OK  ' : 'FAIL'} ${label} ${typeof info === 'string' ? info : JSON.stringify(info)}`);
@@ -55,53 +56,85 @@ check('ambiguous in the mushaf', h.length > 5, h.length);
 check('nonsense is not found', findPhrase(quran, diffs, 'الحاسوب المحمول الجديد').length === 0);
 
 // ── the span in the recording (pilot: al-Mulk) ──
+// A clip ends at the reciter's next stop, never inside a jumla (owner 2026-11-13; audio.ts stopsAfter): after an ayah's
+// last word (unless he joins the next ayah to it) or after a waqf mark where he stops (the next word begins a jumla).
 const mulk = words(67);
+const M67 = marksOf(quran, 67);
 const a5 = mulk.find((x) => x.a === 5)!;
-let sp = wordsSpan(mulk, { ayah: 5, word: 5 }, { ayah: 5, word: 7 }, 'word')!;
-const lead = (x: AyahWords, k: number) => Math.max(30, Math.min(100, x.g[k]!));
-check('exact word: just before its onset, not into the word before', Math.abs(sp.start * 1000 - (a5.w[5]! - lead(a5, 5))) < 1 && sp.start * 1000 > a5.w[4]!, sp);
-check('…through word 7: ends before word 8', Math.abs(sp.end * 1000 - (a5.w[8]! - lead(a5, 8))) < 1, sp);
-sp = wordsSpan(mulk, { ayah: 5, word: 5 }, undefined, 'word')!;
-check('no end: to the end of the ayah', sp.end * 1000 === a5.e, sp);
+const lead = (x: AyahWords, k: number) => Math.max(30, Math.min(100, x.g[k]!)); // before a word inside a jumla
+const rest = (x: AyahWords, m: number) => x.w[m + 1]! - Math.max(30, Math.min(400, x.g[m + 1]! / 2)); // after a stop: mid-pause, ≤ 400 ms before the voice
+const pauseLead = (x: AyahWords, k: number) => (x.g[k]! > 160 ? Math.min(250, x.g[k]! - 60) : lead(x, k)); // after a stop
 const a3 = mulk.find((x) => x.a === 3)!;
-sp = wordsSpan(mulk, { ayah: 3, word: 14 }, { ayah: 4 }, 'jumla')!;
-check('jumla: back to the breath before «فَارْجِعِ» (67:3 word 12; he joins «طِبَاقاٗ مَّا» at the waqf mark)', sp.from.word === 12 && a3.j.includes(12) && sp.end * 1000 === mulk.find((x) => x.a === 4)!.e, sp);
-sp = wordsSpan(mulk, { ayah: 5, word: 7 }, undefined, 'jumla')!;
-check('jumla with no breath before in the ayah: the ayah start', sp.from.word === 0 && sp.start * 1000 === a5.w[0], sp);
-sp = wordsSpan(mulk, { ayah: 3, word: 12 }, undefined, 'jumla')!;
-check('jumla at a breath word: that word', sp.from.word === 12, sp);
-check('end before start → null', wordsSpan(mulk, { ayah: 5, word: 5 }, { ayah: 4 }, 'word') === null);
+const i3 = mulk.indexOf(a3);
+// 67:3 «اَ۬لذِے خَلَقَ سَبْعَ سَمَٰوَٰتٖ طِبَاقاٗۖ مَّا تَر۪ىٰ فِے خَلْقِ اِ۬لرَّحْمَٰنِ مِن تَفَٰوُتٖۖ فَارْجِعِ اِ۬لْبَصَرَ هَلْ تَر۪ىٰ مِن فُطُورٖۖ»: marks on
+// words 4 («طباقا», which he joins to «ما»), 11 («تفاوت», where he stops) and at its end
+check('67:3: he stops after «تفاوت» (word 11) and at the ayah end, nowhere else', a3.w.map((_, m) => m).filter((m) => stopsAfter(mulk, i3, m, M67)).join() === '11,17', a3.j);
+let sp = wordsSpan(mulk, { ayah: 3, word: 5 }, { ayah: 3, word: 6 }, 'word', M67)!;
+check('exact word: just before its onset, not into the word before', Math.abs(sp.start * 1000 - (a3.w[5]! - lead(a3, 5))) < 1 && sp.start * 1000 > a3.w[4]!, sp);
+check('…through word 6 («ترى», mid-jumla): on to his stop after word 11, in the middle of his pause', sp.to.word === 11 && Math.abs(sp.end * 1000 - rest(a3, 11)) < 1 && sp.end * 1000 < a3.w[12]! - 100, sp);
+sp = wordsSpan(mulk, { ayah: 3, word: 5 }, { ayah: 3, word: 11 }, 'word', M67)!;
+check('…through word 11: the same end', sp.to.word === 11 && Math.abs(sp.end * 1000 - rest(a3, 11)) < 1, sp);
+sp = wordsSpan(mulk, { ayah: 3, word: 5 }, { ayah: 3, word: 12 }, 'word', M67)!;
+check('…through word 12: no stop before the ayah end', sp.to.word === a3.w.length - 1 && ms(sp.end) === a3.e, sp);
+sp = wordsSpan(mulk, { ayah: 5, word: 5 }, undefined, 'word', M67)!;
+check('no end: to the end of the ayah', ms(sp.end) === a5.e, sp);
+sp = wordsSpan(mulk, { ayah: 3, word: 13 }, undefined, 'jumla', M67)!;
+check('a clip placed after a stop starts in his pause, up to 250 ms before the voice returns', sp.from.word === 12 && Math.abs(sp.start * 1000 - (a3.w[12]! - pauseLead(a3, 12))) < 1 && sp.start * 1000 > rest(a3, 11) - 1, sp);
+sp = wordsSpan(mulk, { ayah: 3, word: 14 }, { ayah: 4 }, 'jumla', M67)!;
+check('jumla: back to his stop before «فَارْجِعِ» (67:3 word 12; he joins «طِبَاقاٗ مَّا» at the waqf mark)', sp.from.word === 12 && a3.j.includes(12) && ms(sp.end) === mulk.find((x) => x.a === 4)!.e, sp);
+sp = wordsSpan(mulk, { ayah: 5, word: 7 }, undefined, 'jumla', M67)!;
+check('jumla with no stop before in the ayah: the ayah start', sp.from.word === 0 && ms(sp.start) === a5.w[0], sp);
+sp = wordsSpan(mulk, { ayah: 3, word: 12 }, undefined, 'jumla', M67)!;
+check('jumla at the word after a stop: that word', sp.from.word === 12, sp);
+check('end before start → null', wordsSpan(mulk, { ayah: 5, word: 5 }, { ayah: 4 }, 'word', M67) === null);
 const gap = structuredClone(mulk);
 gap.find((x) => x.a === 5)!.w[5] = null;
-sp = wordsSpan(gap, { ayah: 5, word: 5 }, undefined, 'word')!;
+sp = wordsSpan(gap, { ayah: 5, word: 5 }, undefined, 'word', M67)!;
 check('a word with no time: from the word before it', sp.from.word === 4, sp);
 const baqara = words(2);
+const M2 = marksOf(quran, 2);
 const b255 = baqara.find((x) => x.a === 255)!;
-sp = wordsSpan(baqara, { ayah: 255, word: 11 }, undefined, 'jumla')!;
-check('jumla in 2:255 (breath at word 9, «فَمَنْ يَّكْفُرْ»)', sp.from.word === 9 && b255.j.includes(9), sp);
-check('jumlaOf: 2:255 word 11 is in the jumla 9…', JSON.stringify(jumlaOf(b255, 11)) === JSON.stringify({ first: 9, next: b255.j.find((x) => x > 9) ?? b255.w.length }), jumlaOf(b255, 11));
-sp = wordsSpan(mulk, { ayah: 3, word: 0 }, { ayah: 3, word: 2 }, 'jumla', 'jumla')!;
-check('until jumla: 67:3 from its start to the end of its first jumla (before word 12)', Math.abs(sp.end * 1000 - (a3.w[12]! - lead(a3, 12))) < 1, sp);
-check('default is jumla-first', wordsSpan(mulk, { ayah: 3, word: 14 }, undefined)!.from.word === 12);
-// every ayah of the pilot surahs: jumla starts are sorted, start at 0, and play forward
+sp = wordsSpan(baqara, { ayah: 255, word: 11 }, undefined, 'jumla', M2)!;
+check('jumla in 2:255 (his stop at the mark of «الغي», before «فَمَنْ يَّكْفُرْ», word 9)', sp.from.word === 9 && b255.j.includes(9), sp);
+const i255 = baqara.indexOf(b255);
+check('stretchStart / stopWord: 2:255 word 11 is in the stretch from word 9 to his next stop', stretchStart(baqara, i255, 11, M2).k === 9 && stopWord(baqara, i255, 11, M2).k > 11, [stretchStart(baqara, i255, 11, M2), stopWord(baqara, i255, 11, M2)]);
+sp = wordsSpan(mulk, { ayah: 3, word: 0 }, { ayah: 3, word: 2 }, 'jumla', M67)!;
+check('67:3 from its start through word 2: on past the mark he reads through (word 4) to his stop after «تفاوت» (word 11)', sp.to.word === 11 && Math.abs(sp.end * 1000 - rest(a3, 11)) < 1, sp);
+check('default is jumla-first', wordsSpan(mulk, { ayah: 3, word: 14 }, undefined, undefined, M67)!.from.word === 12);
+check('no marks given: only an ayah end ends a clip, only an ayah start begins one', wordsSpan(mulk, { ayah: 3, word: 14 }, { ayah: 3, word: 14 })!.from.word === 0 && ms(wordsSpan(mulk, { ayah: 3, word: 0 }, { ayah: 3, word: 2 })!.end) === a3.e);
+// every ayah of the pilot surahs: jumla starts are sorted (no 0: the ayah is joined to the one before), and every
+// stretch plays forward and ends at a stop
 let bad = 0;
-for (const s of [1, 2, 3, 67]) for (const x of words(s)) {
-  if (x.j[0] !== 0 || x.j.some((m, i) => i && m <= x.j[i - 1])) bad++;
-  for (const k of x.j) { const r = wordsSpan(words(s), { ayah: x.a, word: k }, undefined); if (!r || r.end - r.start < 0.2) bad++; }
+for (const s of [1, 2, 3, 67]) {
+  const list = words(s), M = marksOf(quran, s);
+  list.forEach((x, i) => {
+    if (x.j.some((m, n) => n && m <= x.j[n - 1])) bad++;
+    for (let k = 0; k < x.w.length; k++) {
+      if (k && !stopsAfter(list, i, k - 1, M)) continue;
+      if (!k && !x.j.includes(0)) continue;
+      const r = wordsSpan(list, { ayah: x.a, word: k }, { ayah: x.a, word: k }, 'jumla', M);
+      if (!r || r.end - r.start < 0.2 || r.from.word !== k || r.from.ayah !== x.a) bad++;
+      else if (!stopsAfter(list, list.findIndex((y) => y.a === r.to.ayah), r.to.word!, M)) bad++;
+    }
+  });
 }
-check('pilot surahs: jumla lists well-formed, every jumla span plays', bad === 0, bad);
+check('pilot surahs: jumla lists well-formed, every stretch plays and ends at a stop', bad === 0, bad);
 
 // ── the tool call ──
 const m = { key: 'warsh' as const, quran, diffs, surahs };
 const run = async () => {
   let r = await recitationSpan(m, { surah: 67, from_ayah: 5, from_words: 'وجعلناها رجوما للشياطين' });
-  check('tool: phrase in the ayah given', 'span' in r && r.span.start * 1000 === a5.w[5]! - lead(a5, 5) && r.span.url.endsWith('laayoun-kouchi/r1/067.mp3') && !r.note, r);
+  check('tool: phrase in the ayah given', 'span' in r && ms(r.span.start) === a5.w[5]! - lead(a5, 5) && ms(r.span.end) === a5.e && r.span.url.endsWith('laayoun-kouchi/r1/067.mp3') && !r.note, r);
   r = await recitationSpan(m, { from_words: 'وجعلناها رجوما للشياطين', to_ayah: 6 });
-  check('tool: no surah → found in the whole mushaf, to ayah 6', 'span' in r && r.span.end * 1000 === mulk.find((x) => x.a === 6)!.e, 'label' in r ? r.label : r);
+  check('tool: no surah → found in the whole mushaf, to ayah 6', 'span' in r && ms(r.span.end) === mulk.find((x) => x.a === 6)!.e, 'label' in r ? r.label : r);
   r = await recitationSpan(m, { surah: 67, from_ayah: 3, from_words: 'في خلق الرحمن', start_at: 'jumla' });
   check('tool: start_at jumla says where it starts', 'span' in r && r.note.includes('أول الجملة') && r.span.start * 1000 < a3.w[9]! - 1000, r);
+  r = await recitationSpan(m, { surah: 67, from_ayah: 3, from_words: 'الذي خلق سبع سماوات', to_words: 'من تفاوت' });
+  check('tool: to_words («…إلى قوله: من تفاوت», a waqf where he stops): ends in his pause after it', 'span' in r && Math.abs(r.span.end * 1000 - rest(a3, 11)) < 1, r);
+  r = await recitationSpan(m, { surah: 67, from_ayah: 3, from_words: 'الذي خلق سبع سماوات', to_words: 'في خلق الرحمن' });
+  check('tool: to_words in the middle of a jumla («…إلى قوله: في خلق الرحمن»): on to the waqf, never cut inside it', 'span' in r && Math.abs(r.span.end * 1000 - rest(a3, 11)) < 1, r);
   r = await recitationSpan(m, { surah: 67, from_ayah: 5, from_words: 'ولقد زينا السماء', to_words: 'رجوما للشياطين' });
-  check('tool: to_words', 'span' in r && Math.abs(r.span.end * 1000 - (a5.w[8]! - lead(a5, 8))) < 1, r);
+  check('tool: to_words where the mushaf has no waqf before the ayah end (67:5): the ayah end', 'span' in r && ms(r.span.end) === a5.e, r);
   r = await recitationSpan(m, { surah: 55, from_words: 'فبأي آلاء ربكما تكذبان' });
   check('tool: ambiguous → ask which', 'error' in r && r.error.includes('أكثر من موضع'), r);
   r = await recitationSpan(m, { surah: 55, from_ayah: 11, from_words: 'فبأي آلاء ربكما تكذبان' });
@@ -109,7 +142,16 @@ const run = async () => {
   r = await recitationSpan(m, { surah: 18, from_ayah: 10, from_words: 'ربنا آتنا من لدنك رحمة' });
   check('tool: no word timings for the surah → the ayah start, said', 'span' in r && r.note.includes('توقيت للكلمات') && r.span.start === 9.5, r);
   r = await recitationSpan(m, { surah: 67, from_ayah: 2, to_ayah: 4 });
-  check('tool: plain ayat as before', 'span' in r && r.span.start === 1.5 && r.span.end === 4.5, r);
+  // whole ayat: from the recording's own word timings (the middle of his pause between two ayat), not mp3quran's
+  check('tool: plain ayat, from the words file', 'span' in r && ms(r.span.start) === mulk.find((x) => x.a === 2)!.w[0] && ms(r.span.end) === mulk.find((x) => x.a === 4)!.e && !r.note, r);
+  r = await recitationSpan(m, { surah: 67, from_ayah: 1, to_ayah: 1 });
+  check('tool: ayah 1 from the file\'s start (the basmala before it)', 'span' in r && r.span.start === 0 && ms(r.span.end) === mulk[0].e, r);
+  // 2:217 «…لعلكم تتفكرون» and 2:218 «في الدنيا والآخرة ۖ …» are read in one breath: neither is cut from the other
+  r = await recitationSpan(m, { surah: 2, from_ayah: 217, to_ayah: 217 });
+  const b217 = baqara.find((x) => x.a === 217)!, b218 = baqara.find((x) => x.a === 218)!;
+  check('tool: an ayah he joins to the next plays on to his stop in it, and says so', 'span' in r && ms(r.span.start) === b217.w[0] && Math.abs(r.span.end * 1000 - rest(b218, 2)) < 1 && r.note.includes('بلا وقف') && r.ayat.length === 1 && r.heard!.length === 2, r);
+  r = await recitationSpan(m, { surah: 2, from_ayah: 218, to_ayah: 218 });
+  check('tool: an ayah he joins to the one before starts at his last stop in that one', 'span' in r && Math.abs(r.span.start * 1000 - (b217.w[19]! - pauseLead(b217, 19))) < 1 && ms(r.span.end) === b218.e && r.note.includes('قبلها') && r.heard!.length === 2, r);
   r = await recitationSpan(m, { surah: 67, from_ayah: 9, from_words: 'وجعلناها رجوما للشياطين' });
   check('tool: wrong ayah given → found in the surah, said', 'span' in r && r.note.includes('الآية 5'), r);
   // what he said on 2026-10-30, with the range the model chose

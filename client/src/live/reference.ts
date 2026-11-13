@@ -1161,39 +1161,37 @@ export class PositionTracker {
   }
 
   /** The words of the fath as printed in the mushaf: from the reciter's place (after a slip into a similar ayah,
-   *  from where he slipped) to the next waqf mark or the end of the ayah (at most `max` words), so the teacher says
-   *  exactly what is needed. */
-  nextPhrase(max = 6): string {
+   *  from where he slipped) to the next waqf mark or the end of the ayah, so the teacher says exactly what is needed. */
+  nextPhrase(): string {
     const k0 = this.fathAt();
-    const n = this.fathRun(k0, max);
+    const n = this.fathRun(k0);
     return this.words
       .slice(k0, k0 + n)
       .map(({ t, w }) => (t ?? w).replace(/[\u06D6-\u06DB]/g, ''))
       .join(' ');
   }
 
-  /** How many words (from index k0) a fath covers: up to the next waqf mark or the ayah end when that is within
-   *  FATH_REACH words (user 2026-11-06: \u00ABto the next waqf mark\u00BB); else `max` words, never ending on a word whose last
-   *  letter carries the madd sign: that madd is long because of the next word's hamza, and stopping on it cuts the
-   *  madd in the recording and the phrase in the middle (user 2026-11-08 on \u00AB\u0641\u064E\u0644\u064E\u0645\u064E\u0651\u0622\u00BB in 2:16). */
-  private fathRun(k0: number, max: number): number {
-    const FATH_REACH = 10;
-    for (let k = k0, n = 1; k < this.words.length && n <= FATH_REACH; k++, n++) {
+  /** How many words (from index k0) a fath covers: up to the next waqf mark, or the ayah end (user 2026-11-06: «to the
+   *  next waqf mark»), however far it is: a fath never stops inside a jumla (owner 2026-11-13). Until then one further
+   *  than 10 words was cut at 6 (11 % of the mushaf's words are that far from a mark: a stop in the middle of a phrase,
+   *  and in the recording a cut in the voice). The recording decides the rest (session fathSpan): where the reciter
+   *  reads through that mark, his clip runs on to the next one he stops at. */
+  private fathRun(k0: number): number {
+    let n = 1;
+    for (let k = k0; k < this.words.length; k++, n++) {
       const { t, idx } = this.words[k];
-      if (/[\u06D6-\u06DB]/.test(t ?? '') || this.words[k + 1]?.idx !== idx) return n;
+      if (/[\u06D6-\u06DB]/.test(t ?? '') || this.words[k + 1]?.idx !== idx) break;
     }
-    let n = Math.min(max, this.words.length - k0);
-    while (n > 1 && /[\u0622\u0653][\u064B-\u0652\u06E1\u0670]*$/.test(this.words[k0 + n - 1].t ?? '')) n--;
-    return Math.max(1, n);
+    return Math.min(n, Math.max(1, this.words.length - k0));
   }
 
   /** Where a fath starts and how many printed words it covers (the words of nextPhrase): the recorded fath (fath.ts)
-   *  plays exactly those words of the reciter's recording. */
-  fathPlace(max = 6): { ayah: Ayah; word: number; count: number } | undefined {
+   *  plays those words of the reciter's recording, and on to his stop. */
+  fathPlace(): { ayah: Ayah; word: number; count: number } | undefined {
     const k0 = this.fathAt();
     const w0 = this.words[k0];
     if (!w0) return undefined;
-    const last = this.words[k0 + this.fathRun(k0, max) - 1];
+    const last = this.words[k0 + this.fathRun(k0) - 1];
     return { ayah: this.ayat[w0.idx], word: w0.pk, count: last.pk - w0.pk + 1 };
   }
 

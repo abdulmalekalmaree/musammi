@@ -1,0 +1,8 @@
+{
+ "reciter": "mahmoud-husary",
+ "made": "2026-11-13 11:54 UTC",
+ "by": "scripts/timings/stops.py --review",
+ "words": "243ffc1b76605704",
+ "counts": {"ayah ends joined to the next (no cut there)": 3, "end ayah": 6211, "end ayah: ok": 6211, "end waqf": 3050, "end waqf: ok": 3050, "marks inside ayat": 4914, "marks inside ayat: read through": 1864, "marks inside ayat: the reciter stops": 3050, "start ayah": 6097, "start ayah: ok": 5191, "start ayah: soft": 906, "start waqf": 3050, "start waqf: ok": 3048, "start waqf: soft": 2},
+ "faults": []
+}

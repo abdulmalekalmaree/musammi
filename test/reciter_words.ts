@@ -85,12 +85,18 @@ s = await ayahSpan('warsh', 202, 3, 4, 'بنكيران');
 check('from the ayah after it: from its own onset', s.start === 914 && s.end === 930, s);
 s = await phraseSpan('warsh', 202, { ayah: 2, word: 1 }, { ayah: 3, word: 0 }, { reciter: 'بنكيران' });
 check('words across the stretch: refused', 'error' in s, s);
-s = await phraseSpan('warsh', 202, { ayah: 3, word: 2 }, undefined, { reciter: 'بنكيران' });
-check('a jumla after the stretch: exact', s.exact && s.start === 917.9 && s.end === 921, s);
+// (the made surahs have no text: the waqf mark is said here, on the word before the jumla)
+const marked = (ayah: number, word: number) => (a: number) => (a === ayah ? [word] : []);
+s = await phraseSpan('warsh', 202, { ayah: 3, word: 2 }, undefined, { reciter: 'بنكيران', marks: marked(3, 1) });
+check('a jumla after the stretch: exact', s.exact && s.start === 917.75 && s.end === 921, s);
 check('two ayat that follow each other are far under the seam', SEAM_MS >= 20_000 && seamIn(made, 0, made.length - 1) === null && seamIn(seam, 0, 3) === 2);
 
+s = await phraseSpan('warsh', 200, { ayah: 4, word: 3 }, undefined, { reciter: 'بنكيران', marks: marked(4, 1) });
+check('from a word: the stretch it is in, from the reciter\'s stop before it (a waqf mark and a pause), 250 ms before the voice returns', s.exact && s.start === 24.75 && s.end === 30 && s.from.word === 2, s);
 s = await phraseSpan('warsh', 200, { ayah: 4, word: 3 }, undefined, { reciter: 'بنكيران' });
-check('from a word: its jumla, 100 ms before the voice returns', s.exact && s.start === 24.9 && s.end === 30, s);
+check('…his breath where the mushaf has no mark starts no clip: the ayah start', s.exact && s.start === 20 && s.from.word === 0, s);
+s = await phraseSpan('warsh', 200, { ayah: 4, word: 0 }, { ayah: 4, word: 0 }, { reciter: 'بنكيران', at: 'word', marks: marked(4, 1) });
+check('a clip through a word ends at his stop after it, in the middle of the pause (350 ms before the voice returns)', s.exact && s.end === 24.65 && s.to.word === 1, s);
 s = await phraseSpan('warsh', 200, { ayah: 3, word: 2 }, undefined, { reciter: 'بنكيران' });
 check('from a word of a held ayah: the ayah start', s.start === 14 && s.end === 20, s);
 
@@ -118,7 +124,7 @@ check('the recordings timed by scripts/timings are all checked here', ['abdelmou
     const quran: Ayah[] = JSON.parse(readFileSync(`client/public/riwayat/${key}/quran.json`, 'utf8'));
     const files = readdirSync(dir).filter((f) => /^\d{3}\.json$/.test(f));
     const bad: string[] = [];
-    let ayat = 0, timed = 0, gaps = 0;
+    let ayat = 0, timed = 0, gaps = 0, joined = 0;
     // the ayat the published audio lacks, as scripts/timings/reciters.json lists them ("absent": {"13": [[15, 26]]})
     const cfg = JSON.parse(readFileSync('scripts/timings/reciters.json', 'utf8'))[rec.words] ?? {};
     const listed = new Set(Object.entries((cfg.absent ?? {}) as Record<string, number[][]>).flatMap(([sn, spans]) => spans.flatMap(([lo, hi]) => Array.from({ length: hi - lo + 1 }, (_, d) => `${sn}:${lo + d}`))));
@@ -142,7 +148,14 @@ check('the recordings timed by scripts/timings are all checked here', ['abdelmou
         const known = x.w.filter((v): v is number => v != null);
         if (known.some((v, k) => k > 0 && v <= known[k - 1])) bad.push(`${sn}:${x.a}: onsets do not increase`);
         if (known[known.length - 1] >= x.e) bad.push(`${sn}:${x.a}: ends before its last word`);
-        if (x.j[0] !== 0 || x.j.some((k) => x.w[k] == null)) bad.push(`${sn}:${x.a}: jumla at an untimed word`);
+        if (x.j.some((k, n) => (n > 0 && k <= x.j[n - 1]) || x.w[k] == null)) bad.push(`${sn}:${x.a}: jumla at an untimed word, or out of order`);
+        // no 0 in j: the reciter joins the ayah to the one before (overrides.py, stopfix.py): there must be one, in the
+        // file, and the file must go on from it (the app's own measure, SEAM_MS: seconds between the two are words he
+        // said and took up again, cliphold.py's end mark on the ayah before, which the clip plays through)
+        if (!x.j.includes(0)) {
+          joined++;
+          if (!i || rows[i - 1].w[0] == null || x.w[0]! - rows[i - 1].e > SEAM_MS) bad.push(`${sn}:${x.a}: joined to an ayah that is not there`);
+        }
         if (i && x.w[0]! < rows[i - 1].e - 1) bad.push(`${sn}:${x.a}: starts before the previous ayah ends`);
         // minutes between two ayat (a stretch the timings leave out): only over a "skip" of reciters.json
         const skips = cfg.skip?.[String(sn)] ?? [];
@@ -151,7 +164,7 @@ check('the recordings timed by scripts/timings are all checked here', ['abdelmou
         if (known.length === n) timed++;
       });
     }
-    check(`${rec.words}: ${files.length} surahs, ${ayat} ayat sound (${timed} with word times, ${gaps} not in the recording)`, files.length > 0 && !bad.length && gaps === listed.size, bad.slice(0, 8));
+    check(`${rec.words}: ${files.length} surahs, ${ayat} ayat sound (${timed} with word times, ${gaps} not in the recording, ${joined} joined to the ayah before)`, files.length > 0 && !bad.length && gaps === listed.size, bad.slice(0, 8));
   }
 }
 
