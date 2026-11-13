@@ -31,7 +31,9 @@ After a waqf mark inside an ayah (word m, then k = m + 1; searched from m's onse
   add     the file has no jumla at k and he stops beyond doubt (≥ 400 ms under the quiet level, 250 unbroken; k's
           onset in the pause or within 200 ms after it; word m sounding ≥ 150 ms before it): {"word":k,"jumla":true}
           and the pause's bounds
-The surah's last ayah: an end in the voice moves to 0.5 s after it stops (`last end`).
+The surah's last ayah, or the last before a gap of the file: an end in the voice moves to 0.5 s after it stops, the
+middle of a shorter pause (`last end`; the next ayah the file has keeps its start); where the file itself ends in the
+voice, to the file's end (al-Jazairi's 111: the recording's own cut, which stops.py lists as 'file').
 A proposal is kept only if the entry it gives is sound (overrides.problems) and its cuts are then in the silence
 (stops.Level). A stop or a boundary of the file that cannot be put in the silence is made no stop (`unfixed stop`:
 jumla false; `unfixed boundary`: joined), so that no clip is cut there, and listed in the report for a listen.
@@ -95,28 +97,34 @@ def mark_pause(bs: list[tuple[int, int, int]], lo: float, onset: int):
     return max(bs, key=lambda p: p[1] - p[0]) if bs else None
 
 
-def base_rows(riwaya: str, words_slug: str, s: int, review: dict, others: list[dict]) -> list[dict]:
+def base_rows(riwaya: str, words_slug: str, s: int, review: dict, others: list[dict]) -> tuple[list[dict], list[dict]]:
     """The surah's entries as overrides.apply would publish them without this tool's marks: the aligner's entry of
     every ayah (the review file's where it holds one) with the listener's marks; a doubted ayah without an "ok" mark
-    has no word times."""
+    has no word times. And the same entries with the doubted ayat's word times left in (the same objects for the
+    others): where an ayah's words are, as far as anything says, when its boundary is looked for."""
     rows = json.load(open(T.words_path(riwaya, words_slug, s), encoding='utf-8'))
     cur, ok, _errors = O.effective(rows, s, review, [m for m in others if m['s'] == s])
-    out = []
+    out, full = [], []
     for x in rows:
         if O.gone(x):
             out.append(x)
+            full.append(x)
             continue
         y = cur[x['a']]
         key = f'{s}:{x["a"]}'
         doubted = key in review['ayat'] and review['ayat'][key].get('why')
-        out.append(O.blank(y) if (doubted and x['a'] not in ok) or O.problems(y) else y)
-    return out
+        held = (doubted and x['a'] not in ok) or bool(O.problems(y))
+        out.append(O.blank(y) if held else y)
+        full.append(y)
+    return out, full
 
 
-def fix_pass(L, rows: list[dict], s: int, q: dict, counts: dict, places: list, first: bool, pinned: frozenset = frozenset()) -> list[dict]:
+def fix_pass(L, rows: list[dict], s: int, q: dict, counts: dict, places: list, first: bool, pinned: frozenset = frozenset(), full: list[dict] | None = None) -> list[dict]:
     """One look at every place of the surah; the marks proposed are applied to `rows` as they are made. pinned: the
-    (ayah, word) whose jumla another mark decides (a listener's, cliphold.py's): left as they are."""
+    (ayah, word) whose jumla another mark decides (a listener's, cliphold.py's): left as they are. full: the entries
+    with the held ayat's word times (base_rows); none given: `rows` themselves."""
     marks: list[dict] = []
+    full = full if full is not None else rows
 
     def count(k: str):
         if first:
@@ -145,7 +153,7 @@ def fix_pass(L, rows: list[dict], s: int, q: dict, counts: dict, places: list, f
             lo, hi = x['w'][m] + 80, nxt - 20
             p = mark_pause(stops_in(L, lo, hi) if has else sure_stops(L, lo, hi), lo, x['w'][k])
             if has and p is None:
-                count('drop')
+                counts['drop'] = counts.get('drop', 0) + 1  # (in every pass: a pause rewritten beside it may show it)
                 mk = {'s': s, 'a': a, 'word': k, 'jumla': False, 'by': BY, 'note': f'the reciter does not stop after the waqf mark of word {m} ({words[m]}): no pause of 0.4 s on the audio'}
                 O.apply_mark(x, mk)
                 marks.append(mk)
@@ -202,33 +210,51 @@ def fix_pass(L, rows: list[dict], s: int, q: dict, counts: dict, places: list, f
             x.update(y)
         # ── between this ayah and the next ──
         y = rows[i + 1] if i + 1 < len(rows) else None
-        if y is None:  # the surah's last ayah: the voice must have stopped at its end
+        after_gap = None
+        if y is not None and (y['w'][0] is None or y['w'][0] - x['e'] > 30_000):
+            # an ayah the file lacks, a stretch left out of it: this ayah's end is where its own voice stops, and the
+            # next ayah the file has keeps its start
+            after_gap = next((r for r in rows[i + 1:] if r['w'][0] is not None), None)
+            y = None
+        if y is None:  # the surah's last ayah (or the last before a gap): the voice must have stopped at its end
             count('last ayat')
             v = L.end(x['e'], None)
             if v[0] != 'ok':
-                last_on = next((v2 for v2 in reversed(x['w']) if v2 is not None), x['w'][0])
-                bs = [p for p in L.pauses(last_on + 80, L.n * 10, 200) if p[0] >= last_on]
-                if bs:
-                    ps, pe, _q = bs[0]
+                fx = full[i]  # (a held ayah: by its own word times, as between two ayat below)
+                last_on = fx['w'][-1] if fx['w'][-1] is not None and fx['w'][-1] < x['e'] else max(x['w'][0], x['e'] - 2500)
+                e = x['e']
+                bs = [p for p in L.pauses(last_on + 80, min(L.n * 10, e + 2500), 200) if p[0] >= last_on]
+                if bs:  # the pause that holds the end, else the nearest to it
+                    ps, pe, _q = min(bs, key=lambda p: 0 if p[0] <= e <= p[1] else min(abs(p[0] - e), abs(p[1] - e)))
                     new = int(min((ps + pe) / 2, ps + 500))
-                    mk = {'s': s, 'a': a, 'end': new, 'by': BY, 'note': f'the surah\'s last ayah ended at {x["e"]} ({v[0]}); the voice stops at {ps}'}
+                    mk = {'s': s, 'a': a, 'end': new, 'by': BY, 'note': f'the ayah, the last before {"a gap in the file" if after_gap is not None else "the surah ends"}, ended at {e} ({v[0]}); the voice stops at {ps}'}
                     marks.append(mk)
+                    if after_gap is not None and after_gap['w'][0] is not None:
+                        marks.append({'s': s, 'a': after_gap['a'], 'start': int(after_gap['w'][0]), 'by': BY, 'note': f'keeps its start: {s}:{a}, the ayah before it in the file, now ends at {new}'})
                     counts['last end'] = counts.get('last end', 0) + 1
-                    note('last end', a, was=x['e'], pause=[ps, pe])
-                    x['e'] = new
-                elif first:
+                    note('last end', a, was=e, pause=[ps, pe])
+                    x['e'] = fx['e'] = new
+                elif after_gap is None and v[0] != 'file' and L.n * 10 - e <= 2500:
+                    # no pause after the last word and the file ends: the recording itself is cut in the voice. The
+                    # ayah plays to the file's end, all there is (stops.Level.end says 'file' of it: the audit lists it)
+                    new = L.n * 10
+                    marks.append({'s': s, 'a': a, 'end': new, 'by': BY, 'note': f'the recording itself ends in the voice, {new - e} ms after the ayah\'s end in the file ({e}) and with no pause after its last word: the ayah plays to the file\'s end'})
+                    counts['last end (the file itself ends in the voice)'] = counts.get('last end (the file itself ends in the voice)', 0) + 1
+                    note('file end', a, was=e, file=new)
+                    x['e'] = fx['e'] = new
+                elif first and v[0] != 'file':
                     count('unfixed last end')
                     note('unfixed last end', a, was=x['e'], why=v)
             continue
-        if y['w'][0] is None or y['w'][0] - x['e'] > 30_000:
-            continue  # an ayah the file lacks, a stretch left out of it: nothing is played across
         count('boundaries')
         if (y['a'], 0) in pinned:
             count('joined or not by another mark')
             continue
-        # between the last word of the one and the second word of the next (an ayah held without word times: 2.5 s)
-        last_on = x['w'][-1] if x['w'][-1] is not None else max(x['w'][0], x['e'] - 2500)
-        second = y['w'][1] if len(y['w']) > 1 and y['w'][1] is not None else min(y['e'], y['w'][0] + 2500)
+        # between the last word of the one and the second word of the next, by the held ayat's own word times too
+        # (doubted, but all there is; with none at all: 2.5 s on each side of the boundary)
+        fx, fy = full[i], full[i + 1]
+        last_on = fx['w'][-1] if fx['w'][-1] is not None and fx['w'][-1] < x['e'] else max(x['w'][0], x['e'] - 2500)
+        second = fy['w'][1] if len(fy['w']) > 1 and fy['w'][1] is not None and fy['w'][1] > y['w'][0] else min(y['e'], y['w'][0] + 2500)
         p = boundary_pause(L, last_on + 80, second - 20, x['e'])
         joined_now = 0 not in y['j']
         if p is None:
@@ -271,18 +297,18 @@ def fix_pass(L, rows: list[dict], s: int, q: dict, counts: dict, places: list, f
         marks.append(mk)
         counts['end'] = counts.get('end', 0) + 1
         note('end', a, was=e, pause=[ps, pe], off=int(e - ps if e < ps + IN_START_MS else e - pe))
-        x['e'] = new
-        y['w'][0] = new
+        x['e'] = fx['e'] = new
+        y['w'][0] = fy['w'][0] = new
     return marks
 
 
 def fix_surah(slug: str, riwaya: str, words_slug: str, s: int, q: dict, review: dict, others: list[dict], report: dict) -> list[dict]:
-    rows = base_rows(riwaya, words_slug, s, review, others)
+    rows, full = base_rows(riwaya, words_slug, s, review, others)
     L = S.Level(slug, s)
     marks: list[dict] = []
     pinned = frozenset((m['a'], m['word']) for m in others if m['s'] == s and 'jumla' in m and 'word' in m)
     for n in range(PASSES):  # a corrected place moves the search of its neighbours: looked at again until nothing changes
-        new = fix_pass(L, rows, s, q, report['counts'], report['places'], n == 0, pinned)
+        new = fix_pass(L, rows, s, q, report['counts'], report['places'], n == 0, pinned, full)
         marks += new
         if not new:
             break

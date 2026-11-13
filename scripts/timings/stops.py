@@ -160,6 +160,11 @@ class Level:
         return b <= a or bool((self.rel[a:b] < self.speech).all())
 
     def end(self, t: float, next_onset: float | None, boundary: bool = False) -> tuple[str, int]:
+        if t >= self.n * 10 - 150:
+            # the file's own end (a surah's last ayah in a file cut close after the voice): nothing follows it. 'file':
+            # the file itself ends while the voice sounds, the recording's own cut (al-Jazairi's 111 ends 1.2 s into
+            # «مَّسَدٍ» with no pause after it): the clip plays all there is, and no timing can do more
+            return ('ok', 0) if self.pause_of(t) or self.calm(self.n * 10 - 200, self.n * 10) else ('file', 0)
         p = self.pause_of(t)
         if p is None or t - p[0] < 50 or not self.calm(t - 50, t + 10):
             fwd, back = self.to_quiet(t, True), self.to_quiet(t, False)

@@ -202,6 +202,8 @@ def apply(riwaya: str, slug: str, quiet: bool = False) -> dict:
         stats['errors'] += errors
         for i, row in enumerate(rows):
             if gone(row):
+                if i:  # its end is the end of the ayah before it (publish.py), wherever a mark has moved that
+                    row['e'] = rows[i - 1]['e']
                 continue
             a = row['a']
             key = f'{s}:{a}'

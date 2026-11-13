@@ -113,11 +113,17 @@ python3 scripts/timings/stops.py SLUG --review                # the record: revi
   before the next word. Its pauses tolerate the room's noise riding at the quiet level (`Level.pauses`), which
   `tlib.pauses` does not. `--review` writes the record that `test/playback_stops.ts` holds the repo's files to: the
   test fails when a words file changed since the audit, so **run it again on the VM after any change of timings**.
+  A file that itself ends while the voice sounds is listed with `why: file` (al-Jazairi's 111 ends 1.2 s into its
+  last word with no silence after it: the recording's own cut, the clip plays all there is); the test names the
+  known ones, so a new one is seen.
 - `stopfix.py` writes marks only (`overrides.py`): `end` (a boundary moved into his pause), word 0 `jumla: false` (an
   ayah joined to the one before), `start` + `end` of the words around a waqf (the pause's bounds: first timings put
   the word after its first syllable, «وَ|الصَّٰبِرِينَ»), `jumla: false` (no stop there), `jumla: true` (a stop the
   timings lack, only beyond doubt). It works from the aligner's entries + the listener's marks, never from its own
   marks: a run replaces them. What it cannot put in the silence becomes no stop, and is listed for a listen.
+  The boundary of an ayah held without word times is looked for by its own word times (doubted, but all there is):
+  between its last word and the next ayah's second, never before its last word (al-Jazairi 47:21: the pause before
+  the last word was taken for the ayah's end when the search went 2.5 s back from the boundary).
 - `clipstops.py` gives every stretch between two stops to the second model. It catches what the level cannot: a clip
   that holds words the reciter said and took up again (al-Kouchi 6:23: the timings had the ayah end after the next
   ayah's first seven words, abandoned and said again), or other words altogether (an ayah the first aligner

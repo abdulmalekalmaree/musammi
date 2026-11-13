@@ -112,9 +112,16 @@ else:
     check('apply leaves it as it is, with no error', read()[2] == gap[1] and not st['errors'] and st['held'] == 0, (read()[2], st))
     st = O.add_marks(RW, SL, [{'s': 7, 'a': 3, 'start': 5400}])
     r = read()
-    check('a start mark after the gap ends the ayah before the gap', r[3]['w'][0] == 5400 and r[1]['e'] == 5400 and r[2] == gap[1], r)
+    moved = {**gap[1], 'e': 5400}  # no time at all, and the end of the ayah before it wherever that now is
+    check('a start mark after the gap ends the ayah before the gap, and the absent ayah\'s end follows it', r[3]['w'][0] == 5400 and r[1]['e'] == 5400 and r[2] == moved, r)
     st = O.add_marks(RW, SL, [{'s': 7, 'a': 2, 'start': 5100}])
-    check('a mark on the absent ayah is refused and said', read()[2] == gap[1] and any('7:2' in e for e in st['errors']), (read()[2], st))
+    check('a mark on the absent ayah is refused and said', read()[2] == moved and any('7:2' in e for e in st['errors']), (read()[2], st))
+    data9 = O.load(O.marks_file(RW, SL), {'marks': []})
+    data9['marks'] = [m for m in data9['marks'] if m['a'] != 2] + [{'s': 7, 'a': 1, 'end': 5200}]
+    O.save(O.marks_file(RW, SL), data9)
+    st = O.apply(RW, SL, quiet=True)
+    r = read()
+    check('an end mark before the gap: the ayah after the gap keeps the start its own mark gives it', r[1]['e'] == 5200 and r[2] == {**gap[1], 'e': 5200} and r[3]['w'][0] == 5400 and not st['errors'], (r, st))
     save_cfg = T.reciters
     T.reciters = lambda: {'x': {'riwaya': 'warsh', 'absent': {'13': [[15, 17], [20, 20]]}}}
     check('absent ranges are inclusive, per surah', T.absent('x', 13) == {15, 16, 17, 20} and T.absent('x', 12) == set(), T.absent('x', 13))
@@ -282,6 +289,8 @@ else:
     check('an end in his pause is right; in the voice, at its brink, or with speech left before the next word, not', L.end(3400, 3800)[0] == 'ok' and L.end(2900, 3800)[0] == 'voice' and L.end(3020, 3800)[0] == 'voice' and L.end(3750, None)[0] == 'brink' and L.end(3400, 9000)[0] == 'tail', [L.end(3400, 3800), L.end(2900, 3800), L.end(3020, 3800), L.end(3750, None), L.end(3400, 9000)])
     check('a start in his pause is right, in the voice not', L.start(3550)[0] == 'ok' and L.start(3900)[0] == 'voice' and L.start(2950)[0] == 'voice', [L.start(3550), L.start(3900), L.start(2950)])
     check('a cut in a quiet of 250 ms is at no stop of his (a letter, or two ayat he joins)', L.end(12100, None, True)[0] == 'short' and L.end(3400, 3800, True)[0] == 'ok', L.end(12100, None, True))
+    Lq = level([(39000, 40000)])
+    check('the file\'s own end: right where the file ends in his silence, the recording\'s cut where it ends in the voice', Lq.end(40000, None)[0] == 'ok' and Lq.end(39900, None)[0] == 'ok' and L.end(40000, None)[0] == 'file' and L.end(39700, None)[0] == 'voice', [Lq.end(40000, None), L.end(40000, None), L.end(39700, None)])
 
     # the fixer on a made surah. Ayah 1: its mark (word 1) where he stops 3000–3800, but the file puts word 2 at 4100
     # (after its first syllable) with 1500 ms "free"; a jumla at word 4 after a mark where the audio has no pause.
@@ -303,6 +312,18 @@ else:
     check('nothing else is touched', len(marks) == 5 and counts.get('pause') == 1 and counts.get('drop') == 1 and counts.get('end') == 1 and counts.get('joined') == 1, (len(marks), counts))
     check('a second look changes nothing', F.fix_pass(Lf, rows, 9, q, {}, [], False) == [])
     check('the cuts are then in the silence', Lf.end(S.rest_after(rows[0], 1), rows[0]['w'][2])[0] == 'ok' and Lf.start(S.lead_before(rows[0], 2, True))[0] == 'ok' and Lf.end(rows[0]['e'], None, True)[0] == 'ok')
+    # a surah's last ayah whose end is in the voice: to 0.5 s after the voice stops; a file that ends in the voice: to its end
+    last = lambda e, spans, n: (lambda r, c: (F.fix_pass(level(spans, n=n), r, 9, q, c, [], True), r[0]['e'], c))([{'a': 3, 'e': e, 'w': [15000, 17000], 'g': [0, 60], 'j': [0]}], {})
+    mk1, e1, _c1 = last(18000, [(18400, 21000)], 2100)
+    mk2, e2, c2 = last(20000, [], 2030)
+    check('the last ayah ends in the voice: its end moves to 0.5 s after the voice stops', e1 == 18900 and [m['end'] for m in mk1] == [18900], (mk1, e1))
+    check('the file itself ends in the voice: the ayah plays to the file\'s end', e2 == 20300 and [m['end'] for m in mk2] == [20300] and c2.get('last end (the file itself ends in the voice)') == 1, (mk2, e2, c2))
+    # an ayah held without word times: its boundary is looked for by its own (doubted) word times, never before its last word
+    held = [{'a': 1, 'e': 8000, 'w': [1000, None, None, None, None, None], 'g': [0, None, None, None, None, None], 'j': [0]},
+            {'a': 2, 'e': 15000, 'w': [8000, 11000, 13000], 'g': [0, 60, 60], 'j': [0]}]
+    full = [{'a': 1, 'e': 8000, 'w': [1000, 2000, 4100, 5000, 6000, 7900], 'g': [0, 60, 1500, 0, 300, 0], 'j': [0]}, held[1]]
+    mk3 = F.fix_pass(level([(7000, 7600), (9000, 9700)], n=2100), held, 9, q, {}, [], True, frozenset(), full)
+    check('…a held ayah: the pause before its last word (7000–7600, word at 7900) is not taken for its end', [m.get('end') for m in mk3 if 'end' in m] == [9350] and held[0]['e'] == 9350, mk3)
 
 # ── marks: an ayah joined to the one before; an ayah held after a check ──
 ROWS4 = [
