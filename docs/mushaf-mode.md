@@ -27,7 +27,9 @@
 - **قلّب إلى صفحة** فأنت تقرأ منها. **واقرأ من موضع آخر قاصداً** فتنتقل الصفحة إليه، وتنقلب وحدها حين تتمّ آخر سطر فيها.
 - **«أسمعني…»** يتلو العيون الكوشي، فتنتقل الصفحة إلى موضعه ظاهرةً، وتُعلَّم الكلمة التي يتلوها، ثم تعود الكتابة كما كانت.
 - **الصلاة** كما في المُسَمِّع: كبّر واقرأ، تُظلم الشاشة، ولا يقول شيخك إلا «أعِد».
-- **«اختبرني»**، والجلسات السابقة، و«حسبك»، والمكتبة (البدور الزاهرة، النشر، الإتقان) كما هي. **لا تفسير** في هذا الوضع، ولا رواية غير ورش.
+- **«اختبرني»**، و**«حفّظني سورة الملك»** (التلقين: تنتقل الصفحة إلى الخطوة ظاهرةً ما دام القارئ يتلوها)، و«اقرأ لي الآية التي تشبهها في سورة طه»، والقارئ بالاسم وعدد المرات، و«شغّل ما قلت»، و«راجع الجلسة»، والجلسات السابقة، و«حسبك»، والمكتبة (البدور الزاهرة، النشر، الإتقان) كما هي. **لا تفسير** في هذا الوضع، ولا رواية غير ورش.
+- **الحرف الذي تقرؤه بقراءة حفص** يُكتب في الصفحة بلون حفص الأخضر، كما في شاشة الكلام، وتمحوه إعادتُك الكلمة على ورش.
+- **«المحادثة»** في قائمة «المزيد»: الجلسة مكتوبةً كما في شاشة الكلام (ما قرأتَه، والكلمة التي لم يتابعها التطبيق باهتة، وكلام شيخك كله)، وموضعك. ويبقى كلام الشيخ فوق الصفحة أطول إذا طال، ولمسُه يفتح المحادثة. وفي القائمة أيضاً «إنهاء الجلسة».
 - **الفهرس**: السور بصفحاتها، أو رقم صفحة. والرابط `?p=50` يفتح الصفحة 50.
 
 </div>
@@ -40,7 +42,7 @@ detection, exams, recordings and the stop word «حسبك». What differs:
 
 | | al-Musammiʿ | Mushaf mode |
 |---|---|---|
-| Screen | the conversation: what you recited (as printed, when right) and the teacher's replies | the mushaf page; the teacher's last remark floats over it for 7 s |
+| Screen | the conversation: what you recited (as printed, when right) and the teacher's replies | the mushaf page; the teacher's last remark floats over it for 7 s (up to 25 s when long; a tap opens it), and the menu's «المحادثة» shows the whole session as the conversation writes it |
 | Riwayat | eight | Warsh only |
 | Fath | on «افتح» (in the reciter's recorded voice); in prayer also after 3.5 s of silence mid-ayah and on istiṭʿām | **never**; on «افتح» the teacher whispers «أظهِر الصفحة» |
 | In prayer | «سبحان الله» on a mistake, and the fath | «أعِد» only (any other reply is muted by the app, not only by the prompt) |

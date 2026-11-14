@@ -14,7 +14,7 @@ import { deviceLine, envLine, unsupported, worthSaving } from './utils/device';
 import { MushafScreen } from './mushaf/MushafScreen';
 import { BUILD, reloadIfStale } from './update';
 import { firstAyahOn, loadLayout, pageIndex, pageWords, wordKey, type MushafLayout } from './mushaf/layout';
-import type { MushafMarks } from './mushaf/MushafView';
+import type { HafsMark, MushafMarks } from './mushaf/MushafView';
 import type { CompactAyah } from './services/quranData';
 
 // m: the stretch as printed in the mushaf (read right): shown instead of the transcript, which is still saved
@@ -129,6 +129,21 @@ function wordSpan(w: YouWord, key: string) {
   return <span key={key} className="bright">{parts} </span>;
 }
 
+/** The conversation as written: the main screen's captions, and the mushaf screen's «المحادثة» sheet. */
+function captionRows(lines: Line[]) {
+  return shownLines(lines).slice(-SHOWN_LINES).map((l) => (
+    <p key={l.id} className={`line ${l.who} ${l.live ? 'live' : ''} ${!l.parts && l.m ? 'mushaf' : ''} ${l.who === 'teacher' && isRedo(l.text) ? 'redo' : ''}`}>
+      {l.parts
+        ? l.parts.map((p) =>
+            p.words
+              ? p.words.map((w, i) => wordSpan(w, `${p.id}-${i}`))
+              : <span key={p.id} className={p.m || p.live ? 'bright' : ''}>{(p.m ?? p.text).trim()} </span>,
+          )
+        : (l.m ?? l.text)}
+    </p>
+  ));
+}
+
 function loadOptions(): Options {
   try {
     return JSON.parse(store.get(OPTIONS_KEY) || '{}');
@@ -226,6 +241,8 @@ export const App: React.FC = () => {
   const [miss, setMiss] = useState<string | null>(null);
   const [missed, setMissed] = useState<Set<string>>(() => new Set());
   const [fresh, setFresh] = useState<Set<string>>(() => new Set());
+  // words of the page read the Hafs way (the letters that differ), as the conversation marks them; a repeat rewrites
+  const [hafsWords, setHafsWords] = useState<Map<string, HafsMark>>(() => new Map());
   const freshTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [playWord, setPlayWord] = useState<string | null>(null);
   const [teacherNow, setTeacherNow] = useState<{ id: number; text: string } | null>(null);
@@ -488,6 +505,7 @@ export const App: React.FC = () => {
 
   function upsertYou(text: string, done: boolean, m?: string, words?: YouWord[]) {
     const ws = words?.length ? words : undefined;
+    if (done && ws) markHafs(ws);
     setLines((prev) => {
       const last = prev[prev.length - 1];
       if (last?.who === 'you' && last.live) {
@@ -502,6 +520,24 @@ export const App: React.FC = () => {
       // the stretch's final text arrives after the teacher's reply already closed its line
       if (done && prev.slice(-3).some((l) => l.who === 'you' && (l.text === text || l.text.endsWith(' ' + text)))) return prev;
       return [...(done ? rewritten(prev, ws) : prev), { id: ++lineId.current, who: 'you' as const, text, live: !done, m, words: ws }];
+    });
+  }
+
+  /** The page marks the letters read the Hafs way as the conversation does (user 2026-11-09); each word the stretch
+   *  reached is rewritten, so a repeat in the riwaya's own form clears its mark. */
+  function markHafs(ws: YouWord[]) {
+    setHafsWords((prev) => {
+      let next: Map<string, HafsMark> | null = null;
+      for (const w of ws) {
+        if (w.at === undefined || w.at % 1000 === 999) continue; // no place, or the ayah's number
+        const key = wordKey(Math.floor(w.at / 1000), w.at % 1000);
+        const mark = w.ok && w.d?.length ? { t: w.t, d: w.d } : undefined;
+        if (!mark && !prev.has(key)) continue;
+        next ??= new Map(prev);
+        if (mark) next.set(key, mark);
+        else next.delete(key);
+      }
+      return next ?? prev;
     });
   }
 
@@ -611,6 +647,7 @@ export const App: React.FC = () => {
     setMiss(null);
     setMissed(new Set());
     setFresh(new Set());
+    setHafsWords(new Map());
     setTeacherNow(null);
     let s: RecitationSession | null = null;
     // (the session's clock and events start before anything that can fail: a start that fails is kept with why)
@@ -795,7 +832,7 @@ export const App: React.FC = () => {
   const busy = state === 'connecting' || state === 'reconnecting' || state === 'lost';
 
   if (mushafMode) {
-    const marks: MushafMarks = { on: written, fresh, missed, miss, play: playWord };
+    const marks: MushafMarks = { on: written, fresh, missed, miss, play: playWord, hafs: hafsWords };
     return (
       <MushafScreen
         layout={layout}
@@ -820,6 +857,7 @@ export const App: React.FC = () => {
         orbRef={orb}
         onOrb={mushaf ? () => session.current?.stopMushaf(true) : active ? stop : () => start()}
         orbLabel={mushaf ? 'إيقاف التلاوة' : active ? 'إنهاء الجلسة' : 'ابدأ'}
+        onStop={stop}
         verdict={state === 'listening' ? verdict : ''}
         onTalk={() => switchScreen(false, 'button')}
         card={card}
@@ -844,6 +882,7 @@ export const App: React.FC = () => {
           )
         }
         renderHistory={(onClose) => <History items={history} onClose={onClose} />}
+        renderTalk={(onClose) => <Talk lines={lines} position={position} onClose={onClose} />}
       />
     );
   }
@@ -901,17 +940,7 @@ export const App: React.FC = () => {
           <p className="faint hidden-note">الكتابة مخفية في هذه الجلسة</p>
         ) : lines.length > 0 ? (
           <div className="captions" ref={captions} aria-live="polite">
-            {shownLines(lines).slice(-SHOWN_LINES).map((l) => (
-              <p key={l.id} className={`line ${l.who} ${l.live ? 'live' : ''} ${!l.parts && l.m ? 'mushaf' : ''} ${l.who === 'teacher' && isRedo(l.text) ? 'redo' : ''}`}>
-                {l.parts
-                  ? l.parts.map((p) =>
-                      p.words
-                        ? p.words.map((w, i) => wordSpan(w, `${p.id}-${i}`))
-                        : <span key={p.id} className={p.m || p.live ? 'bright' : ''}>{(p.m ?? p.text).trim()} </span>,
-                    )
-                  : (l.m ?? l.text)}
-              </p>
-            ))}
+            {captionRows(lines)}
           </div>
         ) : (
           !active && (
@@ -1010,6 +1039,31 @@ const RiwayaSheet: React.FC<{ current: RiwayaKey; onPick: (k: RiwayaKey) => void
         ))}
         <p className="faint">ويمكنك أن تطلبها من شيخك بصوتك في أثناء الجلسة: «سأقرأ برواية قالون»، فينتقل إليها دون أن يسألك.</p>
       </div>
+    </div>
+  );
+};
+
+/** The mushaf screen's «المحادثة»: this session written as the conversation screen writes it (the page shows only
+ *  the teacher's last remark, for a while). */
+const Talk: React.FC<{ lines: Line[]; position: string; onClose: () => void }> = ({ lines, position, onClose }) => {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    box.current?.scrollTo({ top: box.current.scrollHeight });
+  }, [lines]);
+  return (
+    <div className="sheet" role="dialog" aria-label="المحادثة">
+      <div className="sheet-head">
+        <span>المحادثة</span>
+        <button className="link" onClick={onClose}>إغلاق</button>
+      </div>
+      {position && <p className="faint talk-where">{position}</p>}
+      {lines.length ? (
+        <div className="captions talk" ref={box} aria-live="polite">
+          {captionRows(lines)}
+        </div>
+      ) : (
+        <p className="faint">لم يُكتب شيء في هذه الجلسة بعد.</p>
+      )}
     </div>
   );
 };

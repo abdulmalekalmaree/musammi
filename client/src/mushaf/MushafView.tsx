@@ -17,6 +17,13 @@ export interface MushafMarks {
   missed: Set<string>; // where a «أعد» fell this session (stays marked, faintly)
   miss: string | null; // where the last «أعد» fell
   play: string | null; // the word the recording is at
+  hafs: Map<string, HafsMark>; // read the Hafs way: those letters in Hafs's ink, as the conversation marks them
+}
+
+/** A word read the Hafs way: the word as the tracker writes it, and the ranges of its letters that differ. */
+export interface HafsMark {
+  t: string;
+  d: [number, number][];
 }
 
 interface Props {
@@ -164,7 +171,8 @@ const Line: React.FC<{ line: PageLine; short: boolean; kashida: Kashida; quran: 
       const cls = `w${marks.on.has(key) ? ' on' : ''}${marks.fresh.has(key) ? ' fresh' : ''}${marks.missed.has(key) ? ' missed' : ''}${marks.miss === key ? ' miss' : ''}${marks.play === key ? ' play' : ''}`;
       const st = kashida.get(key);
       const text = st ? words[k].slice(0, st[0]) + '\u0640'.repeat(st[1]) + words[k].slice(st[0]) : words[k];
-      const word = <span className={cls}>{text}</span>;
+      const h = marks.hafs.get(key);
+      const word = <span className={cls}>{h ? hafsLetters(words[k], text, st, h) : text}</span>;
       items.push(
         k === words.length - 1 ? (
           <span key={key} className="wend">
@@ -179,6 +187,27 @@ const Line: React.FC<{ line: PageLine; short: boolean; kashida: Kashida; quran: 
   }
   return <div className={`ml${short ? ' short' : ''}`}>{items}</div>;
 };
+
+/** The word with its letters read the Hafs way in their own span (mushaf.css .riwaya-diff). The tracker's word is the
+ *  printed one, or its end («۞» goes before it on the page); the kashida's tatweels shift what follows them. A word
+ *  that does not match is marked whole. */
+function hafsLetters(printed: string, text: string, st: readonly [number, number] | undefined, h: HafsMark): React.ReactNode {
+  const off = printed.endsWith(h.t) ? printed.length - h.t.length : -1;
+  if (off < 0) return <span className="riwaya-diff">{text}</span>;
+  const [at, n] = st ?? [Infinity, 0];
+  const out: React.ReactNode[] = [];
+  let k = 0;
+  for (const [a0, b0] of h.d) {
+    const a = a0 + off < at ? a0 + off : a0 + off + n;
+    const b = b0 + off <= at ? b0 + off : b0 + off + n;
+    if (a < k || b <= a || b > text.length) continue;
+    if (a > k) out.push(text.slice(k, a));
+    out.push(<span key={a} className="riwaya-diff">{text.slice(a, b)}</span>);
+    k = b;
+  }
+  if (k < text.length) out.push(text.slice(k));
+  return out;
+}
 
 // The ayah's end: the font's ornament (۝) and the number in plain digits, one SVG with one baseline (ayahNumber.ts).
 // The SVG is one em of the ornament's font tall, 0.793em above the baseline and 0.207em below: the box the glyph had

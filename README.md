@@ -85,7 +85,7 @@ The mushaf page instead of the conversation, Warsh only: the Madina mushaf (King
 word you recite right in its place; «أعِد» takes the stretch back. There is never a fath, since the page can be
 shown at any time (the eye, or press and hold). The page follows you: turn to one and recite from it, recite from
 elsewhere and it moves there, ask for al-Kushi and it turns to the page and follows him word by word. Prayer mode,
-exams and recordings work as above; there is no tafsir. Reach it from the app by voice («افتح المصحف», also «أرني صفحة
+exams, recordings, memorising by repeating, the review and the session written out (the menu's «المحادثة») work as above, and a letter read the Hafs way is marked on the page; there is no tafsir. Reach it from the app by voice («افتح المصحف», also «أرني صفحة
 المصحف») or the book button in the header, before or during a session: the session goes on, the page opens where you
 are with what you have recited written, and the teacher follows the page's rules from that moment; «ارجع إلى الكلام»
 or the menu's «شاشة الكلام» brings the conversation back. Or open it directly at

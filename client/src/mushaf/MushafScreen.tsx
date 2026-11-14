@@ -7,7 +7,11 @@ import type { CompactAyah, SurahMeta } from '../services/quranData';
 import { MushafView, type MushafMarks } from './MushafView';
 import type { MushafLayout } from './layout';
 
-const TEACHER_MS = 7000; // the teacher's remark stays this long over the page
+// The teacher's remark stays over the page 7 s, longer when it is long (an answer from al-Budur, the session's review:
+// 7 s cut them off unread); a tap opens it whole in «المحادثة».
+const TEACHER_MS = 7000;
+const TEACHER_MS_MAX = 25000;
+const remarkMs = (text: string) => Math.min(TEACHER_MS_MAX, TEACHER_MS + Math.max(0, text.length - 60) * 70);
 
 interface Props {
   layout: MushafLayout | null;
@@ -29,6 +33,7 @@ interface Props {
   praying: boolean;
   veil: boolean;
   onVeil: () => void;
+  onStop: () => void; // «إنهاء الجلسة», as the conversation screen's button
   orbRef: React.RefObject<HTMLButtonElement | null>;
   onOrb: () => void;
   orbLabel: string;
@@ -44,16 +49,17 @@ interface Props {
   onKey: () => void;
   sheets: React.ReactNode;
   renderHistory: (onClose: () => void) => React.ReactNode;
+  renderTalk: (onClose: () => void) => React.ReactNode; // this session as the conversation screen writes it
 }
 
 export const MushafScreen: React.FC<Props> = (p) => {
   const [said, setSaid] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<'index' | 'menu' | 'history' | null>(null);
+  const [sheet, setSheet] = useState<'index' | 'menu' | 'history' | 'talk' | null>(null);
 
   useEffect(() => {
     if (!p.teacher) return;
     setSaid(p.teacher.text);
-    const t = setTimeout(() => setSaid(null), TEACHER_MS);
+    const t = setTimeout(() => setSaid(null), remarkMs(p.teacher.text));
     return () => clearTimeout(t);
   }, [p.teacher]);
 
@@ -84,7 +90,18 @@ export const MushafScreen: React.FC<Props> = (p) => {
             <span className="quran">{p.card.text}</span>
           </button>
         )}
-        {said && <p className="msaid" aria-live="polite">{said}</p>}
+        {said && (
+          <button
+            className="msaid"
+            aria-live="polite"
+            onClick={() => {
+              setSaid(null);
+              setSheet('talk');
+            }}
+          >
+            {said}
+          </button>
+        )}
         {p.note && p.layout && <p className="note mnote" role={p.lost ? 'alert' : undefined}>{p.note}</p>}
       </main>
 
@@ -133,18 +150,22 @@ export const MushafScreen: React.FC<Props> = (p) => {
             <button className="link" onClick={() => setSheet(null)}>إغلاق</button>
           </div>
           <div className="sheet-body mmenu-body">
+            {p.active && p.position && <p className="mwhere">{p.position}</p>}
             <p>اضغط الدائرة واقرأ من الصفحة التي أمامك: يسكت شيخك ما دمتَ مصيباً، ويقول «أعِد» عند الخطأ. لا فتح هنا: أظهِر الصفحة بالعين، أو اضغط عليها مطوّلاً.</p>
-            <p className="faint">قلّب إلى صفحة لتقرأ منها، أو اقرأ من موضع آخر فتنتقل إليه. «أسمعني الآية» يتلوها الكوشي وتُعلَّم كلماته. وللصلاة: كبّر واقرأ.</p>
-            <p className="faint">وبصوتك: «أخفِ الكتابة»، و«شغّل ما قلت» إن اعترضتَ على «أعِد»، و«راجع الجلسة»، و«ارجع إلى الكلام» لشاشة المُسَمِّع.</p>
+            <p className="faint">قلّب إلى صفحة لتقرأ منها، أو اقرأ من موضع آخر فتنتقل إليه. «أسمعني الآية» يتلوها الكوشي وتُعلَّم كلماته، و«حفّظني سورة الملك» يلقّنك آيةً آية. وللصلاة: كبّر واقرأ.</p>
+            <p className="faint">واسأل شيخك عن الخطأ أو القراءات، أو قل «اختبرني». وبصوتك: «أخفِ الكتابة»، و«شغّل ما قلت» إن اعترضتَ على «أعِد»، و«راجع الجلسة»، و«ارجع إلى الكلام» لشاشة المُسَمِّع.</p>
+            <button className="link" onClick={() => setSheet('talk')}>المحادثة</button>
             {p.history.length > 0 && <button className="link" onClick={() => setSheet('history')}>الجلسات السابقة ({p.history.length})</button>}
             <button className="link" onClick={() => { setSheet(null); p.onKey(); }}>{p.geminiKey ? 'مفتاح Gemini' : 'أدخل مفتاح Gemini'}</button>
             {p.localOnly && <p className="faint">{p.localOnly}</p>}
             <a className="link" href="/guide">دليل البدء</a>
             <button className="link" onClick={() => { setSheet(null); p.onTalk(); }}>شاشة الكلام (المُسَمِّع بروايته الثماني)</button>
+            {p.active && <button className="end mend" onClick={() => { setSheet(null); p.onStop(); }}>إنهاء الجلسة</button>}
           </div>
         </div>
       )}
       {sheet === 'history' && p.renderHistory(() => setSheet(null))}
+      {sheet === 'talk' && p.renderTalk(() => setSheet(null))}
       {p.sheets}
     </div>
   );
