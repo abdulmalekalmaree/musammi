@@ -96,7 +96,8 @@
             var t = e.target;
             if (t && t.tagName) {
               // a file that did not load: only the app's scripts count (a font or an image missing stops nothing)
-              if (t.tagName === 'SCRIPT' && t.src) tell('script not loaded: ' + t.src.split('/').pop(), true);
+              // (not a third-party one: Cloudflare's analytics beacon, blocked by ad-blockers, reported every load 11-11..11-12)
+              if (t.tagName === 'SCRIPT' && t.src && t.src.indexOf(location.origin) === 0) tell('script not loaded: ' + t.src.split('/').pop(), true);
               return;
             }
             // an error thrown: only in the app's own files (not an extension's script, nor «Script error.» from elsewhere)
