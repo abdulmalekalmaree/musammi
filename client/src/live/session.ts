@@ -30,6 +30,7 @@ import { FathPlayer } from './fath';
 import { riwayaOf, type RiwayaKey } from './riwayat';
 import { frameLevel, holdsStopWord, StopListener } from './stopword';
 import { asked, askedRange, partRange, PART_NAME, type Athman, type Played } from './requests';
+import { namedPassage, passageEnd, type Passage } from './passage';
 import { QUIET, QuietGain, SALAT_GAIN } from './quiet';
 import { similarAyah, twinSlip, twinWording, warmTwins } from './similar';
 import { bestHits, findPhrase } from './phrase';
@@ -701,6 +702,8 @@ export class RecitationSession {
   // …and when he turned to it with his place kept (openAt): reading on from that page is a move, not ayat left out
   // (hits: the tracker's words followed so far when he turned: what he reads at his own place after that undoes it)
   private turned: { page: number; at: number; hits: number } | null = null;
+  // the passage he said he would recite (passage.ts), and the tracker then: its end is praised on the page too
+  private passage: (Passage & { of: Ayah[]; hits: number }) | null = null;
   private lastPlayed: Played | null = null; // the last ayat of the recorded mushaf played for him («التالية» goes on from there)
   // A lesson under way («حفّظني ثلاث آيات ثلاث آيات»): the app holds it, not the model's memory. Each step plays, he repeats
   // it, and when he has read it to its end with no «أعد» the app plays the next step itself (campaign 2026-11-09: the
@@ -1910,12 +1913,30 @@ export class RecitationSession {
    *  right), at a surah's last words, after his own words of talk or a tool's answer, and out of recitation. */
   private praiseOverRecitation(): boolean {
     if (!this.onPage || this.praying || this.exam || this.lesson || this.afterTool || Date.now() - this.toolAt < ASKED_MS || !this.recitingNow()) return false;
+    if (this.passageDone()) return false;
     if (isTalk(plain(this.you || this.lastAsked)) || Date.now() - this.redoPlayedAt < PRAISE_AFTER_REDO_MS) return false;
     const t = this.tracker, g = this.guardFrom();
     const r = g ? t.since(g) : null;
     if (r && (r.broke || r.pass < r.words)) return false;
     const next = t.ayahAt(t.at() + 1), last = t.ayahAt(t.at() - 1);
     return !!next && !!last && next.s === last.s; // (two words or fewer left of the surah: its end is praised)
+  }
+
+  /** He has come to the end of the passage he said he would recite («سأقرأ من الآية 1 إلى 10», «سأقرأ خمس آيات»: passage.ts):
+   *  his last word followed is in its last ayah and two words or fewer of that ayah are left (the transcript often
+   *  drops a stretch's last word, as at a surah's end). The prompt and the skill ask the teacher to praise him there;
+   *  on the page that praise was muted with the praise said in mid-recitation (the second review of 11-21, S3). Once he
+   *  reads past it the passage is over. */
+  private passageDone(): boolean {
+    const p = this.passage, t = this.tracker;
+    if (!p) return false;
+    // (where he began it: the first word followed since he named it, in the range opened then or in the one opened for it)
+    const began = t.ayahAt(t.hits[t.ayat === p.of ? p.hits : 0] ?? -1);
+    const to = passageEnd(p, began?.a);
+    const last = t.ayahAt(t.at() - 1), ahead = t.ayahAt(t.at() + 1);
+    if (to === undefined || !began || !last || last.s !== began.s) return false;
+    if (last.a > to) this.passage = null;
+    return last.a === to && (!ahead || ahead.s !== last.s || ahead.a > to);
   }
 
   /** The reply now coming answers a question about a surah's ayah count (dataAsk): it is heard to its end before it
@@ -2311,6 +2332,11 @@ export class RecitationSession {
       else if (heard) this.ev.onVerdict?.('talk');
       this.lastAsked = this.you;
       this.lastAskedAt = Date.now();
+      const named = matched < heard * 0.5 ? namedPassage(this.you) : null; // (his own words, not recitation)
+      if (named) {
+        this.passage = { ...named, of: this.tracker.ayat, hits: this.tracker.hits.length };
+        this.ev.onEvent(`passage named: ${named.to !== undefined ? `to ayah ${named.to}` : `${named.count} ayat`}${named.from !== undefined ? ` from ${named.from}` : ''}`);
+      }
       if (STANDING.test(plain(this.you)) && namesAnEnd(this.you)) this.standing = this.you; // «في كل مرة آيتين»
       const first = this.tracker.ayahAt(this.youFrom);
       const end = this.tracker.ayahAt(this.tracker.at() - 1);

@@ -17,6 +17,9 @@ import { readFileSync } from 'node:fs';
 import { RecitationSession } from '../client/src/live/session';
 import { secondOpinion } from '../client/src/live/ear';
 import { PositionTracker, rangeFrom } from '../client/src/live/reference';
+import { namedPassage } from '../client/src/live/passage';
+import { systemInstruction } from '../client/src/live/prompt';
+import { riwayaOf } from '../client/src/live/riwayat';
 import { normalizeTranscript as n } from '../client/src/utils/arabic';
 (globalThis as any).WebSocket = { OPEN: 1 };
 const R = 'client/public/riwayat/';
@@ -338,6 +341,56 @@ function live(open: [number, number], at: [number, number, number], opts: { scre
   for (const piece of ['إن هذا', 'إلا خلق', 'الأولين وما نحن', 'بمعذبين فكذبوه فأهلكناهم']) y.hear(piece);
   const ev = y.events.filter((e) => /^(moved|skip|page)/.test(e));
   check('he turns to 373 before his page\'s end and reads on from it, the words in small pieces: a move', y.pos().startsWith('26:139') && ev.some((e) => /^moved 26:\d+→26:137 \(he turned to page 373\)/.test(e)) && !y.sent.some((t) => /ترك ما بينهما/.test(t)), { pos: y.pos(), ev });
+}
+
+// ── S3. On the page: praise at the end of a passage he named is played ─────────────────────────────────────────────
+// prompt.ts and the skill: «إذا أتممتُ السورة أو المقطع الذي ذكرته فبارك لي». The page's praise guard kept only the surah's
+// end: «سأقرأ من الآية 208 إلى الآية 209» … «أحسنت، بارك الله فيك» at 209 was muted as «unasked praise».
+{
+  const praise = (said: string | null, read: string[], opts: { screen?: 'mushaf' | 'talk' } = {}) => {
+    const x = live([26, 200], [26, 208, 0], { screen: opts.screen ?? 'mushaf' });
+    const cut = () => { x.voice(2000); x.quiet(1500); }; // (a stretch of his ends, by talk's pause too: the words that follow are the next one's)
+    if (said) {
+      cut();
+      x.hear(said);
+    }
+    for (const words of read) {
+      cut();
+      x.hear(words);
+    }
+    const r = x.say('أحسنت، بارك الله فيك.');
+    return { ...r, ev: x.events.filter((e) => e.startsWith('passage')).join(' | ') };
+  };
+  const a208 = 'وما أهلكنا من قرية إلا لها منذرون', a209 = 'ذكرى وما كنا ظالمين', a210 = 'وما تنزلت به الشياطين';
+  let r = praise(null, [`${a208} ${a209}`]);
+  check('the page, 26:208–209 read right with no passage named: praise is not played, as before', !r.played && r.muted.startsWith('muted (unasked praise)'), r);
+  r = praise('سأقرأ من الآية 208 إلى الآية 209', [`${a208} ${a209}`]);
+  check('«سأقرأ من الآية 208 إلى الآية 209», then both read right: «أحسنت، بارك الله فيك» is played', r.played && !r.muted && r.ev === 'passage named: to ayah 209 from 208', r);
+  r = praise('سأقرأ من الآية 208 إلى الآية 209', ['وما أهلكنا من قرية', 'إلا لها منذرون']);
+  check('…at the end of 208 (the passage is not over): not played', !r.played && r.muted.startsWith('muted (unasked praise)'), r);
+  r = praise('سأقرأ من الآية 208 إلى الآية 209', [`${a208} ${a209}`, a210]);
+  check('…after he read on past it, in the middle of 210: not played', !r.played && r.muted.startsWith('muted (unasked praise)'), r);
+  r = praise('سأقرأ آيتين', [a208, a209]);
+  check('«سأقرأ آيتين» from 26:208: praise at the end of 209 is played', r.played && !r.muted && r.ev === 'passage named: 2 ayat', r);
+  r = praise('سأقرأ آيتين', ['وما أهلكنا من قرية', 'إلا لها منذرون']);
+  check('…at the end of 208, the first of the two: not played', !r.played && r.muted.startsWith('muted (unasked praise)'), r);
+  r = praise('اقرأ من الآية 208 إلى الآية 209', [`${a208} ${a209}`]);
+  check('«اقرأ من الآية 208 إلى الآية 209» is a request to the teacher, no passage of his: not played', !r.played && r.ev === '', r);
+  const forms: [string, unknown][] = [
+    ['سأقرأ من الآية الأولى إلى الآية العاشرة', { from: 1, to: 10 }],
+    ['سأقرأ من الآية ١ إلى ١٠', { from: 1, to: 10 }],
+    ['أريد أن أقرأ إلى الآية الخامسة والعشرين', { to: 25 }],
+    ['غادي نقرا حتى للآية 20', { to: 20 }],
+    ['سأتلو خمس آيات من سورة النمل', { count: 5 }],
+    ['سأراجع من الآية 30 عشر آيات', { from: 30, count: 10 }],
+    ['سأقرأ سورة النمل', null],
+    ['اقرأ لي ثلاث آيات', null],
+    ['شغّل من الآية 1 إلى الآية 5', null],
+    ['وما تنزلت به الشياطين', null],
+  ];
+  for (const [said, want] of forms) check(`namedPassage «${said}»`, JSON.stringify(namedPassage(said)) === JSON.stringify(want), namedPassage(said));
+  const about = systemInstruction(riwayaOf('warsh'), 'mushaf').split('## عن التطبيق')[1] ?? '';
+  check('«عن التطبيق» on the page says where «أحسنت» is played: the end of a passage he named too', /«أحسنت» وأنا ماضٍ في القراءة لا يشغّلها التطبيق[^\n]*آخر المقطع الذي قلتُ إني سأقرؤه/.test(about), about.match(/- «أحسنت»[^\n]*/)?.[0]);
 }
 
 console.log(fails ? `${fails} failing` : 'all ok');
