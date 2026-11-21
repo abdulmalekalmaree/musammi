@@ -1706,7 +1706,7 @@ export class RecitationSession {
     if (this.lesson?.waiting && !redo && this.heardWords >= 2 && (this.tracker.matched - this.heardFrom) * 2 >= this.heardWords) return 'lesson: he recites';
     // and in a lesson, while he repeats the step (requests test 11-09: the teacher recited 24:4–5 over his turn); recitingNow:
     // the stretch still open counts too (its transcript comes after its cut)
-    if ((this.recitingNow() || this.lesson?.waiting) && !this.fathPending && !this.afterTool && !this.exam && this.isQuoting(norm)) return 'unasked fath';
+    if ((this.recitingNow() || this.lesson?.waiting || this.pageNoFath()) && !this.fathPending && !this.afterTool && !this.exam && this.isQuoting(norm)) return 'unasked fath';
     return '';
   }
 
@@ -1732,9 +1732,17 @@ export class RecitationSession {
   /** While he recites, a reply whose words so far (fewer than `upTo`) are all the mushaf's near his place could be a
    *  fath he did not ask for. */
   private mayQuote(norm: string, upTo = 3): boolean {
-    if (!(this.recitingNow() || this.lesson?.waiting) || this.fathPending || this.afterTool || this.exam || this.praying) return false;
+    if (!(this.recitingNow() || this.lesson?.waiting || this.pageNoFath()) || this.fathPending || this.afterTool || this.exam || this.praying) return false;
     const ws = norm.split(' ').filter((w) => w.length >= 2);
     return ws.length > 0 && ws.length < upTo && ws.every((w) => this.tracker.isNear(w));
+  }
+
+  /** On the mushaf page there is no fath at all, so the mushaf's words near his place are one whatever his last stretch
+   *  looked like, unless he asked something in words. «He is reciting» (recitingNow) failed on a stretch of one word, or
+   *  one the transcript followed badly, and the teacher's own voice gave the fath: 2026-11-19 21:47, «وهم صاغرون» at 83 s
+   *  after «…بها ولا نخرج | منها», and «صاغرون» at 86 s on his voice alone, each after two attempts the guard had muted. */
+  private pageNoFath(): boolean {
+    return this.noFath && this.everFollowed && !isTalk(plain(this.you || this.lastAsked));
   }
 
   /** He is reciting: his last finished stretch read at his place, or the stretch whose transcript came in since (a stretch

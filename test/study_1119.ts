@@ -552,5 +552,40 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   check('play_recitation last_read with nothing read: not played, the teacher is told why', answer.includes('لم يقرأ القارئ شيئاً بعد') && p.events.includes('play_recitation last_read: nothing read yet, not played') && !p.events.some((e) => e.startsWith('mushaf ')), { answer: answer.slice(0, 200), ev: p.events });
 }
 
+// ── 14. On the page the teacher's own voice gives no fath, whatever the last stretch looked like ───────────────────
+// 11-19 21:47: «ولنخرجنهم منها أذلة وهم صاغرون» (79 s) and «أذلة وهم صاغرون» (81 s) were muted as unasked faths; at 83 s,
+// after «بها ولا نخرج | منها» (a stretch of one word after one followed badly), «وهم صاغرون» played, and «صاغرون» again
+// at 86 s on his voice alone.
+{
+  const fath = (screen: 'mushaf' | 'talk', last: string, said: string, voiceOnly = false) => {
+    const p = page([27, 32], [27, 38, 0], screen);
+    p.cut();
+    p.hear('ارجع إليهم فلنأتينهم بجنود لا قبل لهم بها');
+    p.cut();
+    p.hear('بها ولا نخرج');
+    p.cut();
+    if (last) p.hear(last);
+    if (voiceOnly) {
+      p.cut();
+      p.s.heardWords = 0;
+      p.s.voiceSinceGen = 4000; // his voice, no word of it written yet
+    }
+    p.say(said);
+    return { teacher: p.teacher.join(' | '), muted: p.events.filter((e) => e.startsWith('muted')).join(' | ') };
+  };
+  let r = fath('mushaf', 'منها', 'وهم صاغرون');
+  check('the page: «وهم صاغرون» after «بها ولا نخرج | منها»: not played (an unasked fath)', r.teacher === '' && r.muted === 'muted (unasked fath): وهم صاغرون', r);
+  r = fath('mushaf', 'منها', 'صاغرون', true);
+  check('…«صاغرون» on his voice alone: not played', r.teacher === '' && r.muted === 'muted (unasked fath): صاغرون', r);
+  r = fath('mushaf', 'منها', 'أذلة وهم صاغرون');
+  check('…three words of it: not played', r.teacher === '' && r.muted.startsWith('muted (unasked fath)'), r);
+  r = fath('mushaf', 'كيف أنطق الكلمة الأخيرة يا شيخ', 'صاغرون');
+  check('…he asked in words («كيف أنطق الكلمة الأخيرة يا شيخ»): the answer is played', r.teacher === 'صاغرون' && r.muted === '', r);
+  r = fath('mushaf', 'منها', 'أحسنت');
+  check('…words that are not the mushaf\'s there are not held by this', r.teacher === 'أحسنت', r);
+  r = fath('talk', 'منها', 'وهم صاغرون');
+  check('the conversation screen: as before (this rule is the page\'s)', r.teacher === 'وهم صاغرون', r);
+}
+
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);
