@@ -11,7 +11,9 @@ import { BookOpen } from 'lucide-react';
 import type { Mode } from './live/prompt';
 import { isRedo, rewritten, withoutMistake } from './utils/writing';
 import { deviceLine, envLine, unsupported, worthSaving } from './utils/device';
-import { MushafScreen } from './mushaf/MushafScreen';
+import { MushafScreen, type PageControls } from './mushaf/MushafScreen';
+import { Commands } from './mushaf/Commands';
+import { PagePlayer } from './mushaf/player';
 import { BUILD, reloadIfStale } from './update';
 import { firstAyahOn, loadLayout, pageIndex, pageWords, wordKey, type MushafLayout } from './mushaf/layout';
 import type { HafsMark, MushafMarks } from './mushaf/MushafView';
@@ -233,7 +235,7 @@ export const App: React.FC = () => {
   const [mushafMode, setMushafMode] = useState(PATH_MUSHAF);
   const modeRef = useRef<Mode>(PATH_MUSHAF ? 'mushaf' : undefined); // what the session's closures read
   const [layout, setLayout] = useState<MushafLayout | null>(null);
-  const [book, setBook] = useState<{ quran: Map<number, CompactAyah>; surahs: SurahMeta[] } | null>(null);
+  const [book, setBook] = useState<{ quran: Map<number, CompactAyah>; surahs: SurahMeta[]; athman: [number, number, number][] } | null>(null);
   // ?p=50 opens that page (a link to a page); else the page he left the mushaf on
   const [page, setPage] = useState(() => Math.min(604, Math.max(1, Number(new URLSearchParams(location.search).get('p')) || Number(store.get(PAGE_KEY)) || 1)));
   const [hidden, setHidden] = useState(() => store.get(HIDDEN_KEY) === '1');
@@ -243,6 +245,15 @@ export const App: React.FC = () => {
   const [fresh, setFresh] = useState<Set<string>>(() => new Set());
   // words of the page read the Hafs way (the letters that differ), as the conversation marks them; a repeat rewrites
   const [hafsWords, setHafsWords] = useState<Map<string, HafsMark>>(() => new Map());
+  // words his stretch reached that were not followed: written dim in their place on a hidden page (M1 question 4)
+  const [doubtWords, setDoubtWords] = useState<Set<string>>(() => new Set());
+  // the page's controls (mushaf/MushafScreen.tsx PageControls): the voice settings as they stand, the second ear, the
+  // ayah a session will start from («أقرأ من هنا» with none running), the recorded mushaf played with no session
+  const [opts, setOpts] = useState<Options>(loadOptions);
+  const [earOn, setEarOn] = useState(() => store.get(EAR_KEY) !== 'off');
+  const [startFrom, setStartFrom] = useState<{ ayah: CompactAyah; page: number } | null>(null);
+  const player = useRef<PagePlayer | null>(null);
+  const [showSay, setShowSay] = useState(false); // «ماذا أستطيع أن أقول؟» on the conversation screen
   const freshTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [playWord, setPlayWord] = useState<string | null>(null);
   const [teacherNow, setTeacherNow] = useState<{ id: number; text: string } | null>(null);
@@ -275,7 +286,13 @@ export const App: React.FC = () => {
     captions.current?.scrollTo({ top: captions.current.scrollHeight, behavior: 'smooth' });
   }, [lines]);
 
-  useEffect(() => () => session.current?.stop(), []);
+  useEffect(
+    () => () => {
+      session.current?.stop();
+      player.current?.stop();
+    },
+    [],
+  );
 
   // Chrome on Android says «Android 10; K» for every phone: the model and the full version are asked for (saved with
   // the owner's sessions only), so that a session can be told from another phone's.
@@ -329,7 +346,7 @@ export const App: React.FC = () => {
     if (!mushafMode || layout) return;
     loadLayout().then(setLayout).catch((e) => setNote(String(e.message || e)));
     loadRiwaya('warsh')
-      .then((d) => setBook({ quran: new Map(d.quran.map((x) => [x.id, x])), surahs: d.surahs }))
+      .then((d) => setBook({ quran: new Map(d.quran.map((x) => [x.id, x])), surahs: d.surahs, athman: d.athman }))
       .catch(() => setNote('تعذّر تحميل بيانات المصحف'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mushafMode]);
@@ -539,6 +556,20 @@ export const App: React.FC = () => {
       }
       return next ?? prev;
     });
+    // ...and a word the stretch reached without following it is written dim in its place, as the conversation writes
+    // it, until a repeat follows it (M1 question 4: it left a gap on the hidden page)
+    setDoubtWords((prev) => {
+      let next: Set<string> | null = null;
+      for (const w of ws) {
+        if (w.at === undefined || w.at % 1000 === 999) continue;
+        const key = wordKey(Math.floor(w.at / 1000), w.at % 1000);
+        if (w.ok !== prev.has(key)) continue;
+        next ??= new Set(prev);
+        if (w.ok) next.delete(key);
+        else next.add(key);
+      }
+      return next ?? prev;
+    });
   }
 
   /** The orb's colour: right and doubt hold until the next stretch, the «أعد» flashes and clears. */
@@ -615,11 +646,69 @@ export const App: React.FC = () => {
     setPage(p);
     clearTimeout(openTimer.current);
     if (!byUser || !layout) return;
+    setStartFrom(null); // he turned elsewhere: the ayah chosen before is no longer where he starts
     openTimer.current = setTimeout(() => {
       const id = firstAyahOn(layout, p);
       if (id) session.current?.openAt(id, p);
     }, OPEN_PAGE_MS);
   }
+
+  // ── the page's controls (mushaf/AyahMenu, Commands, SettingsSheet): each goes the way its voice command goes ──
+  /** «استمع» / «من هنا» in an ayah's menu. With a session it plays as play_recitation does (the mic and the teacher
+   *  know); with none the page plays it itself (mushaf/player.ts: listening needs no key). */
+  async function listenFrom(x: CompactAyah, onward: boolean, times: number): Promise<string> {
+    const to = onward ? (book?.surahs.find((y) => y.no === x.s)?.ayah_count ?? x.a) : x.a;
+    if (session.current) return session.current.playAyat(x.s, x.a, to, times);
+    player.current ??= new PagePlayer({
+      onLabel: onMushafAudio,
+      onShow: (id) => onShow(id, true),
+      onWord: (w) => {
+        setPlayWord(w && keyOf(w));
+        if (w) follow(w);
+      },
+    });
+    return player.current.play(await loadRiwaya('warsh'), x.s, x.a, to, times, loadOptions().reciter);
+  }
+
+  /** A voice setting changed on the settings sheet: through the session's own set_option path while one runs (which
+   *  saves it and tells the teacher), else into the saved options the next session starts with. */
+  function changeOption(name: 'reciter' | 'voice' | 'ayat_per_play', value: string) {
+    setOpts((o) => ({ ...o, [name]: value }));
+    if (session.current) return void session.current.option(name, value, true).catch(() => {});
+    store.set(OPTIONS_KEY, JSON.stringify({ ...loadOptions(), [name]: value }));
+  }
+
+  /** Where the last session stopped, whenever that was (the index's «حيث وقفتَ»). */
+  function lastStop(): { s: number; a: number } | undefined {
+    try {
+      const p = JSON.parse(store.get(PLACE_KEY) || 'null') as Place | null;
+      return p && p.riwaya === 'warsh' && p.s && p.a ? { s: p.s, a: p.a } : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  const stopPlaying = () => (session.current ? session.current.stopMushaf(true) : player.current?.stop());
+  const pageControls: PageControls = {
+    options: opts,
+    onOption: changeOption,
+    ear: earOn,
+    onEar: (on) => {
+      store.set(EAR_KEY, on ? null : 'off'); // read when a session starts
+      setEarOn(on);
+    },
+    onListen: listenFrom,
+    onReadFrom: (x, p) => {
+      clearTimeout(openTimer.current); // the page he turned to a moment ago is not where he reads from
+      if (session.current) return session.current.openAt(x.id, p, 'chosen');
+      setStartFrom({ ayah: x, page: p });
+      return true;
+    },
+    onSay: (text) => session.current?.say(text) ?? false,
+    lastPlace: lastStop(),
+    startFrom: startFrom?.ayah,
+    // onTranslate / onTranslationAudio (the menu's «الترجمة», «الترجمة المسموعة»): wired at the merge with their agents' work
+  };
 
   /** The screen: the mushaf page or the conversation (set_option screen, or the buttons). The session is told: its
    *  rules change at once, its prompt at the next handover. The page is Warsh only, so another riwaya is switched
@@ -627,6 +716,7 @@ export const App: React.FC = () => {
   function switchScreen(mushaf: boolean, how: 'voice' | 'button') {
     modeRef.current = mushaf ? 'mushaf' : undefined;
     setMushafMode(mushaf);
+    if (!mushaf) player.current?.stop();
     if (how !== 'button') return;
     const s = session.current;
     if (mushaf && riwayaRef.current !== 'warsh') (s ? s.pickRiwaya('warsh') : switchRiwaya('warsh')).catch(() => {});
@@ -648,7 +738,11 @@ export const App: React.FC = () => {
     setMissed(new Set());
     setFresh(new Set());
     setHafsWords(new Map());
+    setDoubtWords(new Set());
     setTeacherNow(null);
+    player.current?.stop(); // the recorded mushaf played with no session: the session has the sound now
+    const chosen = mushafMode ? startFrom : null; // «أقرأ من هنا» before the session: it starts there
+    setStartFrom(null);
     let s: RecitationSession | null = null;
     // (the session's clock and events start before anything that can fail: a start that fails is kept with why)
     where.current = [];
@@ -671,11 +765,12 @@ export const App: React.FC = () => {
       // mushaf mode: he recites from the page shown; the last session's place only if it is on it
       const back = lastPlace();
       const backId = back && book ? [...book.quran.values()].find((x) => x.s === back.s && x.a === back.a)?.id : undefined;
-      const resume = !mushafMode || (backId && pageOf?.get(wordKey(backId, 0)) === page) ? back : undefined;
+      const resume = chosen ? undefined : !mushafMode || (backId && pageOf?.get(wordKey(backId, 0)) === page) ? back : undefined;
       // a setting changed by voice: the screen follows, and a saved one is kept for the next sessions
       const setOption = (name: OptionName, value: string, save: boolean) => {
         if (name === 'text') (modeRef.current === 'mushaf' ? setHidden : setHideText)(value === 'hidden');
         if (name === 'screen') switchScreen(value === 'mushaf', 'voice');
+        else if (name !== 'text') setOpts((o) => ({ ...o, [name]: value })); // the settings sheet shows what holds now
         if (save) store.set(OPTIONS_KEY, JSON.stringify({ ...loadOptions(), [name]: value }));
       };
       const ear = store.get(EAR_KEY) === 'off' ? undefined : new LiveEar(getEarToken, onEvent);
@@ -722,8 +817,8 @@ export const App: React.FC = () => {
       );
       session.current?.stop(); // two quick taps: only the newest session lives
       session.current = s;
-      const first = mushafMode && !resume && layout ? firstAyahOn(layout, page) : undefined;
-      if (first) s.openAt(first, page, 'remembered');
+      const first = chosen?.ayah.id ?? (mushafMode && !resume && layout ? firstAyahOn(layout, page) : undefined);
+      if (first) s.openAt(first, chosen?.page ?? page, chosen ? 'chosen' : 'remembered');
       await s.start();
     } catch (err) {
       // only this call's session: a newer start() may own session.current, or «إنهاء» already ended this one
@@ -832,11 +927,14 @@ export const App: React.FC = () => {
   const busy = state === 'connecting' || state === 'reconnecting' || state === 'lost';
 
   if (mushafMode) {
-    const marks: MushafMarks = { on: written, fresh, missed, miss, play: playWord, hafs: hafsWords };
+    const marks: MushafMarks = { on: written, fresh, missed, miss, play: playWord, hafs: hafsWords, doubt: doubtWords };
     return (
       <MushafScreen
         layout={layout}
         book={book}
+        pageOf={pageOf}
+        controls={pageControls}
+        playing={mushaf}
         page={page}
         onPage={onPage}
         hidden={hidden}
@@ -855,7 +953,7 @@ export const App: React.FC = () => {
         veil={veil}
         onVeil={() => setVeil(false)}
         orbRef={orb}
-        onOrb={mushaf ? () => session.current?.stopMushaf(true) : active ? stop : () => start()}
+        onOrb={mushaf ? stopPlaying : active ? stop : () => start()}
         orbLabel={mushaf ? 'إيقاف التلاوة' : active ? 'إنهاء الجلسة' : 'ابدأ'}
         onStop={stop}
         verdict={state === 'listening' ? verdict : ''}
@@ -954,6 +1052,10 @@ export const App: React.FC = () => {
               <p>قل ما ستقرأ ثم اقرأ، واسأل شيخك عن الخطأ أو المعنى أو القراءات، أو قل «اختبرني».</p>
               <p className="faint">وللصلاة: اضغط ثم كبّر واقرأ؛ يعرف شيخك أنك تصلّي ويفتح عليك إذا نسيت. اترك الشاشة مفتوحة، فهي تُظلم وحدها.</p>
               <p className="faint">وصفحة المصحف بدل هذه الشاشة: قل «افتح المصحف» أو اضغط زرّ المصحف أعلاه.</p>
+              <span className="hint-links">
+                <button className="link" onClick={() => setShowSay(true)}>ماذا أستطيع أن أقول؟</button>
+                <a className="link" href="/guide">دليل البدء</a>
+              </span>
               {history.length > 0 && (
                 <button className="link" onClick={() => setShowHistory(true)}>الجلسات السابقة ({history.length})</button>
               )}
@@ -984,6 +1086,7 @@ export const App: React.FC = () => {
       )}
 
       {showHistory && <History items={history} onClose={() => setShowHistory(false)} />}
+      {showSay && <Commands mode={undefined} active={active && !praying} onSay={(text) => session.current?.say(text) ?? false} onClose={() => setShowSay(false)} />}
       {showKey && (
         <KeySheet
           current={geminiKey}
