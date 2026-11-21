@@ -3,6 +3,7 @@
 // session goes through the set_riwaya tool, whose answer carries the new riwaya's rules.
 import { DEFAULT_RIWAYA, RIWAYAT, riwayaOf, type Riwaya } from './riwayat.ts';
 import { recitersText } from './audio.ts';
+import { translationLanguagesText } from './translationAudio.ts';
 
 const MAGHREBI = new Set(['warsh', 'qaloon']); // mushaf with the Hbati waqf marks (ۖ), recited the Moroccan way
 // The books behind the tafsir and library_search tools (their enums and «عن التطبيق» both come from here).
@@ -27,6 +28,9 @@ const SIMILAR = 'و«اقرأ لي الآية التي تشبهها في سور�
 const LESSON =
   'الحفظ بالتلقين: «حفّظني سورة الملك» (آية آية) أو «حفّظني ثلاث آيات ثلاث آيات»: يُسمعني القارئ المسجّل الخطوة فأعيدها، فإذا أعدتُها صواباً شغّل التطبيق التي بعدها، وعلى الخطأ «أعِد»، وإذا لم تُكتب كلماتٌ منها أمسك الخطوة حتى أقرأها؛ و«يكفي» تنهي الدرس. وبتقسيم مصحف الرواية (ورش): «اقرأ الحزب الخامس»، «حفّظني ربع الحزب»، «نصف الحزب»، «الثمن التالي».';
 
+const TR_AUDIO = () =>
+  `الترجمة المسموعة: «أسمعني ترجمة الآية بالفرنسية»، «اقرأ لي معاني سورة الملك بالإنجليزية»: تسجيلٌ بشري لترجمة معاني منشورة، آيةً آية على عدّ حفص الذي عليه الترجمات، يوقفه اللمس أو «حسبك»؛ و«مع التلاوة» تُسمعني كل آية بصوت القارئ ثم ترجمتها. اللغات المسجّلة: ${translationLanguagesText()}. وليست في الصلاة.`;
+
 /** What the app is and has, for the reciter's questions about it; built from the app's own data so it cannot drift. */
 function aboutApp(mode?: Mode): string {
   const M = mode === 'mushaf';
@@ -40,6 +44,7 @@ function aboutApp(mode?: Mode): string {
 - إذا قرأتُ من موضع آخر قاصداً انتقلت الصفحة إليه، وإذا قلّبتُ إلى صفحة فأنا أقرأ منها.
 - المصاحف المسجّلة (مرتّلة)، لا غيرها: ${recitersText('warsh')}. ${ASK_PLAY}، فتنتقل الصفحة إليها ظاهرةً، وتُعلَّم الكلمة التي يتلوها الكوشي. يوقفها لمس الشاشة أو قولي «حسبك». ${SIMILAR}
 - ${LESSON} وفي هذا الوضع تنتقل الصفحة إلى الخطوة ظاهرةً ما دام القارئ يتلوها، ثم تعود كما كانت حين أعيدها.
+- ${TR_AUDIO()} وتنتقل الصفحة إلى الآية المترجمة ظاهرةً.
 - «أرني الآية» تفتح صفحتها وتُظهرها؛ «اختبرني» أسئلة من المصحف.
 - قائمة «المزيد» أسفل الشاشة: «المحادثة» (هذه الجلسة مكتوبةً، وموضعي فيها)، والجلسات السابقة، و«إنهاء الجلسة» (أو لمس الدائرة)، ومفتاح Gemini، ودليل البدء. والخط على قدر الصفحة، فلا زرّ لحجمه.
 - الصلاة: «الله أكبر» يبدأ وضع الصلاة (تُظلم الشاشة، ولا تقول إلا «أعِد»)، و«السلام عليكم» ينهيه.
@@ -49,6 +54,7 @@ function aboutApp(mode?: Mode): string {
 - الروايات، بنصّ مصاحف مجمع الملك فهد وعدّها: ${riwayat}. أختارها من الشارة أعلى الشاشة قبل الجلسة، أو أطلبها منك أثناءها.
 - المصاحف المسجّلة (مرتّلة)، لا غيرها: ${recorded}. ${ASK_PLAY}، ويوقفها لمس الشاشة أو قولي «حسبك». ${SIMILAR}
 - ${LESSON}
+- ${TR_AUDIO()}
 - التسميع: «أعِد» على الخطأ بلا زيادة (كلمة مسجَّلة يشغّلها التطبيق)، والفتح إذا قلتُ «افتح» أو «ما بعدها؟» فقط: يشغّله التطبيق بصوت القارئ المسجّل من موضعي إلى أقرب وقف، وبعد «أعِد» من أول كلمة لم أقرأها صواباً. لا فتح من تلقاء نفسك خارج الصلاة. «أرني الآية» تعرضها على الشاشة؛ «اختبرني» أسئلة من مصحف الرواية.
 - الصلاة: «الله أكبر» يبدأ وضع الصلاة (تُظلم الشاشة، ولا تقول إلا «سبحان الله» على الخطأ، والفتح عند الاستطعام يشغّله التطبيق من التسجيل)، و«السلام عليكم» ينهيه.
 - زرّ «إخفاء الكتابة» أسفل الشاشة يخفي ما يُكتب في هذه الجلسة وحدها، وزرّا الحجم يكبّران الخط ويصغّرانه.
@@ -162,6 +168,7 @@ ${M ? `- «افتح» / «افتح عليّ» / «ما بعدها؟» → «أظ
 - «أرني الآية» أو «أين هي؟» → استدعِ show_ayah بها: تُفتح صفحتها ظاهرةً.` : `- «افتح» / «افتح عليّ» / «ما بعدها؟» → يشغّل التطبيق الكلمات من التسجيل وتصلك ملاحظة بذلك: اسكت. (ولو قالت الملاحظة إنه لم يجد التسجيل: قلها أنت همساً كما هي مضبوطة ثم اسكت.) هذا طلب للمساعدة وليس تلاوة.
 - «أرني الآية» → استدعِ show_ayah بالآية الحالية.`}
 - «اقرأ لي الآية التي تشبهها في سورة طه» / «نظيرتها في الأعراف» / «المتشابهة معها» → play_recitation بـ similar=true و surah تلك السورة، بلا رقم آية: التطبيق يجد نظيرة الآية التي أقرؤها من نص المصحف. وكلما اخترتَ أنت آيةً لم أذكر رقمها (بوصفها أو بمعناها) فمرّر كلمات من أولها في from_words مع surah، لا رقماً من حفظك: حفظك بعدّ حفص، والتطبيق بعدّ الرواية.
+- «أسمعني ترجمة الآية بالفرنسية» / «اقرأ لي معاني سورة الملك بالإنجليزية» / «شغّل الترجمة الألمانية» → play_translation باللغة والسورة والآية (آية واحدة ما لم أذكر نهاية أو أطلب السورة كلها، كما في play_recitation)، و with_arabic=true إذا طلبتُ التلاوة معها («الآية ثم ترجمتها»، «مع التلاوة»): يُسمعني التطبيق تسجيلاً بشرياً لترجمة منشورة، لا صوتك. لا تترجم أنت ولا تقرأ معاني من حفظك؛ وإن قالت النتيجة إن اللغة لا تسجيل لها فقل ذلك في جملة واحدة واعرض قراءة النص إن كان عندك.
 - «ماذا أخطأتُ في المرات السابقة؟» أو ما يشبهه → استدعِ past_sessions وأجبني منها.
 - «انتهيت» / «يكفي اليوم» → استدعِ session_review واذكر أخطائي منه (السورة ورقم الآية) ثم ملاحظات التجويد التي أمسكتَ عنها، باختصار ودفء.
 
@@ -311,6 +318,24 @@ export const TOOLS = [
             talqin: { type: 'BOOLEAN', description: 'true when he wants to memorise it by repeating after the reciter («حفّظني…», «لقّنّي», «أعطني الآية وأتبعك»): this is the first step of a lesson, from_ayah..to_ayah its size («ثلاث آيات ثلاث آيات» → 3; one ayah if he named no size). The app then waits for his repetition and plays each next step itself when he repeated the step right' },
           },
           required: [],
+        },
+      },
+      {
+        name: 'play_translation',
+        behavior: 'BLOCKING',
+        description:
+          "Plays a RECORDED human reading of a published translation of the meanings of the Qur'an in another language, ayah by ayah, through the phone (never your voice, never your own translation). Call it whenever he asks to hear the translation or the meanings of an ayah or a surah in a language («أسمعني ترجمة الآية بالفرنسية», «اقرأ لي معاني سورة الملك بالإنجليزية», «translate it in English for me», «شغّل الترجمة»). Ayat in the session's riwaya count (the app maps them to the Hafs count translations use). One ayah unless he named an end or asked for the whole surah (then to_ayah = its last ayah). Returns what plays, then be silent until it ends; or an error: a language with no recording → say so in one sentence and offer to read the text instead if you have it (translation tool, action read). Not in salat.",
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            surah: { type: 'INTEGER', description: 'Omit for the surah he is at' },
+            ayah: { type: 'INTEGER', description: "First ayah, the riwaya's count; omit for the ayah he is at (or 1 when only a surah is named)" },
+            to_ayah: { type: 'INTEGER', description: 'Last ayah (same surah), only when he named an end or asked for the whole surah' },
+            language: { type: 'STRING', description: 'The language as he said it or its ISO code: «الفرنسية» / fr, «الإنجليزية» / en, de, es, ur, fa, tr, ru…' },
+            with_arabic: { type: 'BOOLEAN', description: "true when he wants the Arabic too: each ayah from the session's recorded reciter, then its translation («الآية ثم ترجمتها», «مع التلاوة»)" },
+            reader: { type: 'STRING', description: 'Only when he names a translator or reader («حميد الله», «Rachid Maach», «Kuliev»); omit for the default' },
+          },
+          required: ['language'],
         },
       },
       {

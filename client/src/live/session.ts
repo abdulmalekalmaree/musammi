@@ -33,6 +33,7 @@ import { QUIET, QuietGain, SALAT_GAIN } from './quiet';
 import { similarAyah, twinSlip, twinWording, warmTwins } from './similar';
 import { bestHits, findPhrase } from './phrase';
 import { secondOpinion, type Ear, type FirstHearing, type Heard, type Opinion } from './ear';
+import { translationTool, type Clip } from './translationAudio';
 
 /** The mushaf of one riwaya, as the session needs it. */
 export interface MushafData {
@@ -161,13 +162,14 @@ const isTalk = (said: string) => TALK.test(said) || REQUEST.test(said) || ASKING
 // A lesson (talqin in steps): the gap between two playbacks of «خمس مرات», and how long after his last words the next
 // step may start (he may still be finishing the step; the teacher's «أعد» may still come).
 const REPEAT_GAP_MS = 1500;
+const CLIP_GAP_MS = 300; // between two clips of a playlist (an ayah's Arabic and its translation)
 // The recorded mushaf's end: from this long before it a timer watches the element (timeupdate comes every 250 ms at
 // most), and the gain goes down over the last 60 ms (playMushaf).
 const MUSHAF_END_WATCH_MS = 600, MUSHAF_FADE_MS = 60;
 const FATH_TAP_S = 8; // a recorded fath longer than this can be ended by a tap (playFath)
 const LESSON_NEXT_MS = 1800; // a request that holds for the requests after it («…تضيف ثلاث آيات أخرى… وهكذا», 2026-11-03 16:04)
 const LESSON_HOLDS = 3; // readings of a step held for words not followed, before it goes on anyway
-const QUICK_TOOLS = new Set(['open_mushaf', 'show_ayah', 'set_riwaya', 'prayer_mode', 'play_recitation', 'set_option', 'play_reciter', 'session_review']);
+const QUICK_TOOLS = new Set(['open_mushaf', 'show_ayah', 'set_riwaya', 'prayer_mode', 'play_recitation', 'set_option', 'play_reciter', 'session_review', 'play_translation']);
 // Settings the reciter changes by voice (set_option): kept here for the session, by the app when saved.
 export type OptionName = 'reciter' | 'text' | 'voice' | 'ayat_per_play' | 'screen';
 export type Options = Partial<Record<OptionName, string>>;
@@ -3132,6 +3134,8 @@ export class RecitationSession {
             const times = fit.times > 1 ? ` ${fit.times} مرات متتالية في هذا الاستدعاء الواحد (لا تستدعِه مرة أخرى للتكرار)` : '';
             response = { result: `${twin?.note ?? ''}${missing}${partNote}${r.note}يُتلى الآن ${what}بصوت ${r.span.reciter} برواية ${riwayaOf(m.key).short}${times}. اسكت حتى ينتهي.${step}` };
           }
+        } else if (c.name === 'play_translation') {
+          response = await translationTool({ mushaf: m, praying: this.praying, current: this.current, reciter: this.prefReciter || undefined, play: (clips) => this.playClips(clips), onEvent: (e) => this.ev.onEvent(e) }, args);
         } else if (c.name === 'set_option') {
           response = await this.setOption(String(args.name), String(args.value ?? ''), args.save === true || String(args.save) === 'true');
         } else if (c.name === 'past_sessions') {
@@ -3281,15 +3285,19 @@ export class RecitationSession {
    *  end is in the reciter's pause, 0.1–0.4 s before his voice returns). A timer set at the last timeupdate before the
    *  end turns the gain down over its last 60 ms and stops the element at the end; the fragment and timeupdate stay
    *  as the net under it (a page whose timers are held). */
-  private playMushaf(url: string, start: number, end: number, label: string, listen: boolean, ayat: Ayah[] = [], reciter = '', times = 1) {
+  /** `more`: clips that follow on the same element, one stop listener and one «playing» state for all (the recorded
+   *  translation, translationAudio.ts); `cors` false: a host that sends no CORS header plays as a plain element, not
+   *  through Web Audio (it would be silent there). */
+  private playMushaf(url: string, start: number, end: number, label: string, listen: boolean, ayat: Ayah[] = [], reciter = '', times = 1, more: Clip[] = [], cors = true) {
     this.stopMushaf();
     const ctx = this.outCtx;
     if (!ctx) return;
     const el = new Audio();
-    el.crossOrigin = 'anonymous';
+    if (cors) el.crossOrigin = 'anonymous';
     el.src = url + (end < Infinity ? `#t=${start},${end}` : start ? `#t=${start}` : '');
     const out = ctx.createGain();
-    ctx.createMediaElementSource(el).connect(out).connect(ctx.destination);
+    if (cors) ctx.createMediaElementSource(el).connect(out).connect(ctx.destination);
+    const queue = more.slice();
     this.mushafAudio = el;
     if (listen) this.stopListener = new StopListener(this.deps.getListenToken, () => this.stoppedByWord(), (what) => this.ev.onEvent(what));
     this.ev.onMushafAudio(label + (times > 1 ? ` (1/${times})` : ''));
@@ -3300,9 +3308,31 @@ export class RecitationSession {
     let endTimer: ReturnType<typeof setTimeout> | undefined;
     const done = (why: 'end' | 'pause' | 'error') => {
       if (this.mushafAudio !== el || gap) return;
-      if (why === 'pause' && el.currentTime >= end - 0.25) why = 'end'; // the media fragment's end pauses it
+      // the media fragment's end pauses it; a whole file's end pauses it too, before `ended`
+      if (why === 'pause' && (el.ended || el.currentTime >= end - 0.25)) why = 'end';
       clearTimeout(endTimer);
       endTimer = undefined;
+      if (why !== 'pause' && queue.length) {
+        // the next clip (a file that failed is passed over)
+        const c = queue.shift()!;
+        if (why === 'error') this.ev.onEvent('mushaf clip failed: ' + el.src.slice(0, 80));
+        gap = true;
+        el.pause();
+        setTimeout(() => {
+          gap = false;
+          if (this.mushafAudio !== el) return;
+          start = c.start;
+          end = c.end;
+          out.gain.cancelScheduledValues?.(0);
+          out.gain.value = 1;
+          el.src = c.url + (end < Infinity ? `#t=${start},${end}` : start ? `#t=${start}` : '');
+          this.ev.onMushafAudio(c.label);
+          this.ev.onEvent('mushaf ' + c.label);
+          this.ev.onShow?.(c.ayah.id, true);
+          el.play().catch(() => done('error'));
+        }, CLIP_GAP_MS);
+        return;
+      }
       if (why === 'end' && left > 0) {
         left--;
         gap = true;
@@ -3344,8 +3374,17 @@ export class RecitationSession {
     el.play().catch(() => done('error'));
     if (ayat[0] && this.ev.onShow) {
       this.ev.onShow(ayat[0].id, true);
-      this.followRecording(el, ayat, reciter);
+      if (!queue.length) this.followRecording(el, ayat, reciter); // (a playlist's element plays other files: the page marks each clip's ayah)
     }
+  }
+
+  /** A playlist (play_translation, translationAudio.ts): the clips one after the other through playMushaf, so a tap,
+   *  «حسبك» and the echo guard hold for all of them; plain elements unless every clip's host sends CORS. */
+  playClips(clips: Clip[]) {
+    const [c, ...rest] = clips;
+    if (!c) return;
+    const listen = !holdsStopWord(clips.map((x) => x.ayah));
+    this.playMushaf(c.url, c.start, c.end, c.label, listen, [c.ayah], c.reciter ?? '', 1, rest, clips.every((x) => x.cors));
   }
 
   /** The word the recording is at, from its word timings (al-Kouchi), while it plays. */
