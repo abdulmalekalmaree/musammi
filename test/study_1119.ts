@@ -303,15 +303,15 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
 // «ط س م تلك آيات القرآن وكتاب مبين»: «أعد» played.
 // Since the second review of 11-21 (M3) this false «أعد» is played again: «طسم» said in al-Naml is the known slip of
 // 27:1 and both hearings write it as they wrote his «طس», so the rule that took it as read also took the slip as read
-// (reference.ts OPENINGS_VOUCH, false until the owner decides; test/review2_fixes.ts M3b). The words are still followed
-// at their place.
+// (reference.ts OPENINGS_VOUCH, false until the owner decides; test/review2_fixes.ts M3b). The words after it are
+// followed at their place; the «أعد» is about «طس».
 {
   let rep = reply('أعِد', 'طسم ، تلك آيات القرآن وكتاب مبين.', { open: [27, 1], at: [27, 1, 0], mode: 'mushaf' });
   check('27:1 heard as «طسم ، تلك آيات القرآن وكتاب مبين»: the teacher\'s «أعد» is played again (733 s comes back)', rep.played && !rep.muted, rep);
   const t = tracker([27, 1], [27, 1, 0]);
   const m = t.mark();
   t.feed('ط س م تلك آيات القرآن وكتاب مبين ');
-  check('…«ط س م» is followed as 27:1\'s «طس», his place after the six words', t.position()?.ayah.a === 2 && t.position()?.word === 0 && t.since(m).brk === m.at, { pos: t.position()?.ayah.a, r: t.since(m) });
+  check('…the five words after «ط س م» are followed at 27:1, and «طس» is the word not read', t.position()?.ayah.a === 2 && t.position()?.word === 0 && t.since(m).brk === m.at, { pos: t.position()?.ayah.a, r: t.since(m) });
   const o = secondOpinion(t.ayat, diffs, m.at, 'ط س م تلك آيات القرآن وكتاب مبين', t.heardSince(m));
   check('the second ear on «ط س م تلك آيات القرآن وكتاب مبين» at 27:1: not right (it wrote the same letters)', !o.right, o);
   rep = reply('أعِد', 'طس تلك آيات الكتاب المبين', { open: [27, 1], at: [27, 1, 0], mode: 'mushaf' });
@@ -809,25 +809,28 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
 // The 11-21 live run (after1) of his 11-19 21:08 audio, 9.7–16.3 s: «طسم» (he said «طس»: followed as 27:1's first word),
 // open_mushaf 27:1 with nothing announced, «تلك آيات القرآن وكتاب مبين» read right, «أعد» played: «طس» not read.
 {
-  const p = page([27, 1], [27, 1, 0]);
-  p.cut();
-  p.hear('طسم');
-  await p.tool('open_mushaf', { surah: 27, ayah: 1 });
-  check('«طسم» for 27:1\'s «طس», then open_mushaf 27:1 unannounced: his place stays after «طس»', p.pos() === '27:1:1' && p.events.some((e) => e.startsWith('open 27:1: he is in it')) && (p.sent.at(-1) ?? '').includes('REFERENCE TEXT'), { pos: p.pos(), ev: p.events });
-  p.cut();
-  p.hear('تلك آيات القرآن وكتاب مبين');
-  p.say('أعِد');
-  // (the «أعد» judges «طسم» with them: played again since the second review of 11-21, as in §4; with «طس» written as the
-  // mushaf has it, not)
-  check('…«تلك آيات القرآن وكتاب مبين» read right after that «طسم»: the «أعد» is the teacher\'s (played), and it is about «طس»', p.teacher.length === 1 && p.events.some((e) => e.startsWith('«أعِد» on') && e.includes('الآية 1')), { teacher: p.teacher, ev: p.events.slice(-2) });
+  // (with «طس» written as the mushaf has it: the rule itself)
   const w = page([27, 1], [27, 1, 0]);
   w.cut();
   w.hear('طس');
   await w.tool('open_mushaf', { surah: 27, ayah: 1 });
+  check('«طس», then open_mushaf 27:1 unannounced: his place stays after «طس»', w.pos() === '27:1:1' && w.events.some((e) => e.startsWith('open 27:1: he is in it')) && (w.sent.at(-1) ?? '').includes('REFERENCE TEXT'), { pos: w.pos(), ev: w.events });
   w.cut();
   w.hear('تلك آيات القرآن وكتاب مبين');
   w.say('أعِد');
-  check('…«طس» written right, the ayah re-opened, the rest read right: a «أعد» on it is not played', w.pos() === '27:2:0' && w.teacher.length === 0 && !!w.events.at(-1)?.startsWith('muted'), { pos: w.pos(), teacher: w.teacher, ev: w.events.slice(-2) });
+  check('…«تلك آيات القرآن وكتاب مبين» read right: a «أعد» on it is not played', w.pos() === '27:2:0' && w.teacher.length === 0 && !!w.events.at(-1)?.startsWith('muted'), { pos: w.pos(), teacher: w.teacher, ev: w.events.slice(-2) });
+  // The live run's own words, «طسم» written for his «طس»: since the second review of 11-21 (M3, OPENINGS_VOUCH) that is no
+  // longer taken for «طس». It is not followed, his place is 27:1's first word before and after the re-opening, and the
+  // «أعد» on the stretch is the teacher's: this false «أعد» is played again, as in §4
+  const p = page([27, 1], [27, 1, 0]);
+  p.cut();
+  p.hear('طسم');
+  await p.tool('open_mushaf', { surah: 27, ayah: 1 });
+  check('«طسم» for 27:1\'s «طس», then open_mushaf 27:1 unannounced: his place is the ayah\'s first word', p.pos() === '27:1:0', { pos: p.pos(), ev: p.events });
+  p.cut();
+  p.hear('تلك آيات القرآن وكتاب مبين');
+  p.say('أعِد');
+  check('…«تلك آيات القرآن وكتاب مبين» read right after that «طسم»: the «أعد» is the teacher\'s (played), and it is about «طس»', p.teacher.length === 1 && p.events.some((e) => e.startsWith('«أعِد» on') && e.includes('الآية 1')), { teacher: p.teacher, ev: p.events.slice(-2) });
   const q = page([27, 1], [27, 1, 0]);
   q.cut();
   q.hear('طس تلك آيات');

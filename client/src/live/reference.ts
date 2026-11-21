@@ -268,16 +268,19 @@ export function joinLetters(text: string): string {
 // The surahs' opening letters as normalizeTranscript writes them (the one-letter ones are not matched at all).
 const OPENINGS = new Set(['الم', 'المص', 'الر', 'المر', 'كهيعص', 'طه', 'طسم', 'طس', 'يس', 'حم', 'عسق']);
 /** Opening letters the transcript wrote as another opening that begins like the place's own, or that it begins («طسم»
- *  for «طس», «الم» for «المص»), are followed at the place either way (PositionTracker.openingLetters). `true`: they
- *  also count as read right, and a stretch that holds them is vouched for against the teacher's «أعد» (F's rule of
- *  2026-11-21). `false`: they do not, and the «أعد» is the teacher's to say. The owner has not decided: the stricter
- *  default (the second review of 11-21, M3). «طسم» said in al-Naml is the known slip of 27:1 (al-Shuʿarāʾ before it and
- *  al-Qaṣaṣ after it open «طسم»), and no transcript tells it from «طس» said right: on 2026-11-19 21:08, 733 s, both
- *  hearings wrote «طسم» for a «طس» that the audio holds with no mim (Whisper «طاسين», Muaalem «طَااسِۦۦۦۦن»). That one
- *  finding is all the evidence, and it is in the direction of the slip itself, so no narrower rule is safe: the
- *  teacher, who heard the audio, decides. The other direction (a letter name the transcript drops) needs no rule: a
- *  second ear that wrote the whole opening already reads the stretch right. Never in salat (strict). */
-export const OPENINGS_VOUCH = false;
+ *  for «طس», «الم» for «المص»). `true`: they are taken for the place's own (PositionTracker.openingLetters), read
+ *  right, and a stretch that holds them is vouched for against the teacher's «أعد» (F's rule of 2026-11-21). `false`:
+ *  the rule is off, the word is read as the transcript wrote it, as before that rule, and the «أعد» is the teacher's
+ *  to say. The owner has not decided: the stricter default (the second review of 11-21, M3). «طسم» said in al-Naml is
+ *  the known slip of 27:1 (al-Shuʿarāʾ before it and al-Qaṣaṣ after it open «طسم»), and no transcript tells it from
+ *  «طس» said right: on 2026-11-19 21:08, 733 s, both hearings wrote «طسم» for a «طس» that the audio holds with no mim
+ *  (Whisper «طاسين», Muaalem «طَااسِۦۦۦۦن»). That one finding is all the evidence, and it is in the direction of the
+ *  slip itself, so no narrower rule is safe: the teacher, who heard the audio, decides. The other direction (a letter
+ *  name the transcript drops) needs no rule: a second ear that wrote the whole opening already reads the stretch
+ *  right. (A first cut kept the word followed at its place but never read right: on his quiet 11-09 22:49 audio, «طسم»
+ *  written «طس» at 26:1 as the session's first word, that made the word «followed» and un-muted a false «أعد» which
+ *  «nothing followed yet» had always held. Off is off.) Never in salat (strict). */
+export const OPENINGS_VOUCH: boolean = false;
 
 /** How close heard `w` is to a word as this riwaya's mushaf has it, in the spellings a transcript gives it: `c`'s «ءا» is
  *  its «ا» («ءامنوا» / «امنوا»); `c`'s «اا», the madd after a hamza carried to the word before in Warsh («قَدْ كَانَتَ اٰيَٰتِے»,
@@ -505,11 +508,6 @@ export class PositionTracker {
    *  first word that is the mushaf's word at its place but for its first letter counts as read, as a last word cut short
    *  does (shortKept). Never a «و» or «ف» left out: that is the conjunction, a slip of his («قال» for «وقال»). */
   private opens = false;
-  /** Opening letters rewritten as the place's own (openingLetters) while they may not vouch (OPENINGS_VOUCH): the word
-   *  this feed's text was given in their place, and the places on the trail where it stands. Such a word is followed
-   *  there as a word changed (loose, odd), never as the mushaf's own. */
-  private swapFor = '';
-  private swapped = new Set<number>();
   /** In salat (the session says so before each chunk it feeds, and the second ear for its own reading): nothing counts
    *  as read that the transcript did not write as the mushaf has it. A last word cut short, a first word missing its
    *  first letter, the opening letters of another surah, a short word dropped as a clipped word's tail: each of these
@@ -583,15 +581,6 @@ export class PositionTracker {
     this.trail.push(k);
     this.said.push(w);
     if (k >= 0 && this.strays(w, k)) this.loose.add(this.trail.length - 1);
-    if (k >= 0 && this.swapOf(w, k)) {
-      this.swapped.add(this.trail.length - 1);
-      this.loose.add(this.trail.length - 1);
-    }
-  }
-
-  /** `w` at word k is the opening letters this feed's text was given for another opening's (see swapFor). */
-  private swapOf(w: string, k: number): boolean {
-    return !!this.swapFor && w === this.swapFor && this.words[k]?.w === w;
   }
 
   /** Heard `w` at word k: not that word as the mushaf has it (the transcription's own kind of difference apart), or
@@ -608,7 +597,6 @@ export class PositionTracker {
     this.said.length = this.trail.length;
     for (const i of [...this.loose]) if (i >= this.trail.length) this.loose.delete(i);
     for (const i of [...this.shortKept]) if (i >= this.trail.length) this.shortKept.delete(i);
-    for (const i of [...this.swapped]) if (i >= this.trail.length) this.swapped.delete(i);
     if (this.shortAt >= this.trail.length) this.shortAt = -1;
     if (this.backFrom && this.backFrom.trail >= this.trail.length) this.backFrom = null;
   }
@@ -628,14 +616,10 @@ export class PositionTracker {
       const W = this.words[k];
       if (OPENINGS.has(W.w) && (k === 0 || this.words[k - 1].idx !== W.idx || OPENINGS.has(this.words[k - 1].w))) own = W.w;
     }
-    if (!own || this.strict) return text;
+    if (!own || this.strict || !OPENINGS_VOUCH) return text;
     return text
       .split(' ')
-      .map((w) => {
-        if (w === own || !OPENINGS.has(w) || !(w.startsWith(own) || own.startsWith(w))) return w;
-        if (!OPENINGS_VOUCH) this.swapFor = own;
-        return own;
-      })
+      .map((w) => (w !== own && OPENINGS.has(w) && (w.startsWith(own) || own.startsWith(w)) ? own : w))
       .join(' ');
   }
 
@@ -941,7 +925,6 @@ export class PositionTracker {
     const held = this.vocative.size ? this.pending.slice(0, lastSpace).match(/(^|\s)[وف]?يا\s*$/) : null;
     if (held) lastSpace = held.index! + held[1].length - 1;
     if (lastSpace < 0) return false;
-    this.swapFor = '';
     const done = this.openingLetters(this.joinVocative(joinLetters(normalizeTranscript(this.numbersAsWords(this.pending.slice(0, lastSpace))))));
     this.pending = this.pending.slice(lastSpace + 1);
     const before = this.ptr;
@@ -977,7 +960,7 @@ export class PositionTracker {
     // a short piece (with the pieces before it that fitted nowhere) that reads at the word he must go back to: followed
     // there before the word loop takes one of its words for a like word near his place («عليهم», 27:72)
     const kept = this.tail.length, all = kept + ws.length;
-    if (this.slipFrom >= 0 && !this.swapFor && ws.length && all >= 2 && all < 4 && this.trail.slice(this.trail.length - kept).every((k) => k < 0) && this.backToSlip([...this.tail, ...ws], kept)) {
+    if (this.slipFrom >= 0 && ws.length && all >= 2 && all < 4 && this.trail.slice(this.trail.length - kept).every((k) => k < 0) && this.backToSlip([...this.tail, ...ws], kept)) {
       this.seen += ws.length;
       this.matched += all;
       this.exact += all;
@@ -1023,7 +1006,6 @@ export class PositionTracker {
         const own = ownSim(w, W);
         const changed = !noiseLike(w, W.w) && !(W.v && noiseLike(w, W.v));
         if (short) [this.shortAt, this.shortOdd] = [this.trail.length - 1, changed || forced];
-        else if (this.swapOf(w, best)) this.odd++; // (opening letters given for another opening's: no word of his read right)
         else if (headless) this.shortKept.add(this.trail.length - 1); // (counted as the mushaf's own through shortSince)
         else if (own - Math.abs(best - this.ptr) * 0.004 >= 0.88) this.exact++;
         else if (changed) this.odd++;
@@ -1192,7 +1174,7 @@ export class PositionTracker {
     if (n < 1 || n > 2 || n > this.trail.length) return false;
     const at = this.trail.length - n;
     const t = this.trail.slice(at);
-    if (t.some((k, i) => k < 0 || this.swapped.has(at + i) || !this.exactly(this.said[at + i], k) || (i > 0 && k !== t[i - 1] + 1))) return false;
+    if (t.some((k, i) => k < 0 || !this.exactly(this.said[at + i], k) || (i > 0 && k !== t[i - 1] + 1))) return false;
     return t[n - 1] + 1 === this.ptr && (this.midAyah() || this.wholeAyah(t[0]));
   }
 
