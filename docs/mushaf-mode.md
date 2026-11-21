@@ -52,6 +52,8 @@ detection, exams, recordings and the stop word «حسبك». What differs:
 | Riwayat | eight | Warsh only |
 | Fath | on «افتح» (in the reciter's recorded voice); in prayer also after 3.5 s of silence mid-ayah and on istiṭʿām | **never**; on «افتح» the teacher whispers «أظهِر الصفحة» |
 | In prayer | «سبحان الله» on a mistake, and the fath | «سبحان الله» on a mistake, **no fath** (any other reply is muted by the app, not only by the prompt; a «أعِد» the teacher says there is played as the recorded «سبحان الله») |
+| The teacher's own voice | words of the mushaf near the place are muted while he recites (an unasked fath) | the same whatever his last stretch looked like, unless he asked in words; praise («أحسنت») over a recitation that goes on is muted too (it stays after a correction, at a surah's end, when he asks) |
+| Another surah asked for by voice | opened | opened and shown at once; asked for in one or two words: the teacher asks first |
 | Tafsir | Ibn Juzay, and the owner's Shamela tafsirs | none (the tool is not declared) |
 | «أرني الآية» | a card with the ayah | the page of that ayah, shown |
 | A recording | plays | plays, turns to its page, shows it, follows al-Kushi word by word |
@@ -115,16 +117,26 @@ none).
 The session ([`session.ts`](../client/src/live/session.ts), «mushaf mode» section) turns that into what the page
 shows:
 
-- `reveal()` after each transcript: the new hits are written at once (`onWords`), and the page follows the next word
-  to recite (`onPlace`), so it turns when a page is finished. The word just written stays green for 1.2 s.
+- `reveal()` after each transcript: the new hits are written at once (`onWords`), and the page follows the word due
+  (`onPlace`, `tracker.dueAt()`), so it turns when a page is finished. The word due is the next word to recite, or,
+  after a slip into a similar ayah further on or a «أعِد», the word he must go back to while he has neither gone back
+  nor read on: a skip does not turn the page (2026-11-19 22:10: 27:60 → 27:71, the page went to 383 and he turned it
+  back by hand). The word just written stays green for 1.2 s.
 - The first words written on a page he started in the middle of bring the rest of the page before them: he is
   past it (App.tsx `onWords`).
 - `judged()` when the turn reopens with no «أعِد»: the words between two hits of the stretch are written too, and one
   or two between it and the stretch before it. The transcript drops words, mishears one at a cut («ليحكم» as «وما»),
   and never matches one-letter openings («صٓ», «قٓ», «نٓ»).
-- `missed()` when the teacher's «أعِد» is played (not when the breath guard mutes it): that stretch's words are taken
-  back and its first word is marked (`onMiss`, red for 4 s, then a faint patch for the rest of the session, hidden or
-  not). He repeats, and they are written again.
+- `missed()` when the teacher's «أعِد» is played (not when a guard mutes it): what the stretch wrote from the first
+  word it did not read right is taken back (what he read right before it stays written), that word is marked
+  (`onMiss`, red for 4 s, then a faint patch for the rest of the session, hidden or not), and the page shows it. He
+  repeats, and the words are written again. A stretch that left no word unread, and salat: the stretch's words are
+  taken back and its first word marked.
+- **The word expected** (`onExpected(at | null)`, since 2026-11-21): the same word, reported until he reads it, reads
+  on past it or opens another place (then `null`). It answers the 11-09 finding «a real «أعِد», and no hint of where
+  to start again». The rendering is minimal on purpose (the page's design is not this module's): `MushafMarks.expect`
+  and one rule in `mushaf.css`, `.w.expect`, a thin red line under the word's place, hidden or not. The word itself
+  is never shown: no fath on the page; a long press shows the page as before.
 
 These follow a screen recording of the behaviour the owner wanted (Tarteel, Hafs, Maryam 49–50): the page before
 the starting point appears once the place is found, the newest word is green, and the places of mistakes stay
@@ -134,7 +146,16 @@ marked on the page.
 
 - **He turns the page** and stays on it for 1.2 s: `openAt()` opens the tracker on that page and the 10 after it,
   with the place not yet confirmed, so a stretch read anywhere on them places him. The teacher gets that page's
-  text (three pages of it; more follow as he nears the end, as before).
+  text (three pages of it; more follow as he nears the end, as before). Not when he is being followed and the page
+  is the one before or after his place: that is looking (a page slid half-way, a look at the line above), and his
+  place stays; if he then reads from that page it is a move (2026-11-19: three such turns reset his place right
+  after a «أعِد»).
+- **He asks for a place** («خذني إلى سورة الشعراء عند قصة نوح»): the teacher's `open_mushaf` with `announced` shows
+  the page at once (it used to wait for words recited there: asked four times on 2026-11-19). Another surah asked
+  for in a word or two as the transcript has them («سورة يونس») is not opened: the tool tells the teacher to ask
+  «أتريد الانتقال إلى سورة يونس؟», and his «نعم» opens it. The transcription writes such words for unclear sound (a
+  friend's English, 21:37 that evening); three words or more, a typed or tapped request and the surah he is in open
+  at once.
 - **He starts the session**: from the page shown. The last session's place (within 15 minutes) is only kept if it
   is on that page.
 - **He recites from elsewhere on purpose**: the tracker's existing move detection, or the whole-mushaf locator,
