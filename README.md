@@ -69,6 +69,7 @@ Warsh by default, and seven other riwayat of the King Fahd Complex mushafs.**
 | **A second ear before «أعِد»** | Every stretch is also heard by a second transcription (Gemini's live transcription model, on a connection of its own), together with the stretch before it. A «أعِد» on what that second hearing read right, word for word from where you were, is not played. It only ever takes a «أعِد» back, never adds one, and never vouches for a word the first hearing heard you leave out. Its words are in before the teacher's reply, so a «أعِد» comes as fast as before (half a second later at most when they are not). |
 | **Review the session** | «راجع الجلسة» or «ما أخطائي حتى الآن؟»: what you have read, every «أعِد» with the words heard and the mushaf's, and where you are — from the app's record, so a reconnect loses nothing. |
 | **The mushaf page** | Say «افتح المصحف» or tap the book in the header, even mid-session: the Madina Warsh page replaces the conversation, open where you are, with what you have recited already written. Hide the writing and the page writes each word you recite right in its place; never a fath there. «ارجع إلى الكلام» or the menu brings the conversation back. See below. |
+| **Translations of the meanings** | 36 languages from [QuranEnc.com](https://quranenc.com) (French: Hamidullah, English: Saheeh International, Spanish, German, Turkish, Urdu, Indonesian, Malay, Persian, Russian, Bengali, Hindi, Chinese, Hausa, Swahili, Somali, Amharic, Yoruba, Fulani…). «ترجم لي الآية بالفرنسية» shows it; «اقرأ ترجمتها بالأردية» has the teacher read the stored text aloud, word for word, up to 20 ayat, never a translation of its own; a language with no file is said to be unavailable. The sheet shows the ayah, its translation, the translator, publisher and version, a searchable language picker and the next and previous ayat; the translations follow Hafs's numbering and reading, so a Warsh ayah is shown with the Hafs ayat it covers, and «الترجمة على قراءة حفص» marks the 420 ayat with farsh words. Optionally the translation of each ayah you finish is written under your recitation. None in prayer. |
 | **Memory** | Past sessions stay on the phone, and the teacher can go over your earlier mistakes. |
 | **Says when it cannot hear you** | If the connection drops the app reconnects by itself, also with its tab in the background. While it has not, the screen, the tab's title and the orb say «انقطع الاتصال: شيخك لا يسمعك»; the last 75 seconds you recited are sent when it is back. A session that cannot recover ends, says since when it has not heard you, and frees the microphone. |
 
@@ -262,7 +263,9 @@ sequenceDiagram
 Built by [`scripts/build_riwayat.py`](scripts/build_riwayat.py) from the KFGQPC data. Per riwaya it writes
 the text (as published, plus a letters-only key for matching speech), surah names, about 395 mutashabihat
 phrases for the exam, the farsh differences, the mapping to Hafs ayah numbers (for tafsir indexes), and the
-font. Ibn Juzay's tafsir is served per ayah as static JSON; it is **not** in this repository (see
+font. The translations (`client/public/translations/`, 17 MB gzipped for 36 languages, fetched one language at a time)
+are built by [`scripts/build_translations.py`](scripts/build_translations.py) from the QuranEnc API, the text as
+published. Ibn Juzay's tafsir is served per ayah as static JSON; it is **not** in this repository (see
 [THIRD_PARTY.md](THIRD_PARTY.md)).
 
 ## Run your own
@@ -346,6 +349,7 @@ al-Musammiʿ is built by one developer, in the open. If it helps you or someone 
 - Quran text and fonts: [King Fahd Glorious Quran Printing Complex](https://qurancomplex.gov.sa/quran-dev/).
 - Recorded recitations and ayah timings: [mp3quran.net](https://mp3quran.net) and its reciters.
 - Tafsir: «التسهيل لعلوم التنزيل» of Ibn Juzay al-Kalbi (d. 741 AH).
+- Translations of the meanings: [QuranEnc.com](https://quranenc.com), the Encyclopedia of the Translations of the Meanings of the Noble Quran, and their translators (each named with its version in the app).
 - The live teacher: Google's Gemini Live API.
 
 The code is licensed under the [GNU AGPL-3.0](LICENSE). The Quran text, fonts and other third-party content keep
