@@ -216,11 +216,13 @@ export async function buildPlaylist(o: {
   // the whole surah's file for its first ayah and nothing for the others (review S3). The riwaya's first reciter with
   // timings reads it instead, and the teacher is told; with none, the translation plays alone.
   let reciter = o.reciter;
-  if (o.withArabic) {
+  let arabic = o.withArabic;
+  if (arabic) {
     const asked = reciterOf(m.key, o.reciter) ?? RECITERS[m.key][0];
     if (!asked.read && !asked.words) {
       const timed = RECITERS[m.key].find((x) => x.read || x.words);
       reciter = timed?.name;
+      arabic = !!timed;
       notes.push(timed ? `لا توقيت للآيات في تسجيل ${asked.name}، فالتلاوة مع الترجمة بصوت ${timed.name}.` : `لا توقيت للآيات في تسجيل ${asked.name}: تُشغَّل الترجمة وحدها.`);
     }
   }
@@ -228,11 +230,11 @@ export async function buildPlaylist(o: {
   const clips: Clip[] = [];
   let arabicFailed = false;
   const farshAt = new Set<number>();
-  const marks = o.withArabic && reciter ? marksOf(m.quran, s) : undefined;
+  const marks = arabic ? marksOf(m.quran, s) : undefined;
   for (let i = 0; i < ayat.length; ) {
     // the unit: this ayah, or with Arabic the ayat its recording clip holds
     let j = i;
-    if (o.withArabic && reciter) {
+    if (arabic) {
       const r = await ayahSpan(m.key, s, ayat[i].a, ayat[i].a, reciter, marks);
       if ('error' in r || r.end === Infinity) arabicFailed = true; // (a whole file is no ayah's clip)
       else {
