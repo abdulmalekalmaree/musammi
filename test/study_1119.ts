@@ -74,6 +74,7 @@ function page(open: [number, number], at: [number, number, number], mode: 'musha
   s.reopen = () => {};
   s.tracker = tracker(open, at);
   s.current = { s: at[0], a: at[1] };
+  s.lastCut = s.tracker.mark();
   const hear = (text: string) => s.handle({ serverContent: { inputTranscription: { text: text + ' ' } } });
   const cut = () => {
     s.stretchMark = { ...s.tracker.mark(), reached: s.tracker.reached };
@@ -344,6 +345,36 @@ function page(open: [number, number], at: [number, number, number], mode: 'musha
   m = t.mark();
   t.feed('قال أتمدونن بمال فما آتاهم الله خير ');
   check('«آتاهم» for «آتاني»: not as the mushaf has it', t.exact - m.exact < t.seen - m.seen, { seen: t.seen - m.seen, exact: t.exact - m.exact });
+}
+
+// ── 8. A «أعد» taken back, said again on a word more ──────────────────────────────────────────────────────────────
+// The 11-21 live run of his 21:47 audio: «أعد» at 61.1 s on «قال أتمدونن بمال فما آتاني» (read right), again at 62.5 s
+// on «الله خير», at 66.4 s on «ما», at 67.6 s on «بلال» («بل أنتم»). With the first taken back, the fourth played.
+{
+  const p = page([27, 32], [27, 37, 3]);
+  p.cut();
+  p.hear('قال أتمدونن بمال فما آتاني');
+  p.say('أعِد');
+  check('«أعد» on «قال أتمدونن بمال فما آتاني»: taken back', p.teacher.length === 0 && p.events.some((e) => e.startsWith('muted (breath)')), p.events);
+  p.cut();
+  p.hear('بلال');
+  p.say('أعِد');
+  check('…said again on one more word («بلال», which reads as «بمال» behind him): the same «أعد», not played', p.teacher.length === 0 && p.events.filter((e) => e.startsWith('muted')).at(-1)?.startsWith('muted (repeat)'), p.events);
+  // three words or more since: a new judgement
+  p.cut();
+  p.hear('إنا دمرناهم وقومهم أجمعين');
+  p.say('أعِد');
+  check('…on four new words that read nowhere near: played', p.teacher.length === 1, { teacher: p.teacher, ev: p.events.slice(-3) });
+  // …but a word that fits nowhere, heard right after a «أعد» taken back, may be what it was about: R2's live runs of
+  // 11-10 12:41 (ff1, 12.0 s and 14.4 s): 26:69 read right, «أعد» (the slip's words not written yet), then «بقلب سليم»
+  const q = page([26, 69], [26, 69, 0]);
+  q.cut();
+  q.hear('واتل عليهم نبأ إبراهيم');
+  q.say('أعِد');
+  q.cut();
+  q.hear('بقلب سليم');
+  q.say('أعِد');
+  check('26:69 right, «أعد» taken back, then «بقلب سليم» (37:84 for 26:70): the second «أعد» played', q.teacher.length === 1 && q.events.some((e) => e.startsWith('muted (followed)')), { teacher: q.teacher, ev: q.events });
 }
 
 console.log(fails ? `${fails} failing` : 'all ok');

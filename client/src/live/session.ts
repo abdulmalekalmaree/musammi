@@ -317,6 +317,12 @@ const VOICE_GAIN = 0.8;
 const SOFT_GAIN = 0.45; // «أعِد»، «أحسنت»: a quiet word over the recitation
 const WORD_GAIN = 0.6; // the recorded correction word (client/public/voice/)
 const REPEAT_MS = 30000; // the same remark again within this, with nothing new heard: not played (user 2026-11-06)
+// A «أعد» the guards took back (the stretch read right), said again a moment later on a word or two more: the same
+// «أعد», not a new one. Only a played one counted for the repeat guard, so taking the first back let the second
+// through (the 11-21 live run of his 11-19 21:47 audio: «أعد» at 61.1 s on «…فما آتاني» read right, again at 62.5,
+// 66.4 and 67.6 s on «الله خير», «ما», «بلال»).
+const VOUCHED_MS = 8000;
+const VOUCHED = /^(breath|followed|short|corrected|same breath|repeat|second ear)/;
 const AFTER_CLIP_MS = 4000; // after the recorded fath the model may still whisper it: not played
 const ASKED_MS = 12000; // a tool's answer or an app note may be answered a generation later: a remark this soon after one is not «on nothing»
 // The correction word is a recording played by the client, not the model's voice: always the same calm word, and the
@@ -557,6 +563,8 @@ export class RecitationSession {
   private openedAt = 0; // when the last opening (isti'adha / basmala, or a part of it) was heard
   private lastInviteAt = 0; // when an invitation to start last played
   private mutedWhy = '';
+  // the last «أعد» taken back by a guard that read the stretch right (VOUCHED): when, and the tracker then
+  private vouched: { at: number; m: ReturnType<PositionTracker['mark']>; of: Ayah[] } | null = null;
   private recitedLast = false; // his last finished stretch read at the tracker's place (not talk)
   private talkedLast = false; // his last finished stretch had a word of talk and hardly read at his place
   private wordPlayed: Word | '' = ''; // this turn's reply is the recorded word: the model's audio is dropped
@@ -1616,6 +1624,10 @@ export class RecitationSession {
     // the same remark again, with hardly anything new heard
     const recent = Date.now() - this.lastSaid.at < REPEAT_MS;
     if (recent && redo && this.lastSaid.word === redo && this.heardWords < 3) return 'repeat'; // 2 words tell nothing either (00:34 213 s «كائن لا», 15:52 313 s «شر مكانا»: both false)
+    // (…nor one the guards just took back, said again on a word or two that read at his place: a word that fits nowhere
+    // since then may be the mistake itself, heard a moment after the «أعد» it brought: R2's runs of 11-10 12:41, his slip
+    // «إذ جاء | ربه بقلب سليم», the first «أعد» taken back on the words before it and the second, 2.4 s on, the real one)
+    if (redo && this.vouched && Date.now() - this.vouched.at < VOUCHED_MS && this.heardWords < 3 && this.vouched.of === this.tracker.ayat && !this.tracker.unfollowedSince(this.vouched.m)) return 'repeat';
     if (recent && !redo && norm === this.lastSaid.text && this.heardWords < 3) return 'repeat';
     if (!redo && isInvite(norm) && Date.now() - this.lastInviteAt < INVITE_MS) return 'invite again'; // (voice() notes the time)
     // ...nor an invitation in answer to a mere «طيب» / «نعم» / «خلاص»: he asked for nothing and is about to go on
@@ -2365,6 +2377,7 @@ export class RecitationSession {
         this.ev.onEvent(`unheard voice ${(this.voiceSinceGen / 1000).toFixed(1)}s before the reply`);
         this.ev.onYou(UNWRITTEN, true);
       }
+      if (this.muted && redo && VOUCHED.test(this.mutedWhy)) this.vouched = { at: Date.now(), m: this.tracker.mark(), of: this.tracker.ayat };
       if (this.muted) this.ev.onEvent(`muted${this.mutedWhy ? ' (' + this.mutedWhy + ')' : ''}: ` + said);
       else if (this.wordPlayed) this.teacherSaid(WORDS[this.wordPlayed].text); // the word alone: what was played
       else if (said) this.teacherSaid(said);
