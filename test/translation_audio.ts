@@ -108,6 +108,8 @@ const en = sourceFor(man, 'en')!;
   const fh = f.clips.map((c) => `${c.hafs!.a}@${c.ayah.a}`).join(' ');
   check('al-Fatiha: Hafs 2–7 once each; Hafs 7, shared by Warsh 6 and 7, after Warsh 7', fh === '2@1 3@2 4@3 5@4 6@5 7@7', fh);
   const one = await buildPlaylist({ mushaf, ayat: ayatOf(1, 6, 6), src: en, withArabic: false });
+  const lab = f.clips.find((c) => c.ayah.a === 3)!.label;
+  check('a Warsh ayah with farsh words (1:3 مَلِكِ) says its translation is on Hafs\'s reading, the others do not', lab.includes('على قراءة حفص') && !f.clips.find((c) => c.ayah.a === 2)!.label.includes('حفص') && f.notes.some((x) => x.includes('الآية 3')), [lab, f.notes]);
   check('…and Warsh 1:6 alone still plays Hafs 1:7 (nothing after it in the range)', one.clips.map((c) => c.hafs!.a).join() === '7');
   // every surah, whole: each Hafs ayah once, in order (Hafs 1:1 is no Warsh ayah)
   const bad: string[] = [];
@@ -173,6 +175,9 @@ const en = sourceFor(man, 'en')!;
   const r6 = await translationTool(host(), { surah: 2, ayah: 1, language: 'en' });
   check('Warsh 2:1 plays Hafs 2:1–2 and the teacher is told the Hafs count', played[1]?.length === 2 && !!r6.result?.includes('بعدّ حفص') && r6.result.includes('1–2'), r6.result);
   const r7 = await translationTool(host(), { surah: 67, to_ayah: 31, language: 'en', with_arabic: true });
+  await translationTool(host({ said: 'اقرأ لي معاني سورة الإخلاص بالإنجليزية، الآية ثم ترجمتها' }), { surah: 112, to_ayah: 4, language: 'en' });
+  await translationTool(host({ said: 'اقرأ لي معاني سورة الإخلاص بالإنجليزية' }), { surah: 112, to_ayah: 4, language: 'en' });
+  check('«الآية ثم ترجمتها» in his words brings the Arabic even when the model leaves with_arabic out (live 11-21); not without them', played[3]?.some((c) => c.kind === 'ar') && !played[4]?.some((c) => c.kind === 'ar'));
   check('«معاني سورة الملك مع التلاوة»: the whole surah, Arabic then translation', played[2]?.filter((c) => c.kind === 'tr').length === 30 && played[2].filter((c) => c.kind === 'ar').length >= 28 && !!r7.result?.includes('ثم ترجمتها'), r7.result);
 }
 

@@ -11,7 +11,7 @@
 import type { Ayah, SurahInfo } from './reference';
 import type { RiwayaKey } from './riwayat';
 import { ayahSpan, marksOf } from './audio';
-import { hafsAyat, hafsMapLoaded, loadHafsMap, registerRiwaya } from '../translations/hafs';
+import { hafsAyat, hafsMapLoaded, isFarsh, loadHafsMap, registerRiwaya } from '../translations/hafs';
 
 export interface TrSource {
   id: string; // e.g. 'fr.leclerc'
@@ -215,6 +215,7 @@ export async function buildPlaylist(o: {
   const done = new Set<string>();
   const clips: Clip[] = [];
   let arabicFailed = false;
+  const farshAt = new Set<number>();
   const marks = o.withArabic ? marksOf(m.quran, s) : undefined;
   for (let i = 0; i < ayat.length; ) {
     // the unit: this ayah, or with Arabic the ayat its recording clip holds
@@ -235,10 +236,14 @@ export async function buildPlaylist(o: {
         if (done.has(h) || next.includes(h)) continue; // shown once, after the last ayah of the range that shares it
         done.add(h);
         const [hs, ha] = h.split(':').map(Number);
-        clips.push({ url: trackUrl(src, hs, ha), start: 0, end: Infinity, cors: src.cors, kind: 'tr', ayah: ayat[k], hafs: { s: hs, a: ha }, label: `سورة ${nameOf(s)} ${ayat[k].a} · ${lang}` });
+        // an ayah with farsh words: its translation was made on Hafs's reading (the 11-01 decision: say so, touch nothing)
+        const farsh = m.key !== 'hafs' && isFarsh(m.key, ayat[k].id);
+        if (farsh) farshAt.add(ayat[k].a);
+        clips.push({ url: trackUrl(src, hs, ha), start: 0, end: Infinity, cors: src.cors, kind: 'tr', ayah: ayat[k], hafs: { s: hs, a: ha }, label: `سورة ${nameOf(s)} ${ayat[k].a} · ${lang}${farsh ? ' · على قراءة حفص' : ''}` });
       }
     i = j + 1;
   }
+  if (farshAt.size) notes.push(`في ${farshAt.size > 1 ? 'الآيات' : 'الآية'} ${[...farshAt].join('، ')} كلمات يقرؤها ${m.key === 'warsh' ? 'ورش' : 'الراوي'} على غير قراءة حفص، والترجمة على قراءة حفص.`);
   if (arabicFailed) notes.push('لم يوجد تسجيل التلاوة لبعض الآيات: تُشغَّل ترجمتها وحدها.');
   return { clips, notes };
 }
@@ -249,12 +254,14 @@ export interface TranslationHost {
   praying: boolean;
   current?: { s: number; a: number } | null;
   reciter?: string; // his default reciter
+  said?: string; // his words of the request, as transcribed
   play: (clips: Clip[]) => void; // the session's playback (playClips)
   onEvent?: (what: string) => void;
   base?: string;
 }
 
 const truthy = (v: unknown) => v === true || String(v) === 'true';
+const WITH_ARABIC = /ثم (ترجمت|معنا)|مع (التلاوه|القراءه|العربيه|التلاوة)|بالعربيه (ثم|و)|التلاوه (و|ثم) الترجمه|with (the )?arabic/;
 
 /** play_translation: { surah, ayah, to_ayah?, language, with_arabic?, reader? }, in the riwaya's count. */
 export async function translationTool(h: TranslationHost, args: Record<string, unknown>): Promise<{ result?: string; error?: string }> {
@@ -280,7 +287,8 @@ export async function translationTool(h: TranslationHost, args: Record<string, u
   const to = Math.min(Math.max(from, Number(args.to_ayah) || from), info.ayah_count);
   const ayat = m.quran.filter((x) => x.s === s && x.a >= from && x.a <= to);
   if (!ayat.length) return { error: 'لا توجد هذه الآية في مصحف الرواية' };
-  const withArabic = truthy(args.with_arabic);
+  // the Arabic too when his words ask for it, whatever the model passed (live 11-21: «الآية ثم ترجمتها» came without it)
+  const withArabic = truthy(args.with_arabic) || WITH_ARABIC.test(bare(h.said ?? ''));
   const { clips, notes } = await buildPlaylist({ mushaf: m, ayat, src, withArabic, reciter: h.reciter, base: h.base });
   if (!clips.some((c) => c.kind === 'tr')) return { error: 'لم يُبنَ شيء يُشغَّل' };
   h.play(clips);
