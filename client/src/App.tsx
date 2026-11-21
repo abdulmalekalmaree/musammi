@@ -16,6 +16,7 @@ import { BUILD, reloadIfStale } from './update';
 import { firstAyahOn, loadLayout, pageIndex, pageWords, wordKey, type MushafLayout } from './mushaf/layout';
 import type { HafsMark, MushafMarks } from './mushaf/MushafView';
 import type { CompactAyah } from './services/quranData';
+import { TranslationLine, TranslationRoot, followForTranslation, openTranslation } from './translations'; // T: translations (see its index.ts)
 
 // m: the stretch as printed in the mushaf (read right): shown instead of the transcript, which is still saved
 // gone: taken off the screen, still saved
@@ -591,6 +592,7 @@ export const App: React.FC = () => {
 
   /** The recitation or a recording moved on: the page follows. */
   function follow(at: WordAt) {
+    followForTranslation(at, riwayaRef.current); // T: the line under what he recites
     const p = now.current.pageOf?.get(keyOf(at));
     if (p) setPage(p);
   }
@@ -834,6 +836,8 @@ export const App: React.FC = () => {
   if (mushafMode) {
     const marks: MushafMarks = { on: written, fresh, missed, miss, play: playWord, hafs: hafsWords };
     return (
+      <>
+      <TranslationRoot riwaya="warsh" />
       <MushafScreen
         layout={layout}
         book={book}
@@ -884,6 +888,7 @@ export const App: React.FC = () => {
         renderHistory={(onClose) => <History items={history} onClose={onClose} />}
         renderTalk={(onClose) => <Talk lines={lines} position={position} onClose={onClose} />}
       />
+      </>
     );
   }
 
@@ -935,6 +940,7 @@ export const App: React.FC = () => {
             <span className="quran">{card.text}</span>
           </button>
         )}
+        {card?.id && <button className="link" onClick={() => openTranslation(card.id!)}>الترجمة</button>}
 
         {lines.length > 0 && hideText ? (
           <p className="faint hidden-note">الكتابة مخفية في هذه الجلسة</p>
@@ -954,6 +960,7 @@ export const App: React.FC = () => {
               <p>قل ما ستقرأ ثم اقرأ، واسأل شيخك عن الخطأ أو المعنى أو القراءات، أو قل «اختبرني».</p>
               <p className="faint">وللصلاة: اضغط ثم كبّر واقرأ؛ يعرف شيخك أنك تصلّي ويفتح عليك إذا نسيت. اترك الشاشة مفتوحة، فهي تُظلم وحدها.</p>
               <p className="faint">وصفحة المصحف بدل هذه الشاشة: قل «افتح المصحف» أو اضغط زرّ المصحف أعلاه.</p>
+              <button className="link" onClick={() => openTranslation(1)}>ترجمة المعاني بلغات أخرى</button>
               {history.length > 0 && (
                 <button className="link" onClick={() => setShowHistory(true)}>الجلسات السابقة ({history.length})</button>
               )}
@@ -962,7 +969,9 @@ export const App: React.FC = () => {
             </div>
           )
         )}
+        {active && !hideText && <TranslationLine riwaya={riwaya} praying={praying} />}
       </main>
+      <TranslationRoot riwaya={riwaya} />
 
       {active && (
         <footer className="bottom">

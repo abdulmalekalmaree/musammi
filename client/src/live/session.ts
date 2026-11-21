@@ -24,6 +24,7 @@ import { DEFAULT_PAUSES, PauseSegmenter } from './pauses';
 import { joinLetters, readRunAfter, type ReadRun, type FarshHeard, formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, sim, skeletonAr, skeletonLatin, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
 import { normalizeTranscript } from '../utils/arabic';
 import { libraryNote, riwayaBrief } from './prompt';
+import { translationTool, foreignReply } from '../translations/tool'; // the translation tool (client/src/translations/)
 import { marksOf, namesAnEnd, phraseSpan, printedWords, recitationSpan, reciterOf, RECITERS, recitersText, surahWords, type AyahWords, type Span } from './audio';
 import { FathPlayer } from './fath';
 import { riwayaOf, type RiwayaKey } from './riwayat';
@@ -54,6 +55,7 @@ export type VoiceLink = 'quiet' | 'sending' | 'stalled' | 'unheard';
 export interface ShownCard {
   title: string;
   text: string; // Warsh text
+  id?: number; // the ayah's id (show_ayah): its translation opens from the card
 }
 
 /** A word of his line as the mushaf writes it: followed (matched) or not (a doubt: not heard, or not transcribed). */
@@ -1571,8 +1573,9 @@ export class RecitationSession {
     // in ~350 runs, 3 played, each the mushaf's next words: an unasked fath); never meant to be heard
     if (this.teacher.includes('🧠')) return 'thinking';
     // ...and its plan in English, spoken while he recites («The user stopped at "ويقيمون". I will remain silen…»)
-    const latin = this.teacher.match(/[A-Za-z]/g)?.length ?? 0;
-    if (latin > (this.teacher.match(/[ء-ي]/g)?.length ?? 0) && (this.recitingNow() || this.lesson?.waiting)) return 'narration';
+    // (not a translation he asked for, read from the tool's text; one he asked for without the tool: muted, translations/tool.ts)
+    const foreign = foreignReply(this.teacher, !!(this.recitingNow() || this.lesson?.waiting), this.you || this.lastAsked);
+    if (foreign) return foreign;
     // the recorded mushaf plays: the teacher is not heard over it, and its remark (often the tool's «اسكت حتى ينتهي» turned
     // into «إلى أن ينتهي القارئ من التلاوة», requests test 11-09) is not written either
     if (this.mushafAudio) return 'recording';
@@ -3049,7 +3052,7 @@ export class RecitationSession {
             response = { result: 'فُتحت صفحتها وظهرت الكتابة على الشاشة.' };
           } else if (ayah) {
             const name = m.surahs.find((x) => x.no === ayah.s)?.name_ar ?? '';
-            this.ev.onCard({ title: `سورة ${name} · الآية ${ayah.a}`, text: ayah.t });
+            this.ev.onCard({ title: `سورة ${name} · الآية ${ayah.a}`, text: ayah.t, id: ayah.id });
           }
         } else if (c.name === 'exam_question') {
           const q = await this.deps.nextExamQuestion({ surah: args.surah, juz: args.juz });
@@ -3134,6 +3137,8 @@ export class RecitationSession {
           }
         } else if (c.name === 'set_option') {
           response = await this.setOption(String(args.name), String(args.value ?? ''), args.save === true || String(args.save) === 'true');
+        } else if (c.name === 'translation') {
+          response = await translationTool(args, { riwaya: m.key, toHafs: m.toHafs, diffs: m.diffs, surahs: m.surahs, current: this.current, praying: this.praying, said: this.you || (Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : '') });
         } else if (c.name === 'past_sessions') {
           response = { result: this.deps.pastSessions() || 'لا توجد جلسات سابقة على هذا الجهاز.' };
         }
