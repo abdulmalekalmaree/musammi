@@ -540,5 +540,17 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   check('the note when the screen switches to the page mid-session says so', note.sent.some((x) => x.includes('في الصلاة لا تقل غير «سبحان الله» على الخطأ')) && !note.sent.some((x) => x.includes('غير «أعِد»')), note.sent.map((x) => x.slice(0, 60)));
 }
 
+// ── 13. «شغّل ما قرأت» with nothing read ─────────────────────────────────────────────────────────────────────────
+// 11-19 21:07:24: «شغّل» at 2 s of a session on page 440 → play_recitation {last_read: true} → Fatir from its first ayah.
+{
+  const p = page([35, 46], [35, 46, 0]);
+  p.s.outCtx = {}; // (a session that could play)
+  p.cut();
+  p.hear('شغّل');
+  await p.tool('play_recitation', { last_read: true });
+  const answer = p.sent.at(-1) ?? '';
+  check('play_recitation last_read with nothing read: not played, the teacher is told why', answer.includes('لم يقرأ القارئ شيئاً بعد') && p.events.includes('play_recitation last_read: nothing read yet, not played') && !p.events.some((e) => e.startsWith('mushaf ')), { answer: answer.slice(0, 200), ev: p.events });
+}
+
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);

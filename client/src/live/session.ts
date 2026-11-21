@@ -3352,7 +3352,13 @@ export class RecitationSession {
           const counted = !!part || fit.fixed.some((f) => f.startsWith('ayat'));
           const talqin = !run && (!!want.talqin || args.talqin === true || String(args.talqin) === 'true');
           // from_words: found by the client (audio.ts)
-          const r = twin?.error
+          // «what he just read», and he has read nothing yet: nothing to play. Without this the call fell through to the
+          // surah on the screen from its first ayah (2026-11-19 21:07: «شغّل» at 2 s on page 440 played Fatir 1)
+          const nothingRead = !run && (args.last_read === true || String(args.last_read) === 'true') && !args.surah && !args.from_ayah && !String(args.from_words ?? '').trim() && !onPage.length && !part;
+          if (nothingRead) this.ev.onEvent('play_recitation last_read: nothing read yet, not played');
+          const r = nothingRead
+            ? { error: 'لم يقرأ القارئ شيئاً بعد في هذه الجلسة، فلا شيء يُعاد سماعه. قل له ذلك في جملة قصيرة، وإن أراد سماع موضع فليسمّه.' }
+            : twin?.error
             ? { error: twin.error }
             : run
             ? await recitationSpan(m, { reciter: args.reciter || this.prefReciter || undefined, surah: run.s, from_ayah: run.from, to_ayah: run.to }, run.s)
