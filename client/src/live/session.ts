@@ -1301,8 +1301,9 @@ export class RecitationSession {
         slow = false;
         return true;
       };
-      let tried = began;
+      let slept = false; // the try before ran past its own limit (CONNECT_MS): the page slept inside it
       for (;;) {
+        const napAt = Date.now();
         if (wait) await this.nap(wait);
         if (this.stopped || this.ready) return; // (ready: another attempt brought it up; none is known to)
         // The page slept through its tries (a phone's frozen page: no timer runs) for longer than a hidden page is given
@@ -1310,12 +1311,16 @@ export class RecitationSession {
         // the mic open again unasked (2026-11-20 21:33: lost at 52 s on 3G, hidden at 82 s, frozen at 122 s; shown again
         // 3 h 6 min later, it reconnected into a new context and listened, his voice of the outage's first seconds
         // counting as recitation for the idle rule).
+        // Measured on the nap and on the try, each against its own length. Measured from before the try to after the
+        // nap, a try that ran to its own timeout on a bad network was a «sleep» by itself (15 s and the timers' few
+        // milliseconds), and a session awake past the ten minutes ended on it: hidden 9.5 min in a pocket, taken out,
+        // and the first slow try on 3G was the last (the second review of 11-21, S5).
         const since = Date.now() - began;
-        if (Date.now() - tried > wait + SLEPT_MS && since >= HIDDEN_MAX_MS) return end(LOST_MSG(since), `after ${Math.round(since / 1000)}s, ${tries} tries, the page asleep past the limit`);
+        if ((slept || Date.now() - napAt > wait + SLEPT_MS) && since >= HIDDEN_MAX_MS) return end(LOST_MSG(since), `after ${Math.round(since / 1000)}s, ${tries} tries, the page asleep past the limit`);
         anew();
         i++;
         tries++;
-        tried = Date.now();
+        const triedAt = Date.now();
         const handle = this.resumeHandle;
         const hid = pageHidden();
         try {
@@ -1345,6 +1350,7 @@ export class RecitationSession {
             this.ev.onEvent('resumption refused: new context');
           }
         }
+        slept = Date.now() - triedAt > CONNECT_MS + SLEPT_MS;
         if (this.stopped) return;
         lost(); // (its timer may be late on a hidden page)
         if (anew()) {
