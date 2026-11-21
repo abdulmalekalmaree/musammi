@@ -720,8 +720,9 @@ export const App: React.FC = () => {
     // in that language, or none chosen: the written translation opens, where he picks one
     // (mushaf/idleAudio.ts: the language, the mushaf in hand, the session's playback or the page's; why it does not
     // play goes to the page's toast, review S6)
+    // (with a session, no stopMushaf(true) first: in a lesson that is «he heard enough», review N1; playClips stops
+    // what plays itself)
     onTranslationAudio: async (id) => {
-      if (session.current) stopPlaying();
       return menuTranslationAudio({
         ayahId: id,
         riwaya: 'warsh',

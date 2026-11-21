@@ -3372,7 +3372,7 @@ export class RecitationSession {
   /** `more`: clips that follow on the same element, one stop listener and one «playing» state for all (the recorded
    *  translation, translationAudio.ts); `cors` false: a host that sends no CORS header plays as a plain element, not
    *  through Web Audio (it would be silent there). */
-  private playMushaf(url: string, start: number, end: number, label: string, listen: boolean, ayat: Ayah[] = [], reciter = '', times = 1, more: Clip[] = [], cors = true) {
+  private playMushaf(url: string, start: number, end: number, label: string, listen: boolean, ayat: Ayah[] = [], reciter = '', times = 1, more: Clip[] = [], cors = true, list = false) {
     this.stopMushaf();
     const ctx = this.outCtx;
     if (!ctx) return;
@@ -3435,7 +3435,8 @@ export class RecitationSession {
         return;
       }
       this.stopMushaf();
-      if (why === 'end') this.playedOut();
+      // (a translation's playlist is no lesson step: its end hands him nothing to repeat, review N1)
+      if (why === 'end' && !list) this.playedOut();
     };
     const nearEnd = () => {
       if (this.mushafAudio !== el || gap || end === Infinity) return;
@@ -3469,7 +3470,7 @@ export class RecitationSession {
     const [c, ...rest] = clips;
     if (!c || this.praying || this.stopped) return false;
     const listen = !holdsStopWord(clips.map((x) => x.ayah));
-    this.playMushaf(c.url, c.start, c.end, c.label, listen, [c.ayah], c.reciter ?? '', 1, rest, clips.every((x) => x.cors));
+    this.playMushaf(c.url, c.start, c.end, c.label, listen, [c.ayah], c.reciter ?? '', 1, rest, clips.every((x) => x.cors), true);
     return true;
   }
 

@@ -497,5 +497,23 @@ const html = (el: React.ReactElement) => renderToStaticMarkup(el);
   check('S9 in a session, his request just before (lastAsked) counts as his words: one ayah', el.srcs.length === 1 && !events.some((e) => / 67:1–4/.test(e)), el.srcs);
 }
 
+// ── N1. a translation during a lesson step: neither its start nor its end is «he heard the step» ──
+{
+  const S = newSession();
+  S.lesson = { s: 67, size: 1, end: 30, from: 1, to: 1, times: 1, waiting: false, hitsFrom: 0, redoAt: 0, redoPos: 0, heard: '' };
+  events.length = 0;
+  const clips = (await buildPlaylist({ mushaf, ayat: ayatOf(67, 2, 2), src: sourceFor(man, 'en')!, withArabic: false })).clips;
+  S.playClips(clips);
+  const t0 = Date.now();
+  while (S.mushafAudio && Date.now() - t0 < 3000) await sleep(20);
+  await sleep(50);
+  clearTimeout(S.lesson?.timer);
+  clearTimeout(S.idleTimer);
+  check('N1 a translation played to its end in a lesson does not hand him the step to repeat', !S.mushafAudio && !events.some((e) => e.startsWith('lesson: his turn')) && S.lesson?.waiting === false, events.filter((e) => e.startsWith('lesson')));
+  const app = readFileSync('client/src/App.tsx', 'utf8');
+  const body = app.slice(app.indexOf('onTranslationAudio: async'), app.indexOf('onTranslationAudio: async') + 400);
+  check('N1 App: the menu\'s translation in a session stops nothing «by him» first (no stopMushaf(true))', !/stopPlaying\(\)/.test(body), body.slice(0, 120));
+}
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);
