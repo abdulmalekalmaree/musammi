@@ -10,7 +10,7 @@ import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { hafsAyat, hafsGroups, hafsRef, hafsId, registerRiwaya, riwayaAyatOf, ayahIdOf, isFarsh, HAFS_TOTAL } from '../client/src/translations/hafs.ts';
-import { findTranslation, loadCatalog, loadNotes, loadTranslation, setFetcher, type Catalog } from '../client/src/translations/catalog.ts';
+import { findTranslation, guessTranslation, loadCatalog, loadNotes, loadTranslation, setFetcher, type Catalog } from '../client/src/translations/catalog.ts';
 import { translationOf, translationOfAyat, voiceText } from '../client/src/translations/loader.ts';
 import { foreignReply, MAX_AYAT, translationTool, type ToolContext } from '../client/src/translations/tool.ts';
 import { trState, followForTranslation, resetRecited, closeTranslation, setTranslationLang } from '../client/src/translations/store.ts';
@@ -133,6 +133,7 @@ const names: [string, string | null][] = [
   ['wo', null], ['Wolof', null], ['الأمازيغية', null], ['tamazight', null], ['Hebrew', null], ['العبرية', null], ['xx', null], ['', null],
 ];
 const wrong = names.filter(([x, want]) => name(x) !== want).map(([x, want]) => `${x}→${name(x)} (want ${want})`);
+check('the device language guess: fr-FR → French, ar then ur → Urdu, ar alone → none', guessTranslation(cat, ['fr-FR'])?.lang === 'fr' && guessTranslation(cat, ['ar-MA', 'ur'])?.lang === 'ur' && guessTranslation(cat, ['ar']) === null);
 check(`${names.length} language names`, !wrong.length, wrong.join('; '));
 
 // ---- 6. the tool ----
