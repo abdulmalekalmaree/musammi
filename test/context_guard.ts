@@ -250,14 +250,19 @@ const tick = (ms: number) => (now += ms);
   try {
     hear('في أي آية بقيت آخر مرة؟ ');
     s.finishYou();
+    s.closing = true; // (his stretch was cut: the mic's turn is closed until the reply ends)
     tick(900);
     reply('بقيت في سورة البقرة، الآية خمس وعشرين.');
     check('an answer before past_sessions is muted (no data)', teacher.length === 0 && muted().includes('no data: past_sessions'), { muted: muted(), ev: events.filter((e) => e.startsWith('asks')) });
     const note = sent.map(textOf).find((x: string) => /سجلّها على هذا الجهاز/.test(x)) ?? '';
     check('…the app sends the past sessions to answer from', /سورة الملك، من الآية 1 إلى الآية 12/.test(note), note.slice(0, 80));
+    // (the note is a turn of its own: a new activity opened behind it would take its answer away, 11-21 live)
+    const opened = () => sent.filter((x: any) => x.realtimeInput?.activityStart).length;
+    check('…and keeps the mic\'s turn closed for its answer', opened() === 0, opened());
     tick(1200);
     reply('بقيت في سورة الملك عند الآية الثانية عشرة.');
     check('…the answer from it plays', teacher.length === 1, teacher);
+    check('…and the mic\'s turn opens again when that answer ends', opened() === 1, opened());
   } finally {
     Date.now = realNow;
   }

@@ -371,6 +371,7 @@ const DATA_ASKS: { rx: RegExp; tool: 'past_sessions' | 'session_review' }[] = [
   { rx: /(^| )(راجع الجلسه|ما (هي )?اخطائي|اين وصلنا|فين وصلنا)( |$)/, tool: 'session_review' },
 ];
 const DATA_ASK_MS = 15000;
+const NOTE_TURN_MS = 8000; // the mic's turn stays closed this long at most for the answer to a data note
 // a reply that says a setting was changed, after the tool refused it (11-09 22:51: «تم الانتقال إلى شاشة الكلام», nothing changed)
 const SAYS_DONE = /^(حسنا |طيب |تمام )?(تم|تمت|صار|صارت|عادت|عاد|انتقلت|انتقلنا|اخفيت|اظهرت|فتحت|غيرت|ضبطت|حولت)( |$)/;
 const DUP_TOOL_MS = 30000; // the same call again with nothing said since: not run again
@@ -2505,7 +2506,7 @@ export class RecitationSession {
       if (this.muted) this.ev.onEvent(`muted${this.mutedWhy ? ' (' + this.mutedWhy + ')' : ''}: ` + said);
       else if (this.wordPlayed) this.teacherSaid(WORDS[this.wordPlayed].text); // the word alone: what was played
       else if (said) this.teacherSaid(said);
-      this.answeredAsk(said);
+      const noted = this.answeredAsk(said);
       if (!this.muted && said) this.lastSaid = { text: normalizeTranscript(said), at: Date.now(), word: redo };
       this.markJudged(); // a silent generation accepted the stretch: what he asks to hear next is after it
       // a «أعد» (played or muted) answered the stretches so far: a later one is about what comes after (a silent
@@ -2540,6 +2541,16 @@ export class RecitationSession {
       this.pending = [];
       const spoke = this.genHadAudio;
       this.genHadAudio = false;
+      if (noted) {
+        // The app's data note is a turn of its own, which the model answers now (N4, 11-10): the mic's turn stays closed
+        // until that answer ends (its generation's end reopens it, or NOTE_TURN_MS). Opened at once, as it was, the new
+        // activity took the note's turn with it: the answer came only after his next stretch, if at all (11-21 live,
+        // «كم عدد آيات سورة الملك؟»: the note sent at 12.9 s, nothing said in the 35 s of silence after it).
+        clearTimeout(this.idleTimer);
+        clearTimeout(this.hardTimer);
+        this.hardTimer = setTimeout(() => this.reopen(), NOTE_TURN_MS);
+        return;
+      }
       if (unheardFath) {
         this.ev.onEvent('fath asked: his word was not written, the teacher began the words');
         this.lapseSent = false;
@@ -3074,7 +3085,7 @@ export class RecitationSession {
    *  answer to them (11-09 22:51: «تم الانتقال…» answered set_option, then «كيف يمكنني مساعدتك الآن؟» 7 s later on nothing
    *  played as «asked»). A question the app holds the data for, muted because the model answered it from memory, gets the
    *  data now: the model answers that note. */
-  private answeredAsk(said: string) {
+  private answeredAsk(said: string): boolean {
     const at = this.genAt;
     this.genAt = 0;
     if (said && !this.muted && at) {
@@ -3087,7 +3098,9 @@ export class RecitationSession {
     if (ask && !ask.called && this.muted && this.mutedWhy.startsWith('no data')) {
       this.dataAsk = null;
       this.sendAskData(ask.tool, ask.s);
+      return true;
     }
+    return false;
   }
 
   private sendAskData(tool: DataTool, s?: number) {
