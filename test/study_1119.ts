@@ -34,25 +34,40 @@ function tracker(open: [number, number], at?: [number, number, number]) {
   return t;
 }
 
-/** The session as a reply comes: the tracker opened at `open`, placed at (s, a, w), the stretch before fed and cut, then
- *  the stretch heard; the teacher says `said`. */
+/** The session as a reply comes: the tracker opened at `open`, placed at (s, a, w); the stretch before cut and its
+ *  words heard, then the stretch itself cut and heard; the teacher says `said`. Each cut is the session's own (onMic):
+ *  the marks whole (with the trail, which the tolerance rules count by), the tracker told (cut(): the next word heard
+ *  opens a stretch), the cut kept. Until the second review of 11-21 this helper built `stretchMark` without `trail`
+ *  and never cut, so the salat guard and the rules for a stretch's first and last word were tested on other semantics
+ *  than the session's (review R2, S4). The words come in through the session, as Google's transcript does. */
 function reply(said: string, stretch: string, opts: { open: [number, number]; at?: [number, number, number]; before?: string; praying?: boolean; mode?: 'mushaf' }) {
   const events: string[] = [], teacher: string[] = [];
   const ev: any = new Proxy({}, { get: (_t, k) => (k === 'onEvent' ? (e: string) => events.push(e) : k === 'onTeacher' ? (t: string) => teacher.push(t) : () => {}) });
   const s: any = new RecitationSession({ mushaf: { key: 'warsh', quran, surahs: [], diffs }, mode: opts.mode } as any, ev);
   s.ws = { readyState: 1, send: () => {} };
   s.ready = true;
-  s.heardWords = 4;
   s.everFollowed = true;
   s.praying = !!opts.praying;
   s.startTurnAudio = () => {};
   s.reopen = () => {};
   const t = tracker(opts.open, opts.at);
   s.tracker = t;
-  if (opts.before) t.feed(opts.before + ' ');
-  s.stretchFrom = t.mark();
-  s.stretchMark = { reached: t.reached, matched: t.matched, seen: t.seen, exact: t.exact };
-  t.feed(stretch + ' ');
+  s.lastCut = t.mark();
+  const cut = () => {
+    s.stretchMark = { ...t.mark(), reached: t.reached };
+    s.stretchFrom = s.lastCut;
+    s.lastCut = t.mark();
+    t.cut();
+    s.cuts = [...s.cuts.slice(-9), { m: s.lastCut, at: Date.now(), began: Date.now(), of: t.ayat, said: '' }];
+  };
+  const hear = (text: string) => s.handle({ serverContent: { inputTranscription: { text: text + ' ' } } });
+  if (opts.before) {
+    cut();
+    hear(opts.before);
+  }
+  cut();
+  hear(stretch);
+  s.heardWords = Math.max(s.heardWords, 4); // (the «nothing heard» and «repeat» rules are not what these cases test)
   s.handle({ serverContent: { outputTranscription: { text: said } } });
   s.handle({ serverContent: { generationComplete: true } });
   return { played: teacher.length > 0, muted: events.find((e) => e.startsWith('muted')) ?? '', teacher };
