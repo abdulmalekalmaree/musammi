@@ -98,7 +98,8 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
     return p ? `${p.ayah.s}:${p.ayah.a}:${p.word}` : '';
   };
   const idOf = (su: number, a: number) => ayah(su, a).id;
-  return { s, events, teacher, sent, places, expected, misses, written, hear, cut, say, pos, idOf };
+  const tool = (name: string, args: Record<string, unknown>) => s.onTools([{ id: 't' + sent.length, name, args }]);
+  return { s, events, teacher, sent, places, expected, misses, written, hear, cut, say, pos, idOf, tool };
 }
 
 // ── 1. The vocative «يا», one word with the word it calls ─────────────────────────────────────────────────────────
@@ -445,6 +446,50 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   const at = t.position();
   t.feed('فاتقوا الله ');
   check('26:110 «فاتقوا الله» after a «أعد» that sent him back to 26:108 «فاتقوا الله»: followed where he is', t.position()?.ayah.a === 110 && t.position()?.word === 2, { before: at && `${at.ayah.a}:${at.word}`, after: `${t.position()?.ayah.a}:${t.position()?.word}` });
+}
+
+// ── 11. On the page: a place asked for is shown at once; another surah asked for in two words is asked about ─────
+// 11-19 21:07 (and 21:08:59, 24 s; asked four times in all): «خذني إلى سورة الشعراء عند قصة نوح» → open_mushaf 26:105
+// announced, «تفضّل، أنا معك», and the page stayed on 434. 21:37: a friend's «So you want a book now?» was written
+// «سورة يونس», the teacher opened Yunus (announced), his place at 27:27 was gone and the next session began in Yunus.
+{
+  const p = page([34, 49], [34, 49, 0]);
+  p.cut();
+  p.hear('خذني إلى سورة الشعراء عند قصة نوح');
+  await p.tool('open_mushaf', { surah: 26, ayah: 105, announced: true });
+  check('«خذني إلى سورة الشعراء عند قصة نوح» → open_mushaf 26:105 announced: opened, and the page shows it at once', p.pos() === '26:105:0' && p.places.at(-1) === '26:105', { pos: p.pos(), places: p.places });
+  const q = page([27, 27], [27, 27, 0]);
+  q.cut();
+  q.hear('سورة يونس');
+  await q.tool('open_mushaf', { surah: 10, ayah: 1, announced: true, numbering: 'riwaya' });
+  check('«سورة يونس» (two words) → open_mushaf 10:1 announced: not opened, the teacher is told to ask',
+    q.pos() === '27:27:0' && !q.places.includes('10:1') && /لم يُفتح بعد.*أتريد الانتقال إلى سورة يُونس؟/.test(q.sent.at(-1) ?? '') && q.events.some((e) => e.startsWith('open 10:1 asked in 2 words')), { pos: q.pos(), places: q.places, sent: q.sent.at(-1)?.slice(0, 300), ev: q.events });
+  q.say('أتريد الانتقال إلى سورة يونس؟');
+  check('…its question is played', q.teacher.length === 1 && q.teacher[0].includes('أتريد'), { teacher: q.teacher, ev: q.events.slice(-2) });
+  q.cut();
+  q.hear('نعم');
+  await q.tool('open_mushaf', { surah: 10, ayah: 1, announced: true, numbering: 'riwaya' });
+  check('…«نعم», open_mushaf again: opened, the page shows Yunus', q.pos() === '10:1:0' && q.places.at(-1) === '10:1', { pos: q.pos(), places: q.places });
+  // three words or more, a typed request, the same surah, the conversation screen: opened at once as before
+  const r = page([27, 27], [27, 27, 0]);
+  r.cut();
+  r.hear('افتح سورة يونس');
+  await r.tool('open_mushaf', { surah: 10, ayah: 1, announced: true });
+  check('«افتح سورة يونس» (three words): opened at once', r.pos() === '10:1:0' && r.places.at(-1) === '10:1', { pos: r.pos(), sent: r.sent.at(-1)?.slice(0, 80) });
+  const y = page([27, 27], [27, 27, 0]);
+  y.s.say('سورة يونس');
+  await y.tool('open_mushaf', { surah: 10, ayah: 1, announced: true });
+  check('«سورة يونس» typed on the screen: opened at once', y.pos() === '10:1:0', { pos: y.pos(), ev: y.events });
+  const z = page([27, 27], [27, 27, 0]);
+  z.cut();
+  z.hear('الآية الخمسون');
+  await z.tool('open_mushaf', { surah: 27, ayah: 50, announced: true });
+  check('«الآية الخمسون» of the surah he is in: opened at once', z.pos() === '27:50:0' && z.places.at(-1) === '27:50', { pos: z.pos() });
+  const c = page([27, 27], [27, 27, 0], 'talk');
+  c.cut();
+  c.hear('سورة يونس');
+  await c.tool('open_mushaf', { surah: 10, ayah: 1, announced: true });
+  check('the conversation screen: «سورة يونس» opens at once, as before (and tells the page nothing)', c.pos() === '10:1:0' && !c.places.includes('10:1'), { pos: c.pos(), places: c.places, ev: c.events, sent: c.sent.map((x) => x.slice(0, 200)) });
 }
 
 console.log(fails ? `${fails} failing` : 'all ok');

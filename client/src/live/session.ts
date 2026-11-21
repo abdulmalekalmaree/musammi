@@ -366,6 +366,7 @@ const DATA_ASK_MS = 15000;
 // a reply that says a setting was changed, after the tool refused it (11-09 22:51: «تم الانتقال إلى شاشة الكلام», nothing changed)
 const SAYS_DONE = /^(حسنا |طيب |تمام )?(تم|تمت|صار|صارت|عادت|عاد|انتقلت|انتقلنا|اخفيت|اظهرت|فتحت|غيرت|ضبطت|حولت)( |$)/;
 const DUP_TOOL_MS = 30000; // the same call again with nothing said since: not run again
+const OPEN_ASK_MS = 60_000; // on the page, another surah asked for in a word or two: asked again this soon, it is opened
 
 // The model sometimes "says" placeholders instead of staying silent: <no speech>, {pause}, *صمت تام*, <!-- … -->, ___, and
 // an unclosed «<! السكوت» (requests test 11-09: written and spoken on the lesson's turns)
@@ -487,8 +488,8 @@ export class RecitationSession {
   private lastCut: ReturnType<PositionTracker['mark']> | null = null; // the tracker at the last cut, and at the one before it,
   private stretchFrom: ReturnType<PositionTracker['mark']> | null = null; // where the stretch just closed began
   private judgedTo: ReturnType<PositionTracker['mark']> | null = null; // the tracker when the model's last «أعد» ended
-  // the last cuts: the tracker at each (the stretch's words come back after it), when it fell, when its stretch began
   private expected: { k: number; of: Ayah[] } | null = null; // the word a played «أعد» sent him back to (onExpected), until read
+  // the last cuts: the tracker at each (the stretch's words come back after it), when it fell, when its stretch began
   // and what came back of it (for the why-answer); of: the range the mark was taken in
   // ear: what the second ear heard when the stretch ended (undefined: not in yet; null: it cannot tell)
   private cuts: { m: ReturnType<PositionTracker['mark']>; at: number; began: number; of: Ayah[]; said: string; ear?: { heard?: Heard | null } }[] = [];
@@ -632,6 +633,8 @@ export class RecitationSession {
   private lastRead: ReadRun | null = null; // the ayat he read last in one run
   private lastAsked = ''; // his last finished stretch: a request comes in it or in the one still open
   private lastAskedAt = 0;
+  private typedAt = 0; // a request typed or tapped on the screen (say): its words are his own, no transcript's
+  private openAsked: { s: number; at: number } | null = null; // on the page: the surah the teacher was told to ask about before opening it
   private nudged = ''; // the last unanswered request the model was reminded of (once)
   private shownPage = 0; // the mushaf page he turned to last (mushaf mode): «من أول الصفحة»
   // …and when he turned to it with his place kept (openAt): reading on from that page is a move, not ayat left out
@@ -820,9 +823,36 @@ export class RecitationSession {
    *  («عد إلى الموضع من سورة الشعراء»: the model opens the place with no `announced`, 12:41 at 136 s). His words may still
    *  be on their way when the call comes (as for play_recitation): waited for a moment. */
   private async askedInTalk(): Promise<boolean> {
-    for (let i = 0; i < 24 && !this.you.trim() && this.voiceSinceGen > 0 && this.heardWords === 0; i++) await new Promise((r) => setTimeout(r, 50));
+    await this.wordsSoon();
     if (!this.you.trim()) return this.talkedLast && Date.now() - this.lastAskedAt < ASKED_MS;
     return isTalk(plain(this.you)) && this.tracker.matched - this.youMatched < this.heardOf(this.you) * 0.5;
+  }
+
+  /** His words of the stretch a tool call answers may still be on their way when the call comes: waited for a moment. */
+  private async wordsSoon() {
+    for (let i = 0; i < 24 && !this.you.trim() && this.voiceSinceGen > 0 && this.heardWords === 0; i++) await new Promise((r) => setTimeout(r, 50));
+  }
+
+  /** On the mushaf page the teacher opens another surah because he asked for it (`announced`), and what he asked in
+   *  was a word or two as the transcript has them: asked first. The transcription writes the app's own words for
+   *  unclear sound, a friend's English among them (2026-11-19 21:37: «So you want a book now?» came as «سورة يونس», the
+   *  teacher opened Yunus with announced=true, and his place in al-Naml was gone; other sessions of that evening have
+   *  «افتح», «شغّل», «اقرأها» written the same way). A request of three words or more, one typed or tapped, and the same
+   *  surah asked for again within a minute (his «نعم», or the request said again) open at once. Returns the tool's
+   *  answer when the teacher is to ask, '' to open. */
+  private async askBeforeOpening(target: Ayah): Promise<string> {
+    const cur = this.tracker.current();
+    const again = this.openAsked?.s === target.s && Date.now() - this.openAsked.at < OPEN_ASK_MS;
+    this.openAsked = null;
+    if (!this.onPage || this.praying || this.exam || !cur || cur.s === target.s || again || Date.now() - this.typedAt < ASKED_MS) return '';
+    await this.wordsSoon();
+    const said = this.you || (Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : '');
+    const words = plain(said).split(/\s+/).filter((w) => w.length >= 2);
+    if (words.length > 2) return '';
+    this.openAsked = { s: target.s, at: Date.now() };
+    const name = (n: number) => this.deps.mushaf.surahs.find((x) => x.no === n)?.name_ar ?? String(n);
+    this.ev.onEvent(`open ${target.s}:${target.a} asked in ${words.length} word${words.length === 1 ? '' : 's'} («${words.join(' ')}») from ${cur.s}:${cur.a}: the teacher asks first`);
+    return `لم يُفتح بعد: الصفحة على سورة ${name(cur.s)}، وما سُمع من طلبه كلمة أو كلمتان قد يكون التفريغ أخطأ فيهما. اسأله في جملة واحدة قصيرة: «أتريد الانتقال إلى سورة ${name(target.s)}؟» ولا تزد. فإن قال نعم فاستدعِ open_mushaf مرة أخرى بالمعطيات نفسها.`;
   }
 
   stop() {
@@ -2769,6 +2799,7 @@ export class RecitationSession {
     this.anchor = null;
     this.tracker.setRange(range, false, m.diffs);
     if (back) this.tracker.startAt(at, 0);
+    this.expectedDone();
     this.unplaced = [];
     this.reciting = true;
     this.deps.ear?.warm?.();
@@ -2799,7 +2830,6 @@ export class RecitationSession {
 
   // ── the screen's controls (client/src/mushaf: the ayah menu, «ماذا أستطيع أن أقول؟», the settings sheet) ──
   /** A request tapped on the screen (an example of the commands sheet), sent for him as typed words. Realtime text
-    this.expectedDone();
    *  with no activity open is a user turn of its own, which the model answers (N4 probes, 2026-11-10), so the stretch
    *  still open is closed first, as a fath request closes it; play_recitation reads its count and range from these
    *  words as from his voice (lastAsked). False: nothing was sent (not connected, in salat, the riwaya sheet open). */
@@ -2821,7 +2851,7 @@ export class RecitationSession {
     }
     this.answered = false;
     this.lastAsked = text;
-    this.lastAskedAt = this.lastActiveAt = Date.now();
+    this.lastAskedAt = this.lastActiveAt = this.typedAt = Date.now();
     this.ev.onYou(text, true);
     this.send({ realtimeInput: { text } }); // (not a silent note: its reply is «asked», send() opens that window)
     clearTimeout(this.hardTimer);
@@ -3158,7 +3188,7 @@ export class RecitationSession {
           const cur = this.tracker.current();
           const redoWord = this.lastSaid.word;
           const sinceRedo = Date.now() - this.lastSaid.at;
-          let twin = '';
+          let twin = '', ask = '';
           if (range.length && !announced && cur && redoWord && sinceRedo < REDO_HOLD_MS && Math.abs(range[0].id - cur.id) > 3) {
             // He repeats after «أعد»: the place the model now hears is the slip itself (2026-11-02 19:52: six open_mushaf
             // to 16:79 after a right «أعد» at 24:40, then a fath from 16:79 and the next sessions resumed there).
@@ -3185,6 +3215,8 @@ export class RecitationSession {
             response = {
               result: `لم يُفتح. هو يقرأ في سورة ${name}، الآية ${cur.a}، وما قرأه الآن من سورة ${other}، نحو الآية ${range[0].a}، وهو موضع يشبه موضعه (متشابه): فهي زلة إلى المتشابه لا انتقال. قل «أعِد» فقط، واحكم بنص سورة ${name} الذي معك. وإن قال صراحة إنه يريد سورة ${other} فاستدعِ open_mushaf مرة أخرى مع announced=true.`,
             };
+          } else if (range.length && announced && (ask = await this.askBeforeOpening(range[0]))) {
+            response = { result: ask };
           } else if (range.length) {
             if (announced) this.endLesson('he recites');
             this.anchor = null;
@@ -3197,6 +3229,7 @@ export class RecitationSession {
             const i = m.quran.indexOf(range[0]);
             this.tracker.setRange(back ? [...m.quran.slice(i - back, i), ...range] : range, false, m.diffs);
             if (back) this.tracker.startAt(range[0], 0);
+            this.expectedDone();
             this.refUntil = back + range.length - 1;
             this.reciting = true;
             this.deps.ear?.warm?.();
@@ -3204,6 +3237,9 @@ export class RecitationSession {
             const name = m.surahs.find((x) => x.no === range[0].s)?.name_ar ?? '';
             this.ev.onPosition(`سورة ${name} · من الآية ${range[0].a}`);
             this.ev.onReciting(this.current);
+            // on the page, a place he asked for is shown at once (2026-11-19 21:07–21:09: «خذني إلى سورة الشعراء عند قصة
+            // نوح» three times, «تفضّل، أنا معك» and the page where it was; it only ever followed words recited there)
+            if (this.onPage && announced && !this.mushafAudio) this.ev.onPlace?.({ id: range[0].id, k: 0 });
             this.prefetchFath();
             setTimeout(() => warmTwins(m.quran), 300); // (the similar-passage check's word counts: not at his first slip)
             response = { result: formatReference(range, m.surahs, m.diffs, riwayaOf(m.key).short) };
@@ -3229,7 +3265,6 @@ export class RecitationSession {
         } else if (c.name === 'tafsir') {
           const key = `${Number(args.surah) || this.current?.s || 1}:${Number(args.ayah) || this.current?.a || 1}`;
           const hafsId = m.toHafs[key];
-            this.expectedDone();
           response = hafsId ? await this.deps.tafsir(hafsId, args.book) : { error: 'لا توجد هذه الآية' };
         } else if (c.name === 'library_search') {
           response = await this.deps.library(String(args.book), String(args.query ?? ''));
