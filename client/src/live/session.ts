@@ -30,6 +30,7 @@ import { FathPlayer } from './fath';
 import { riwayaOf, type RiwayaKey } from './riwayat';
 import { frameLevel, holdsStopWord, StopListener } from './stopword';
 import { asked, askedRange, partRange, PART_NAME, type Athman, type Played } from './requests';
+import { namedPassage, passageEnd, type Passage } from './passage';
 import { QUIET, QuietGain, SALAT_GAIN } from './quiet';
 import { similarAyah, twinSlip, twinWording, warmTwins } from './similar';
 import { bestHits, findPhrase } from './phrase';
@@ -330,6 +331,14 @@ const REPEAT_MS = 30000; // the same remark again within this, with nothing new 
 // 66.4 and 67.6 s on «الله خير», «ما», «بلال»).
 const VOUCHED_MS = 8000;
 const VOUCHED = /^(breath|followed|short|corrected|same breath|repeat|second ear)/;
+// A stretch's last word that is only the head of the mushaf's word («عليك» for «عليكم»: reference.ts headOf) is taken as
+// read only when the cut that ended the stretch fell inside continuous speech: the whole quiet around it, from his last
+// voiced frame to his next, lasted this long at most (a cut is made 200–300 ms into it, so 500 is his voice back within
+// 400 ms of the cut). The app's own cut inside a word, at a stop's closure, is such a dip (2026-11-19 21:08, 183 s,
+// «عليـ|ـكم»; 22:13, 14 s, «ويجعلـ|ـكم»); a wrong word he stops on is followed by a real pause, and is the teacher's to
+// judge. The owner has not decided this trade: the stricter default (review R2 of 11-21, M3). `Infinity`: such a word is
+// read at every cut, whatever follows it (F's rule of 11-21).
+const HEAD_DIP_MS = 500;
 const AFTER_CLIP_MS = 4000; // after the recorded fath the model may still whisper it: not played
 const ASKED_MS = 12000; // a tool's answer or an app note may be answered a generation later: a remark this soon after one is not «on nothing»
 // The correction word is a recording played by the client, not the model's voice: always the same calm word, and the
@@ -540,7 +549,8 @@ export class RecitationSession {
   // the last cuts: the tracker at each (the stretch's words come back after it), when it fell, when its stretch began
   // and what came back of it (for the why-answer); of: the range the mark was taken in
   // ear: what the second ear heard when the stretch ended (undefined: not in yet; null: it cannot tell)
-  private cuts: { m: ReturnType<PositionTracker['mark']>; at: number; began: number; of: Ayah[]; said: string; ear?: { heard?: Heard | null } }[] = [];
+  // quiet: the silence so far when it fell; then the whole quiet around it once his voice is back (HEAD_DIP_MS), voiced
+  private cuts: { m: ReturnType<PositionTracker['mark']>; at: number; began: number; of: Ayah[]; said: string; quiet?: number; voiced?: boolean; ear?: { heard?: Heard | null } }[] = [];
   // a «أعِد» waiting for the second ear's words of the last stretch (EAR_WAIT_MS): the generation's end is kept until then
   private earWait: { timer: ReturnType<typeof setTimeout>; ended: unknown[]; at: number } | null = null;
   private stretchBegan = 0; // his first voiced frame since the last cut
@@ -690,7 +700,10 @@ export class RecitationSession {
   private nudged = ''; // the last unanswered request the model was reminded of (once)
   private shownPage = 0; // the mushaf page he turned to last (mushaf mode): «من أول الصفحة»
   // …and when he turned to it with his place kept (openAt): reading on from that page is a move, not ayat left out
-  private turned: { page: number; at: number } | null = null;
+  // (hits: the tracker's words followed so far when he turned: what he reads at his own place after that undoes it)
+  private turned: { page: number; at: number; hits: number } | null = null;
+  // the passage he said he would recite (passage.ts), and the tracker then: its end is praised on the page too
+  private passage: (Passage & { of: Ayah[]; hits: number }) | null = null;
   private lastPlayed: Played | null = null; // the last ayat of the recorded mushaf played for him («التالية» goes on from there)
   // A lesson under way («حفّظني ثلاث آيات ثلاث آيات»): the app holds it, not the model's memory. Each step plays, he repeats
   // it, and when he has read it to its end with no «أعد» the app plays the next step itself (campaign 2026-11-09: the
@@ -1288,8 +1301,9 @@ export class RecitationSession {
         slow = false;
         return true;
       };
-      let tried = began;
+      let slept = false; // the try before ran past its own limit (CONNECT_MS): the page slept inside it
       for (;;) {
+        const napAt = Date.now();
         if (wait) await this.nap(wait);
         if (this.stopped || this.ready) return; // (ready: another attempt brought it up; none is known to)
         // The page slept through its tries (a phone's frozen page: no timer runs) for longer than a hidden page is given
@@ -1297,12 +1311,16 @@ export class RecitationSession {
         // the mic open again unasked (2026-11-20 21:33: lost at 52 s on 3G, hidden at 82 s, frozen at 122 s; shown again
         // 3 h 6 min later, it reconnected into a new context and listened, his voice of the outage's first seconds
         // counting as recitation for the idle rule).
+        // Measured on the nap and on the try, each against its own length. Measured from before the try to after the
+        // nap, a try that ran to its own timeout on a bad network was a «sleep» by itself (15 s and the timers' few
+        // milliseconds), and a session awake past the ten minutes ended on it: hidden 9.5 min in a pocket, taken out,
+        // and the first slow try on 3G was the last (the second review of 11-21, S5).
         const since = Date.now() - began;
-        if (Date.now() - tried > wait + SLEPT_MS && since >= HIDDEN_MAX_MS) return end(LOST_MSG(since), `after ${Math.round(since / 1000)}s, ${tries} tries, the page asleep past the limit`);
+        if ((slept || Date.now() - napAt > wait + SLEPT_MS) && since >= HIDDEN_MAX_MS) return end(LOST_MSG(since), `after ${Math.round(since / 1000)}s, ${tries} tries, the page asleep past the limit`);
         anew();
         i++;
         tries++;
-        tried = Date.now();
+        const triedAt = Date.now();
         const handle = this.resumeHandle;
         const hid = pageHidden();
         try {
@@ -1332,6 +1350,7 @@ export class RecitationSession {
             this.ev.onEvent('resumption refused: new context');
           }
         }
+        slept = Date.now() - triedAt > CONNECT_MS + SLEPT_MS;
         if (this.stopped) return;
         lost(); // (its timer may be late on a hidden page)
         if (anew()) {
@@ -1608,6 +1627,7 @@ export class RecitationSession {
     if (this.seg.speaking && !deaf) {
       this.voiceSinceGen += 100;
       this.stretchVoiced += 100;
+      if (!this.stretchBegan) this.voiceBack(now);
       this.stretchBegan ||= now;
       this.voiceFrom ??= Math.max(0, this.tapePos - pcm.length - TAPE_BEFORE);
     }
@@ -1675,11 +1695,15 @@ export class RecitationSession {
     }
     if (cut || (this.cutOwed && this.seg.silentMs >= DEFAULT_PAUSES.pauseMs)) {
       this.cutOwed = false;
+      // the words that come back now are this stretch's: placed together, not with the one before. (Before the marks:
+      // a last word of the stretch before that this cut settles as a word changed is that stretch's, not this one's)
+      this.cutShort();
+      this.tracker.cut();
+      this.tracker.dip = !Number.isFinite(HEAD_DIP_MS); // (this cut's own: known when his voice is back, voiceBack)
       this.stretchMark = { ...this.tracker.mark(), reached: this.tracker.reached };
       this.stretchFrom = this.lastCut;
       this.lastCut = this.tracker.mark();
-      this.tracker.cut(); // the words that come back now are this stretch's: placed together, not with the one before
-      this.cuts = [...this.cuts.slice(-9), { m: this.lastCut, at: now, began: this.stretchBegan || now, of: this.tracker.ayat, said: '' }];
+      this.cuts = [...this.cuts.slice(-9), { m: this.lastCut, at: now, began: this.stretchBegan || now, of: this.tracker.ayat, said: '', quiet: this.seg.silentMs }];
       this.earCut();
       this.stretchBegan = 0;
       this.ev.onEvent(`cut lvl=${this.seg.level.toFixed(3)}`);
@@ -1728,6 +1752,28 @@ export class RecitationSession {
     }
   }
 
+  /** His first voiced frame since the last cut: how long the quiet around that cut lasted, from his last voiced frame
+   *  before it. A dip inside continuous speech (HEAD_DIP_MS) is where the app's own cut clips a word, and the tracker is
+   *  told: only then is the stretch's last word, cut short, taken as read. */
+  private voiceBack(now: number) {
+    const c = this.cuts.at(-1);
+    if (!c || c.voiced) return;
+    c.voiced = true;
+    c.quiet = Math.max(0, now - c.at + (c.quiet ?? 0) - 100);
+    this.tracker.dip ||= c.quiet <= HEAD_DIP_MS;
+  }
+
+  /** A cut is about to be made and the last word heard is only the head of its word: said for the session's events
+   *  whether it is taken as read (the cut before it was a dip in his voice) or left to the teacher (a real pause). */
+  private cutShort() {
+    const h = this.tracker.cutShort(), c = this.cuts.at(-1);
+    if (!h || !c || c.of !== this.tracker.ayat) return;
+    const word = this.tracker.wordAt(h.k)?.text ?? '';
+    this.ev.onEvent(this.tracker.dip
+      ? `clipped «${word}»: «${h.said}» heard, his voice back after ${c.voiced ? c.quiet : '?'} ms of quiet: read`
+      : `«${h.said}» for «${word}» before a pause${c.voiced ? ` of ${c.quiet} ms` : ''}: not read as clipped`);
+  }
+
   /** Words only come back when a stretch closes, so while he recites this is the screen's sign that the voice goes
    *  out. Audio held between stretches counts as sending: the connection is up and it follows at the reopen. */
   private reportLink(now: number) {
@@ -1772,6 +1818,7 @@ export class RecitationSession {
 
   /** Why this reply is not played (empty: it is). Checked on its first words, before any audio plays. */
   private whyMute(norm: string, first: string, redo: Word | ''): string {
+    this.tracker.strict = this.praying; // (what the guards below read off the trail: no tolerance in salat)
     // the model's own annotations, spoken: «🧠[ar]<already ar>وجعلنا الليل لباسا✨», «🧠[ِا۬لَارْضَ]...» (11-09 campaign: 17
     // in ~350 runs, 3 played, each the mushaf's next words: an unasked fath); never meant to be heard
     if (this.teacher.includes('🧠')) return 'thinking';
@@ -1810,10 +1857,13 @@ export class RecitationSession {
     // the same remark again, with hardly anything new heard
     const recent = Date.now() - this.lastSaid.at < REPEAT_MS;
     if (recent && redo && this.lastSaid.word === redo && this.heardWords < 3) return 'repeat'; // 2 words tell nothing either (00:34 213 s «كائن لا», 15:52 313 s «شر مكانا»: both false)
-    // (…nor one the guards just took back, said again on a word or two that read at his place: a word that fits nowhere
-    // since then may be the mistake itself, heard a moment after the «أعد» it brought: R2's runs of 11-10 12:41, his slip
-    // «إذ جاء | ربه بقلب سليم», the first «أعد» taken back on the words before it and the second, 2.4 s on, the real one)
-    if (redo && this.vouched && Date.now() - this.vouched.at < VOUCHED_MS && this.heardWords < 3 && this.vouched.of === this.tracker.ayat && !this.tracker.unfollowedSince(this.vouched.m)) return 'repeat';
+    // (…nor one the guards just took back, said again on a word or two that are the mushaf's own at his place. Any
+    // other word since then may be the mistake itself, heard a moment after the «أعد» it brought: one that fits nowhere
+    // (R2's runs of 11-10 12:41, his slip «إذ جاء | ربه بقلب سليم», the first «أعد» taken back on the words before it
+    // and the second, 2.4 s on, the real one), and one followed at a place as a word changed or in Hafs's form («كتب
+    // عليهم» for «كتب على الذين» right after 2:182's first words were vouched for: muted as a repeat, in talk and in
+    // salat, until the second review of 11-21, M2))
+    if (redo && this.vouched && Date.now() - this.vouched.at < VOUCHED_MS && this.heardWords < 3 && this.vouched.of === this.tracker.ayat && this.tracker.ownSince(this.vouched.m)) return 'repeat';
     if (recent && !redo && norm === this.lastSaid.text && this.heardWords < 3) return 'repeat';
     if (!redo && isInvite(norm) && Date.now() - this.lastInviteAt < INVITE_MS) return 'invite again'; // (voice() notes the time)
     // ...nor an invitation in answer to a mere «طيب» / «نعم» / «خلاص»: he asked for nothing and is about to go on
@@ -1869,12 +1919,30 @@ export class RecitationSession {
    *  right), at a surah's last words, after his own words of talk or a tool's answer, and out of recitation. */
   private praiseOverRecitation(): boolean {
     if (!this.onPage || this.praying || this.exam || this.lesson || this.afterTool || Date.now() - this.toolAt < ASKED_MS || !this.recitingNow()) return false;
+    if (this.passageDone()) return false;
     if (isTalk(plain(this.you || this.lastAsked)) || Date.now() - this.redoPlayedAt < PRAISE_AFTER_REDO_MS) return false;
     const t = this.tracker, g = this.guardFrom();
     const r = g ? t.since(g) : null;
     if (r && (r.broke || r.pass < r.words)) return false;
     const next = t.ayahAt(t.at() + 1), last = t.ayahAt(t.at() - 1);
     return !!next && !!last && next.s === last.s; // (two words or fewer left of the surah: its end is praised)
+  }
+
+  /** He has come to the end of the passage he said he would recite («سأقرأ من الآية 1 إلى 10», «سأقرأ خمس آيات»: passage.ts):
+   *  his last word followed is in its last ayah and two words or fewer of that ayah are left (the transcript often
+   *  drops a stretch's last word, as at a surah's end). The prompt and the skill ask the teacher to praise him there;
+   *  on the page that praise was muted with the praise said in mid-recitation (the second review of 11-21, S3). Once he
+   *  reads past it the passage is over. */
+  private passageDone(): boolean {
+    const p = this.passage, t = this.tracker;
+    if (!p) return false;
+    // (where he began it: the first word followed since he named it, in the range opened then or in the one opened for it)
+    const began = t.ayahAt(t.hits[t.ayat === p.of ? p.hits : 0] ?? -1);
+    const to = passageEnd(p, began?.a);
+    const last = t.ayahAt(t.at() - 1), ahead = t.ayahAt(t.at() + 1);
+    if (to === undefined || !began || !last || last.s !== began.s) return false;
+    if (last.a > to) this.passage = null;
+    return last.a === to && (!ahead || ahead.s !== last.s || ahead.a > to);
   }
 
   /** The reply now coming answers a question about a surah's ayah count (dataAsk): it is heard to its end before it
@@ -1915,7 +1983,9 @@ export class RecitationSession {
   }
 
   /** Every word of the last stretch matched the mushaf and it stopped inside an ayah: a «أعد» there is a false
-   *  alarm (the model takes a stretch cut at a pause for an unfinished, wrong one). */
+   *  alarm (the model takes a stretch cut at a pause for an unfinished, wrong one). The only guard in salat, and a
+   *  plain one: each word as the transcript wrote it (the tracker is `strict` there: no word cut short, no first letter
+   *  lost, no opening letters taken for the place's, counts as read). */
   private stretchWasRight(): boolean {
     const m = this.stretchMark;
     if (!m) return false;
@@ -2023,7 +2093,7 @@ export class RecitationSession {
     // the stretch before heard as the mushaf has it, is not left out (his place is after it)
     const before = mine[from - 1]?.ear?.heard?.text;
     const lost = before ? t.heardOn(win[0].m.at, joinLetters(normalizeTranscript(before)).split(' ').filter((w) => w.length >= 2)) : 0;
-    const o = secondOpinion(t.ayat, this.deps.mushaf.diffs, win[0].m.at + lost, e.heard.text, first);
+    const o = secondOpinion(t.ayat, this.deps.mushaf.diffs, win[0].m.at + lost, e.heard.text, first, { strict: this.praying, dip: this.tracker.dip });
     return { ...o, why: lost && o.right ? `${o.why}, +${lost} at the cut` : o.why, heard: e.heard.text };
   }
 
@@ -2268,6 +2338,11 @@ export class RecitationSession {
       else if (heard) this.ev.onVerdict?.('talk');
       this.lastAsked = this.you;
       this.lastAskedAt = Date.now();
+      const named = matched < heard * 0.5 ? namedPassage(this.you) : null; // (his own words, not recitation)
+      if (named) {
+        this.passage = { ...named, of: this.tracker.ayat, hits: this.tracker.hits.length };
+        this.ev.onEvent(`passage named: ${named.to !== undefined ? `to ayah ${named.to}` : `${named.count} ayat`}${named.from !== undefined ? ` from ${named.from}` : ''}`);
+      }
       if (STANDING.test(plain(this.you)) && namesAnEnd(this.you)) this.standing = this.you; // «في كل مرة آيتين»
       const first = this.tracker.ayahAt(this.youFrom);
       const end = this.tracker.ayahAt(this.tracker.at() - 1);
@@ -2441,6 +2516,7 @@ export class RecitationSession {
         // 12:41 replayed: a real «أعد» whose only new words were «يا» was muted as said on nothing when it did not)
         const chunkWords = plain(t).split(/\s+/).filter((w) => w.length >= 2).length;
         const before = this.tracker.save();
+        this.tracker.strict = this.praying; // (in salat nothing is taken as read that was not written so: reference.ts)
         let moved = ayahWords.trim() ? this.tracker.feed(ayahWords + ' ') : false;
         // the words this chunk followed: its hits (a stretch the tracker placed further on, a skip or a move, adds hits
         // but no `matched`: counted as none, every such move read as «weak», cut his next stretch as talk: 20–24 s)
@@ -2822,6 +2898,16 @@ export class RecitationSession {
     }
     const fresh = t.hits.slice(this.hitsSeen);
     this.hitsSeen = t.hits.length;
+    // A page he looked at with his place kept (openAt) counts as where he went only until he reads on at his own place:
+    // three words followed there one after the other since the look (a common word of the new page's first words can
+    // match near his old place; three in a row do not). What he leaves out after that is left out. For two minutes after
+    // the look any skip that landed on that page was a silent «move» (he slides from the bottom of 382 to 383 and back,
+    // reads on for a minute, then leaves out 382's last ayah: no «أعد», the second review of 11-21, S1)
+    if (this.turned) {
+      const page = this.turned.page;
+      const own = t.hits.slice(this.turned.hits).filter((k) => t.ayahAt(k)?.p !== page);
+      if (own.some((k, i) => i >= 2 && own[i - 1] === k - 1 && own[i - 2] === k - 2)) this.turned = null;
+    }
     if (fresh.length) {
       this.stretchHits.push(...fresh);
       this.ev.onWords(fresh.map((k) => t.printedAt(k)).filter((x): x is WordAt => !!x), false);
@@ -3014,7 +3100,7 @@ export class RecitationSession {
     if (how === 'turned' && cur && this.everFollowed && this.tracker.matched >= HELD_WORDS && this.tracker.ayat.includes(at) && Math.abs(page - cur.p) <= 1) {
       this.ev.onEvent(`page ${page} (${at.s}:${at.a}): his place ${cur.s}:${cur.a} kept`);
       this.shownPage = page;
-      this.turned = { page, at: Date.now() };
+      this.turned = { page, at: Date.now(), hits: this.tracker.hits.length };
       return true;
     }
     this.turned = null;
@@ -3147,6 +3233,7 @@ export class RecitationSession {
     this.exam = null;
     this.anchor = null;
     this.tracker.setRange(range, false, m.diffs);
+    this.tracker.strict = this.praying;
     this.tracker.feed(this.unplaced.slice(found.from).join(' ') + ' ');
     this.reveal(true);
     this.unplaced = [];

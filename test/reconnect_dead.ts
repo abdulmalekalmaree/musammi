@@ -32,9 +32,10 @@ const T0 = 1_000_000;
 let now = T0;
 let tid = 0;
 const timers = new Map<number, { at: number; fn: () => void; every?: number }>();
+let late = 0; // every timer fires this many ms late, as a browser's do (§12)
 const realImmediate = setImmediate;
 const g = globalThis as any;
-g.setTimeout = (fn: () => void, ms = 0) => (timers.set(++tid, { at: now + Math.max(0, ms), fn }), tid);
+g.setTimeout = (fn: () => void, ms = 0) => (timers.set(++tid, { at: now + Math.max(0, ms) + late, fn }), tid);
 g.clearTimeout = (id: number) => void timers.delete(id);
 g.setInterval = (fn: () => void, ms = 0) => (timers.set(++tid, { at: now + Math.max(1, ms), fn, every: Math.max(1, ms) }), tid);
 g.clearInterval = g.clearTimeout;
@@ -75,7 +76,8 @@ function page(state: 'visible' | 'hidden') {
 // net.down: the token request fails at once («Failed to fetch», a phone's hidden page) and a socket never opens.
 // net.refuse: the setup is refused with this reason. answer: what the server does with a stretch (activityEnd).
 type Answer = 'words' | 'gen' | 'ack' | 'none';
-const net = { down: false, refuse: '' as string, answer: 'words' as Answer, text: 'بسم الله الرحمن الرحيم' };
+// net.hang: the token request never answers (a network that is there and carries nothing): the try runs to its timeout.
+const net = { down: false, hang: false, refuse: '' as string, answer: 'words' as Answer, text: 'بسم الله الرحمن الرحيم' };
 let tokens: { handle: string | null; at: number }[] = [];
 let sockets: FakeWS[] = [];
 
@@ -166,7 +168,8 @@ function make() {
   listeners.clear();
   now = T0;
   doc.visibilityState = 'visible';
-  Object.assign(net, { down: false, refuse: '', answer: 'words', text: 'بسم الله الرحمن الرحيم' });
+  Object.assign(net, { down: false, hang: false, refuse: '', answer: 'words', text: 'بسم الله الرحمن الرحيم' });
+  late = 0;
   const log: { t: number; e: string }[] = [], states: string[] = [];
   const ev: any = new Proxy(
     {
@@ -180,6 +183,7 @@ function make() {
     getToken: async (handle: string | null) => {
       tokens.push({ handle, at: now });
       if (net.down) throw new TypeError('Failed to fetch');
+      if (net.hang) return new Promise(() => {});
       return { token: 'T' + (tokens.length - 1), model: 'models/gemini-3.8-live' };
     },
     switchRiwaya: async () => mushaf,
@@ -659,6 +663,52 @@ await run('11. a reconnect frozen for hours with the page', async () => {
   page('visible');
   await mic(m.s, 5000);
   check('shown again after four minutes: reconnected, as before', up(m.s) && tokens.length > n && m.events(/^reconnected/).length === 1, { up: up(m.s), tokens: tokens.length - n, ev: m.events(/^reconnect/).slice(-3) });
+});
+
+// ── 12. a try that runs to its own timeout is no sleep ───────────────────
+// The second review of 11-21 (S5): the «asleep past the limit» check measured from before a try to after the nap that
+// follows it, so a try that hit its own 15 s timeout passed for a sleep. Lost with the phone in a pocket (hidden, the
+// slow tries), taken out after 9.5 min, a network that carries nothing: the first try that timed out ended the session.
+await run('12. awake past the ten minutes, a try that times out', async () => {
+  const m = make();
+  await begin(m);
+  late = 4;
+  net.down = true;
+  last().drop(1006);
+  await mic(m.s, 10_000, tone);
+  page('hidden');
+  await mic(m.s, 9.5 * 60_000);
+  check('hidden nine and a half minutes, the tries going on: not ended yet', m.s.stopped === false && m.events(/one try every/).length === 1, { stopped: m.s.stopped, ev: m.events(/^reconnect/).slice(-2) });
+  net.down = false;
+  net.hang = true;
+  page('visible');
+  const n = tokens.length;
+  await mic(m.s, 40_000);
+  check('shown again on a network that carries nothing: its tries run to their timeout and it goes on trying (not «asleep»)',
+    m.s.stopped === false && tokens.length >= n + 2 && m.events(/asleep past the limit/).length === 0 && m.events(/reconnect try \d+ failed: .*لا جواب/).length >= 2,
+    { stopped: m.s.stopped, tokens: tokens.length - n, ev: m.events(/^reconnect/).slice(-4), states: m.states.slice(-2) });
+  net.hang = false;
+  await mic(m.s, 20_000); // (the try that was hanging ends at its timeout; the next one finds the network)
+  check('…and reconnects when the network answers', up(m.s) && m.events(/^reconnected/).length === 1, { up: up(m.s), ev: m.events(/^reconnect/).slice(-3) });
+  // the sleep itself is still seen, in the nap or inside a try
+  const z = make();
+  await begin(z);
+  late = 4;
+  net.down = true;
+  last().drop(1006);
+  await mic(z.s, 10_000, tone);
+  page('hidden');
+  await mic(z.s, 60_000);
+  net.down = false;
+  net.hang = true; // the next try is hanging when the page freezes
+  await mic(z.s, 31_000);
+  const k = tokens.length;
+  now += 3 * 3600_000;
+  net.hang = false;
+  page('visible');
+  await mic(z.s, 5000);
+  check('frozen for three hours inside a try: the session is over, not reconnected', z.s.stopped === true && tokens.length === k && z.events(/gave up .*asleep past the limit/).length === 1,
+    { stopped: z.s.stopped, tokens: tokens.length - k, ev: z.events(/^reconnect/).slice(-3), states: z.states.slice(-2) });
 });
 
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
