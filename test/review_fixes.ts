@@ -200,5 +200,50 @@ const html = (el: React.ReactElement) => renderToStaticMarkup(el);
   closeTranslation();
 }
 
+// ── M2. the recorded translation with no session: seen, stopped by the orb, stopped by whatever stops the page ──
+{
+  const { IdleAudio } = await import('../client/src/mushaf/idleAudio.ts');
+  const said: (string | null)[] = [];
+  const shownIds: number[] = [];
+  const fakePlayer = { playing: false, plays: 0, stops: 0, async play() { this.plays++; this.playing = true; return ''; }, stop() { this.stops++; this.playing = false; } };
+  const idle = new IdleAudio({ onLabel: (l) => said.push(l), onShow: (id) => shownIds.push(id), onWord() {} }, () => fakePlayer as any);
+  const ask = { riwaya: 'warsh' as const, ayahId: idOf(67, 1), toAyahId: idOf(67, 5), lang: 'fr', mushaf };
+  let n0 = els.length;
+  const why = await idle.translation(ask);
+  const el = els[n0];
+  check('M2 idle: «ترجمة مسموعة» plays and the screen says so (the label the orb and the status line read)', why === '' && !!el && idle.playing && said.some((l) => !!l && l.includes('الفرنسية')) && shownIds[0] === idOf(67, 1), { why, said });
+  await sleep(150);
+  const played = el.srcs.length;
+  idle.stop(); // the orb: App's stopPlaying with no session
+  await sleep(500);
+  check('M2 …the orb stops it: the label cleared, nothing more played', !idle.playing && said[said.length - 1] === null && el.srcs.length === played && el.src === '', { played, now: el.srcs.length });
+  said.length = 0;
+  n0 = els.length;
+  await idle.translation(ask);
+  const el2 = els[n0];
+  await idle.listen(mushaf as any, 67, 5, 5, 1);
+  await sleep(500);
+  check('M2 «استمع» while a translation plays: the translation stops (never both at once)', el2.src === '' && fakePlayer.plays === 1 && el2.srcs.length === 1, el2.srcs);
+  await idle.translation(ask);
+  check('M2 a translation while «استمع» plays: the recitation stops', fakePlayer.stops >= 1 && !fakePlayer.playing);
+  idle.stop();
+  // a stop while the playlist is still being built (a session starts, the screen switches): nothing plays after it
+  n0 = els.length;
+  const p = idle.translation(ask);
+  idle.stop();
+  await p;
+  await sleep(300);
+  const late = els.slice(n0);
+  check('M2 a stop while it is being prepared: nothing plays afterwards', !idle.playing && late.every((e) => e.src === '' && e.paused), late.map((e) => e.srcs));
+  // App: every path that stopped the page's recitation stops the page's player, which owns both now
+  const app = readFileSync('client/src/App.tsx', 'utf8');
+  const body = (name: string) => app.slice(app.indexOf(name), app.indexOf('\n  }\n', app.indexOf(name)));
+  check('M2 App: the orb, start(), the switch to the conversation and the unmount stop the page\'s player (not the recitation alone)',
+    !/player\.current/.test(app) && !/trAudio/.test(app) &&
+    /const stopPlaying = \(\) => \(session\.current \? session\.current\.stopMushaf\(true\) : idle\.current\?\.stop\(\)\)/.test(app) &&
+    /idle\.current\?\.stop\(\)/.test(body('async function start(')) && /idle\.current\?\.stop\(\)/.test(body('function switchScreen(')) &&
+    /session\.current\?\.stop\(\);\s*idle\.current\?\.stop\(\);/.test(app));
+}
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);

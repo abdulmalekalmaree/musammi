@@ -13,7 +13,7 @@ import { isRedo, rewritten, withoutMistake } from './utils/writing';
 import { deviceLine, envLine, unsupported, worthSaving } from './utils/device';
 import { MushafScreen, type PageControls } from './mushaf/MushafScreen';
 import { Commands } from './mushaf/Commands';
-import { PagePlayer } from './mushaf/player';
+import { IdleAudio } from './mushaf/idleAudio';
 import { BUILD, reloadIfStale } from './update';
 import { firstAyahOn, loadLayout, pageIndex, pageWords, wordKey, type MushafLayout } from './mushaf/layout';
 import type { HafsMark, MushafMarks } from './mushaf/MushafView';
@@ -254,7 +254,7 @@ export const App: React.FC = () => {
   const [opts, setOpts] = useState<Options>(loadOptions);
   const [earOn, setEarOn] = useState(() => store.get(EAR_KEY) !== 'off');
   const [startFrom, setStartFrom] = useState<{ ayah: CompactAyah; page: number } | null>(null);
-  const player = useRef<PagePlayer | null>(null);
+  const idle = useRef<IdleAudio | null>(null); // what the page plays with no session: a recitation, a recorded translation
   const [showSay, setShowSay] = useState(false); // «ماذا أستطيع أن أقول؟» on the conversation screen
   const freshTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [playWord, setPlayWord] = useState<string | null>(null);
@@ -291,7 +291,7 @@ export const App: React.FC = () => {
   useEffect(
     () => () => {
       session.current?.stop();
-      player.current?.stop();
+      idle.current?.stop();
     },
     [],
   );
@@ -662,15 +662,19 @@ export const App: React.FC = () => {
   async function listenFrom(x: CompactAyah, onward: boolean, times: number): Promise<string> {
     const to = onward ? (book?.surahs.find((y) => y.no === x.s)?.ayah_count ?? x.a) : x.a;
     if (session.current) return session.current.playAyat(x.s, x.a, to, times);
-    player.current ??= new PagePlayer({
+    return idleAudio().listen(await loadRiwaya('warsh'), x.s, x.a, to, times, loadOptions().reciter);
+  }
+
+  /** The page's player with no session (mushaf/idleAudio.ts): its label is the screen's «playing», the orb stops it. */
+  function idleAudio(): IdleAudio {
+    return (idle.current ??= new IdleAudio({
       onLabel: onMushafAudio,
       onShow: (id) => onShow(id, true),
       onWord: (w) => {
         setPlayWord(w && keyOf(w));
         if (w) follow(w);
       },
-    });
-    return player.current.play(await loadRiwaya('warsh'), x.s, x.a, to, times, loadOptions().reciter);
+    }));
   }
 
   /** A voice setting changed on the settings sheet: through the session's own set_option path while one runs (which
@@ -691,8 +695,7 @@ export const App: React.FC = () => {
     }
   }
 
-  const trAudio = useRef<{ stop: () => void } | null>(null); // a recorded translation playing with no session
-  const stopPlaying = () => (session.current ? session.current.stopMushaf(true) : player.current?.stop());
+  const stopPlaying = () => (session.current ? session.current.stopMushaf(true) : idle.current?.stop());
   const pageControls: PageControls = {
     options: opts,
     onOption: changeOption,
@@ -716,12 +719,15 @@ export const App: React.FC = () => {
     // in that language, or none chosen: the written translation opens, where he picks one
     onTranslationAudio: async (id) => {
       const lang = (trState().lang ?? '').split('_')[0] || navigator.language.slice(0, 2);
-      stopPlaying();
-      trAudio.current?.stop();
       const s = session.current;
-      const r = await playTranslationAudio({ riwaya: 'warsh', ayahId: id, lang, withArabic: false, play: s ? (clips) => s.playClips(clips) : undefined });
+      if (!s) {
+        // with no session the page plays it, seen and stopped as «استمع» is (review M2)
+        if (await idleAudio().translation({ riwaya: 'warsh', ayahId: id, lang })) openTranslation(id);
+        return;
+      }
+      stopPlaying();
+      const r = await playTranslationAudio({ riwaya: 'warsh', ayahId: id, lang, withArabic: false, play: (clips) => s.playClips(clips) });
       if ('error' in r) return openTranslation(id);
-      trAudio.current = s ? null : r;
     },
   };
 
@@ -731,7 +737,7 @@ export const App: React.FC = () => {
   function switchScreen(mushaf: boolean, how: 'voice' | 'button') {
     modeRef.current = mushaf ? 'mushaf' : undefined;
     setMushafMode(mushaf);
-    if (!mushaf) player.current?.stop();
+    if (!mushaf) idle.current?.stop();
     if (how !== 'button') return;
     const s = session.current;
     if (mushaf && riwayaRef.current !== 'warsh') (s ? s.pickRiwaya('warsh') : switchRiwaya('warsh')).catch(() => {});
@@ -755,7 +761,7 @@ export const App: React.FC = () => {
     setHafsWords(new Map());
     setDoubtWords(new Set());
     setTeacherNow(null);
-    player.current?.stop(); // the recorded mushaf played with no session: the session has the sound now
+    idle.current?.stop(); // a recitation or a translation played with no session: the session has the sound now
     const chosen = mushafMode ? startFrom : null; // «أقرأ من هنا» before the session: it starts there
     setStartFrom(null);
     let s: RecitationSession | null = null;
