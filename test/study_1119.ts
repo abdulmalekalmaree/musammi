@@ -703,6 +703,15 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   check('«كم آية في هذه السورة» at 27:37: an-Naml\'s count in Warsh (95)', n(r.note).includes('سوره النمل') && r.note.includes('هي 95 آية') && r.muted.startsWith('muted (no data: ayah_count)'), r);
   r = count('ما عدد آيات يس');
   check('«ما عدد آيات يس»: 82', n(r.note).includes('سوره يس') && r.note.includes('هي 82 آية'), r);
+  // the teacher opens the surah to look (the 11-21 live run on the page): no move, the count is the tool's answer
+  const p = page([27, 32], [27, 37, 0]);
+  p.cut();
+  p.hear('كم عدد آيات سورة الملك');
+  await p.tool('open_mushaf', { surah: 67, ayah: 1 });
+  p.say('عدد آيات سورة الملك إحدى وثلاثون آية.');
+  check('…open_mushaf 67:1 on that question: not opened (his place stays 27:37), the count in the tool\'s answer, the reply played with no note',
+    p.pos() === '27:37:0' && (p.sent.find((x) => x.includes('functionResponses')) ?? '').includes('هي 31 آية') && p.teacher.join() === 'عدد آيات سورة الملك إحدى وثلاثون آية.' && !p.sent.some((x) => x.includes('سأل عن عدد آيات سورة المُلك: هي')),
+    { pos: p.pos(), teacher: p.teacher, ev: p.events });
   r = count('كم عدد آيات الجزء الثلاثين');
   check('a count it does not hold (a juz\'): left to the teacher, never the surah he is in', r.note === '' && r.asks === '', r);
   r = count('كم مرة قرأت هذه الآية');

@@ -3315,7 +3315,14 @@ export class RecitationSession {
           const redoWord = this.lastSaid.word;
           const sinceRedo = Date.now() - this.lastSaid.at;
           let twin = '', ask = '';
-          if (range.length && !announced && cur && redoWord && sinceRedo < REDO_HOLD_MS && Math.abs(range[0].id - cur.id) > 3) {
+          // «كم عدد آيات سورة الملك؟»: the teacher opens the surah to look (11-21 live, the page: open_mushaf 67:1 half a
+          // second after the question, his place in al-Naml gone). A question is no move: the count is the answer.
+          const counted = this.dataAsk?.tool === 'ayah_count' && !this.dataAsk.called && Date.now() - this.dataAsk.at < DATA_ASK_MS && range[0]?.s === this.dataAsk.s ? m.surahs.find((x) => x.no === range[0].s) : undefined;
+          if (counted && this.dataAsk) {
+            this.dataAsk.called = true; // (its answer is this tool's: no note after it)
+            this.ev.onEvent(`open ${range[0].s}:${range[0].a} on a question about its ayah count: not opened, the count given`);
+            response = { result: `لم يُفتح: سأل عن عدد آيات سورة ${counted.name_ar} ولم يطلب الانتقال إليها. هي ${counted.ayah_count} آية في مصحف ${riwayaOf(m.key).short} (${riwayaOf(m.key).count}). أجبه بهذا العدد في جملة قصيرة، لا بما تحفظه من عدّ آخر.` };
+          } else if (range.length && !announced && cur && redoWord && sinceRedo < REDO_HOLD_MS && Math.abs(range[0].id - cur.id) > 3) {
             // He repeats after «أعد»: the place the model now hears is the slip itself (2026-11-02 19:52: six open_mushaf
             // to 16:79 after a right «أعد» at 24:40, then a fath from 16:79 and the next sessions resumed there).
             const name = m.surahs.find((x) => x.no === cur.s)?.name_ar ?? '';
