@@ -411,7 +411,7 @@ const html = (el: React.ReactElement) => renderToStaticMarkup(el);
     check('S6 the chosen translation\'s language plays, with the mushaf passed in: quran.json (2.6 MB) is not fetched', w1 === '' && idle.playing && !fetched.some((u) => u.includes('quran.json')), { w1, fetched });
     idle.stop();
     const w2 = await ia.menuTranslationAudio({ ...base, chosenKey: 'indonesian_affairs', device: ['fr-FR'] });
-    check('S6 a chosen language with no recording (Indonesian): a short reason, no sheet opened in its place', /لا تسجيل/.test(w2) && !opened.length && !idle.playing, w2);
+    check('S6 a chosen language with no recording (Indonesian): a short reason (a toast: two lines at most), no sheet opened in its place', /لا تسجيل/.test(w2) && w2.length < 90 && !opened.length && !idle.playing, w2);
     const w3 = await ia.menuTranslationAudio({ ...base, chosenKey: null, device: ['ar-MA', 'ar'] });
     check('S6 nothing chosen, an Arabic phone: the picker opens and he is told to choose', /اختر لغة/.test(w3) && opened[0] === idOf(67, 1), w3);
     const w4 = await ia.menuTranslationAudio({ ...base, chosenKey: null, device: ['de-DE', 'en'] });

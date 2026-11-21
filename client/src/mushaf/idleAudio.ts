@@ -5,7 +5,7 @@
 // mic must not send a recording to the teacher), the switch to the conversation, the page's unmount (review M2,
 // 2026-11-21: the translation played unseen, could not be stopped, and ran on into a session and over al-Kushi).
 import { PagePlayer, type PlayerEvents, type PlayerMushaf } from './player';
-import { loadTranslationAudio, menuLanguage, playTranslationAudio, type Clip, type StopHandle, type TrManifest } from '../live/translationAudio';
+import { loadTranslationAudio, menuLanguage, playTranslationAudio, sourceFor, type Clip, type StopHandle, type TrManifest } from '../live/translationAudio';
 import type { Ayah } from '../live/reference';
 import type { RiwayaKey } from '../live/riwayat';
 
@@ -55,6 +55,8 @@ export async function menuTranslationAudio(o: {
     o.openSheet(o.ayahId);
     return 'اختر لغة الترجمة أولاً، ثم اضغط «ترجمة مسموعة» من جديد.';
   }
+  // (a toast is a line or two: the 22 recorded languages are in «ماذا أقول؟» and «عن التطبيق», not here)
+  if (!sourceFor(man, lang)) return 'لا تسجيل بشري للترجمة باللغة التي اخترتَها؛ تجدها مكتوبةً في «الترجمة».';
   const ask = { riwaya: o.riwaya, ayahId: o.ayahId, lang, mushaf: o.mushaf, base: o.base };
   const s = o.session;
   if (!s) return o.idle.translation(ask);
