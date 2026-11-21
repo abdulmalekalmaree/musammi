@@ -13,10 +13,10 @@ import { hafsAyat, hafsGroups, hafsRef, hafsId, registerRiwaya, riwayaAyatOf, ay
 import { findTranslation, loadCatalog, loadNotes, loadTranslation, setFetcher, type Catalog } from '../client/src/translations/catalog.ts';
 import { translationOf, translationOfAyat, voiceText } from '../client/src/translations/loader.ts';
 import { foreignReply, MAX_AYAT, translationTool, type ToolContext } from '../client/src/translations/tool.ts';
-import { trState, followForTranslation, resetRecited } from '../client/src/translations/store.ts';
+import { trState, followForTranslation, resetRecited, closeTranslation, setTranslationLang } from '../client/src/translations/store.ts';
 import { liveConfig, systemInstruction } from '../client/src/live/prompt.ts';
 import { riwayaOf } from '../client/src/live/riwayat.ts';
-import { RecitationSession, type MushafData } from '../client/src/live/session.ts';
+import { RecitationSession, cleanSpoken, type MushafData } from '../client/src/live/session.ts';
 
 const PUB = 'client/public/';
 const json = (p: string) => JSON.parse(readFileSync(PUB + p, 'utf8'));
@@ -122,6 +122,8 @@ check('voice: «[1]» and a leading number out, words kept', voiceText('2. Todas
 check('voice: Bengali marks, Japanese stars, a Pashto range', voiceText('সকল ‘হাম্‌দ’ [১] আল্লাহ্‌র') === 'সকল ‘হাম্‌দ’ আল্লাহ্‌র' && voiceText('全創造物の主*、アッラー*に') === '全創造物の主、アッラーに' && voiceText(' 1-2 ټول صفتونه') === 'ټول صفتونه');
 check('voice: «[Seul]» is the text, not a mark', voiceText('C’est Toi [Seul] que nous adorons') === 'C’est Toi [Seul] que nous adorons');
 
+check('no reading under way: a Latin reply is still «no word» (as before)', cleanSpoken('Béni soit celui') === '' && cleanSpoken('بارك الله فيك') !== '');
+
 // ---- 5. names a request uses ----
 const name = (x: string) => findTranslation(cat, x)?.lang ?? null;
 const names: [string, string | null][] = [
@@ -180,6 +182,17 @@ check('…after it, English while he recites is narration again', foreignReply('
 check('…a translation he asked for without the tool is muted', foreignReply('Béni soit Celui dans la main', false, 'ترجم لي الآية بالفرنسية', later) === 'translation from memory');
 check('…Arabic is never', foreignReply('حسناً، هذه ترجمتها', false, 'ترجم لي الآية بالفرنسية', later) === '');
 check('…a Latin reply outside recitation, no translation asked: as before', foreignReply('OK', false, 'ما معنى الآية', later) === '');
+
+// ---- 7b. the reading is played: cleanSpoken kept only replies with Arabic letters (the 11-21 probe: every French,
+// English and Russian reading dropped as «no word»), and a voice request does not change his chosen translation
+await translationTool({ surah: 67, ayah: 1, language: 'ru', action: 'read' }, ctx({ show: undefined }));
+check('a reading in Russian is a reply, not «no word»', cleanSpoken('Благословен Тот, в Чьей Руке власть') !== '');
+check('…the shown sheet is in Russian this time, his choice untouched', trState().open?.lang === 'russian_aboadel' && trState().lang === null, JSON.stringify(trState().open));
+closeTranslation();
+setTranslationLang('english_saheeh');
+r = await translationTool({ surah: 67, ayah: 1, action: 'read' }, ctx());
+check('no language named: his chosen one (the store)', r.language === 'en');
+setTranslationLang(null);
 
 // ---- 8. the store: the line follows finished ayat ----
 resetRecited();

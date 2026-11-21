@@ -24,7 +24,7 @@ import { DEFAULT_PAUSES, PauseSegmenter } from './pauses';
 import { joinLetters, readRunAfter, type ReadRun, type FarshHeard, formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, sim, skeletonAr, skeletonLatin, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
 import { normalizeTranscript } from '../utils/arabic';
 import { libraryNote, riwayaBrief } from './prompt';
-import { translationTool, foreignReply } from '../translations/tool'; // the translation tool (client/src/translations/)
+import { translationTool, foreignReply, readingTranslation } from '../translations/tool'; // the translation tool (client/src/translations/)
 import { marksOf, namesAnEnd, phraseSpan, printedWords, recitationSpan, reciterOf, RECITERS, recitersText, surahWords, type AyahWords, type Span } from './audio';
 import { FathPlayer } from './fath';
 import { riwayaOf, type RiwayaKey } from './riwayat';
@@ -366,7 +366,9 @@ export function cleanSpoken(text: string): string {
   // the model naming its silence instead of keeping it («السكوت هنا», «صمت تام»)
   if (/^(ال)?(سكوت|صمت)( التام| تام| هنا)?[.!،]?$/.test(t.replace(/[\u064B-\u0652]/g, ''))) return '';
   // a reply of no word at all: one letter, a tatweel («ب», «ـ» played as blips on right recitation, 11-09 campaign)
-  return /[ء-ي]{2}/.test(t.replace(/[\u0640\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')) ? t : '';
+  // (a translation he asked for is read in its own letters: translations/tool.ts; the T probe of 11-21 found every
+  // French, English and Russian reading dropped here as «no word»)
+  return /[ء-ي]{2}/.test(t.replace(/[\u0640\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')) || (readingTranslation() && /\p{L}{2}/u.test(t)) ? t : '';
 }
 
 const echoWords = (text: string) =>

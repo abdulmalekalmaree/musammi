@@ -37,45 +37,46 @@ UA = 'Mozilla/5.0 (compatible; translations-build)'
 # swap any: change the key and run again). code: BCP-47; voice: the Live API lists the language among the ones it
 # speaks (docs/live-api/capabilities#supported-languages, 99 languages, read 2026-11-21); alt: other keys QuranEnc has.
 LANGS = [
-    # key, code, native name, Arabic name, translator (as the catalog shows it), alternatives
-    ('french_hameedullah', 'fr', 'Français', 'الفرنسية', 'Muhammad Hamidullah', ['french_rashid', 'french_montada']),
-    ('english_saheeh', 'en', 'English', 'الإنجليزية', 'Saheeh International', ['english_hilali_khan', 'english_rwwad']),
-    ('spanish_garcia', 'es', 'Español', 'الإسبانية', 'Muhammad Isa García', ['spanish_montada_eu', 'spanish_montada_latin']),
-    ('german_bubenheim', 'de', 'Deutsch', 'الألمانية', 'Frank Bubenheim & Nadeem Elyas', ['german_rwwad', 'german_aburida']),
-    ('italian_rwwad', 'it', 'Italiano', 'الإيطالية', 'Rowwad Translation Center', []),
-    ('portuguese_nasr', 'pt', 'Português', 'البرتغالية', 'Helmi Nasr', []),
-    ('turkish_shahin', 'tr', 'Türkçe', 'التركية', 'Ali Özek, Hayreddin Karaman et al.', ['turkish_rwwad', 'turkish_shaban']),
-    ('urdu_junagarhi', 'ur', 'اردو', 'الأردية', 'Muhammad Junagarhi', ['urdu_luqman']),
-    ('indonesian_affairs', 'id', 'Bahasa Indonesia', 'الإندونيسية', 'Ministry of Religious Affairs', ['indonesian_sabiq', 'indonesian_complex']),
-    ('malay_basumayyah', 'ms', 'Bahasa Melayu', 'الملايوية', 'Abdullah Basmeih', []),
-    ('persian_ih', 'fa', 'فارسی', 'الفارسية', 'Rowwad Translation Center', []),
-    ('russian_aboadel', 'ru', 'Русский', 'الروسية', 'Abu Adel', ['russian_rwwad']),
-    ('bengali_zakaria', 'bn', 'বাংলা', 'البنغالية', 'Abu Bakr Zakaria', ['bengali_rwwad']),
-    ('hindi_omari', 'hi', 'हिन्दी', 'الهندية', 'Azizul Haq al-Omari', []),
-    ('chinese_makin', 'zh', '中文', 'الصينية', 'Muhammad Makin (Ma Jian)', ['chinese_suliman']),
-    ('hausa_gummi', 'ha', 'Hausa', 'الهوسا', 'Abubakar Mahmud Gumi', []),
-    ('swahili_barawani', 'sw', 'Kiswahili', 'السواحلية', 'Ali Muhsin al-Barwani', ['swahili_rwwad', 'swahili_abubakr']),
-    ('somali_yacob', 'so', 'Soomaali', 'الصومالية', 'Abdullah Hasan Yaqub', []),
-    ('amharic_sadiq', 'am', 'አማርኛ', 'الأمهرية', 'Muhammad Sadiq & Muhammad Sani Habib', ['amharic_zain']),
-    ('yoruba_mikail', 'yo', 'Yorùbá', 'اليوروبا', 'Abu Rahimah Mikail Aykyuni', []),
-    ('fulani_rwwad', 'ff', 'Fulfulde', 'الفولانية', 'Rowwad Translation Center', []),
-    ('dutch_center', 'nl', 'Nederlands', 'الهولندية', 'Rowwad Translation Center', []),
-    ('bosnian_korkut', 'bs', 'Bosanski', 'البوسنية', 'Besim Korkut', ['bosnian_mihanovich', 'bosnian_rwwad']),
-    ('albanian_nahi', 'sq', 'Shqip', 'الألبانية', 'Hasan Efendi Nahi', ['albanian_rwwad']),
-    ('japanese_saeedsato', 'ja', '日本語', 'اليابانية', 'Saeed Sato', []),
-    ('korean_hamid', 'ko', '한국어', 'الكورية', 'Hamed Choi', ['korean_rwwad']),
+    # key, code, native name, Arabic name, alternatives (the translator's name: QuranEnc's title, after « - »)
+    ('french_hameedullah', 'fr', 'Français', 'الفرنسية', ['french_rashid', 'french_montada']),
+    ('english_saheeh', 'en', 'English', 'الإنجليزية', ['english_hilali_khan', 'english_rwwad']),
+    ('spanish_garcia', 'es', 'Español', 'الإسبانية', ['spanish_montada_eu', 'spanish_montada_latin']),
+    ('german_bubenheim', 'de', 'Deutsch', 'الألمانية', ['german_rwwad', 'german_aburida']),
+    ('italian_rwwad', 'it', 'Italiano', 'الإيطالية', []),
+    ('portuguese_nasr', 'pt', 'Português', 'البرتغالية', []),
+    ('turkish_shahin', 'tr', 'Türkçe', 'التركية', ['turkish_rwwad', 'turkish_shaban']),
+    ('urdu_junagarhi', 'ur', 'اردو', 'الأردية', ['urdu_luqman']),
+    ('indonesian_affairs', 'id', 'Bahasa Indonesia', 'الإندونيسية', ['indonesian_sabiq', 'indonesian_complex']),
+    ('malay_basumayyah', 'ms', 'Bahasa Melayu', 'الملايوية', []),
+    ('persian_ih', 'fa', 'فارسی', 'الفارسية', []),
+    ('russian_aboadel', 'ru', 'Русский', 'الروسية', ['russian_rwwad']),
+    ('bengali_zakaria', 'bn', 'বাংলা', 'البنغالية', ['bengali_rwwad']),
+    ('hindi_omari', 'hi', 'हिन्दी', 'الهندية', []),
+    ('chinese_makin', 'zh', '中文', 'الصينية', ['chinese_suliman']),
+    ('hausa_gummi', 'ha', 'Hausa', 'الهوسا', []),
+    ('swahili_barawani', 'sw', 'Kiswahili', 'السواحلية', ['swahili_rwwad', 'swahili_abubakr']),
+    ('somali_yacob', 'so', 'Soomaali', 'الصومالية', []),
+    ('amharic_sadiq', 'am', 'አማርኛ', 'الأمهرية', ['amharic_zain']),
+    ('yoruba_mikail', 'yo', 'Yorùbá', 'اليوروبا', []),
+    ('fulani_rwwad', 'ff', 'Fulfulde', 'الفولانية', []),
+    ('dutch_center', 'nl', 'Nederlands', 'الهولندية', []),
+    ('bosnian_korkut', 'bs', 'Bosanski', 'البوسنية', ['bosnian_mihanovich', 'bosnian_rwwad']),
+    ('albanian_nahi', 'sq', 'Shqip', 'الألبانية', ['albanian_rwwad']),
+    ('japanese_saeedsato', 'ja', '日本語', 'اليابانية', []),
+    ('korean_hamid', 'ko', '한국어', 'الكورية', ['korean_rwwad']),
     # beyond the brief's list: large Muslim readerships the Live voice also speaks
-    ('tamil_baqavi', 'ta', 'தமிழ்', 'التاميلية', 'Abdulhamid Baqavi', ['tamil_omar']),
-    ('uzbek_mansour', 'uz', 'Oʻzbekcha', 'الأوزبكية', 'Alauddin Mansour', ['uzbek_rwwad', 'uzbek_sadiq']),
-    ('pashto_zakaria', 'ps', 'پښتو', 'البشتو', 'Zakaria Abulsalam', ['pashto_rwwad', 'pashto_sarfaraz']),
-    ('kurdish_bamoki', 'ku', 'کوردی', 'الكردية', 'Muhammad Salih Bamoki', ['kurdish_salahuddin']),
-    ('azeri_musayev', 'az', 'Azərbaycanca', 'الأذربيجانية', 'Alikhan Musayev', []),
-    ('kazakh_altai', 'kk', 'Қазақша', 'الكازاخية', 'Khalifa Altai', []),
-    ('thai_complex', 'th', 'ไทย', 'التايلاندية', 'King Fahd Complex (Thai)', ['thai_rwwad']),
-    ('vietnamese_hassan', 'vi', 'Tiếng Việt', 'الفيتنامية', 'Hassan Abdul Karim', ['vietnamese_rwwad']),
-    ('tagalog_rwwad', 'fil', 'Filipino', 'الفلبينية (التاغالوغية)', 'Rowwad Translation Center', []),
-    ('ukrainian_yakubovych', 'uk', 'Українська', 'الأوكرانية', 'Mykhaylo Yakubovych', []),
+    ('tamil_baqavi', 'ta', 'தமிழ்', 'التاميلية', ['tamil_omar']),
+    ('uzbek_mansour', 'uz', 'Oʻzbekcha', 'الأوزبكية', ['uzbek_rwwad', 'uzbek_sadiq']),
+    ('pashto_zakaria', 'ps', 'پښتو', 'البشتو', ['pashto_rwwad', 'pashto_sarfaraz']),
+    ('kurdish_bamoki', 'ku', 'کوردی', 'الكردية', ['kurdish_salahuddin']),
+    ('azeri_musayev', 'az', 'Azərbaycanca', 'الأذربيجانية', []),
+    ('kazakh_altai', 'kk', 'Қазақша', 'الكازاخية', []),
+    ('thai_complex', 'th', 'ไทย', 'التايلاندية', ['thai_rwwad']),
+    ('vietnamese_hassan', 'vi', 'Tiếng Việt', 'الفيتنامية', ['vietnamese_rwwad']),
+    ('tagalog_rwwad', 'fil', 'Filipino', 'الفلبينية (التاغالوغية)', []),
+    ('ukrainian_yakubovych', 'uk', 'Українська', 'الأوكرانية', []),
 ]
+TRANSLATOR = {'english_saheeh': 'Saheeh International (Noor International Center)'}
 RTL = {'ur', 'fa', 'ps', 'ku', 'ar', 'he', 'ug'}
 # the 99 languages of the Live API's list that are in LANGS (Fulani is not: shown, not read aloud)
 VOICE = {'fr', 'en', 'es', 'de', 'it', 'pt', 'tr', 'ur', 'id', 'ms', 'fa', 'ru', 'bn', 'hi', 'zh', 'ha', 'sw', 'so', 'am',
@@ -132,7 +133,7 @@ def main():
     index_path = os.path.join(OUT, 'index.json')
     old = {x['key']: x for x in json.load(open(index_path, encoding='utf-8'))['translations']} if os.path.exists(index_path) else {}
     entries = []
-    for key, code, native, ar, translator, alt in LANGS:
+    for key, code, native, ar, alt in LANGS:
         if only and key not in only:
             if key in old:
                 entries.append(old[key])
@@ -170,6 +171,8 @@ def main():
                 title = m.group(1).strip() if m else key
             except Exception:
                 title = key
+        # the translator as QuranEnc names him (its title after « - »); Saheeh International is known by that name
+        translator = TRANSLATOR.get(key) or (title.split(' - ', 1)[1].strip() if ' - ' in title else title)
         marks = sum(len(re.findall(r'\[\d+\]', t)) for t in texts)
         brackets = sum(1 for t in texts if re.search(r'[\[(]\s*[^\d\]\)]', t))
         entries.append({

@@ -5,7 +5,7 @@ const LANG_KEY = 'hifz_tr_lang'; // the chosen translation's key (QuranEnc's); u
 const LINE_KEY = 'hifz_tr_line'; // '1': the translation of each ayah he finishes is written under it
 
 export interface TrState {
-  open: { ayahId: number; riwaya?: string } | null; // the sheet, on this ayah of the riwaya (else the app's)
+  open: { ayahId: number; riwaya?: string; lang?: string } | null; // the sheet, on this ayah of the riwaya (else the app's); lang: this time only
   lang: string | null;
   line: boolean;
   recited: { id: number; riwaya?: string } | null; // the last ayah he finished (the line's)
@@ -40,10 +40,14 @@ export function subscribeTr(f: () => void): () => void {
   return () => void subs.delete(f);
 }
 
-/** Opens the translation sheet on this ayah (its id in the riwaya's quran.json); lang: switch to that translation. */
+/**
+ * Opens the translation sheet on this ayah (its id in the riwaya's quran.json). lang: in that translation this time
+ * (a voice request in another language), without changing the one he chose; the sheet keeps it for its next and
+ * previous ayat.
+ */
 export function openTranslation(ayahId: number, opts: { lang?: string; riwaya?: string } = {}): void {
-  if (opts.lang) setTranslationLang(opts.lang);
-  set({ open: { ayahId, riwaya: opts.riwaya } });
+  const lang = opts.lang ?? (state.open && state.open.riwaya === opts.riwaya ? state.open.lang : undefined);
+  set({ open: { ayahId, riwaya: opts.riwaya, ...(lang ? { lang } : {}) } });
 }
 
 export function closeTranslation(): void {
@@ -53,7 +57,8 @@ export function closeTranslation(): void {
 /** The chosen translation (a key); null: none. Kept for the next visits. */
 export function setTranslationLang(key: string | null): void {
   write(LANG_KEY, key);
-  set({ lang: key });
+  // a choice in the picker is the one shown from now on, over a voice request's
+  set({ lang: key, open: state.open && { ayahId: state.open.ayahId, riwaya: state.open.riwaya } });
 }
 
 /** The line under what he recites, on or off (kept). */

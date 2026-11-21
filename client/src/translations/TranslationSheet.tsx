@@ -5,7 +5,7 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { loadRiwaya, type RiwayaData } from '../services/quranData';
 import type { RiwayaKey } from '../live/riwayat';
-import { citation, guessTranslation, loadCatalog, langWord, type Catalog, type TranslationEntry } from './catalog';
+import { guessTranslation, loadCatalog, langWord, type Catalog, type TranslationEntry } from './catalog';
 import { registerRiwaya, hafsMapLoaded, ayahIdOf } from './hafs';
 import { translationOf, type Translated } from './loader';
 import { closeTranslation, openTranslation, setTranslationLang, setTranslationLine, subscribeTr, trState } from './store';
@@ -63,10 +63,12 @@ export interface TranslationSheetProps {
   onClose: () => void;
   onPrev?: () => void;
   onNext?: () => void;
+  lang?: string; // this translation (a key) rather than the chosen one
 }
 
-export const TranslationSheet: React.FC<TranslationSheetProps> = ({ riwaya, ayahId, onClose, onPrev, onNext }) => {
-  const { lang, line } = useTr();
+export const TranslationSheet: React.FC<TranslationSheetProps> = ({ riwaya, ayahId, onClose, onPrev, onNext, lang: asked }) => {
+  const { lang: chosen, line } = useTr();
+  const lang = asked ?? chosen;
   const { data, cat, error } = useData(riwaya);
   const entry = useMemo(() => cat?.translations.find((e) => e.key === lang) ?? null, [cat, lang]);
   const [picking, setPicking] = useState(false);
@@ -161,13 +163,13 @@ export const TranslationSheet: React.FC<TranslationSheetProps> = ({ riwaya, ayah
       {!choose && (
         <div className="tr-foot">
           <button className="tr-step" onClick={onPrev} disabled={!onPrev || ayahId <= 1} aria-label="الآية السابقة">
-            ‹ السابقة
+            السابقة
           </button>
           <button className="tr-lang" onClick={() => setPicking(true)} aria-label="لغة الترجمة">
             {entry?.native ?? 'اللغة'}
           </button>
           <button className="tr-step" onClick={onNext} disabled={!onNext || (!!data && ayahId >= data.quran.length)} aria-label="الآية التالية">
-            التالية ›
+            التالية
           </button>
         </div>
       )}
@@ -181,13 +183,31 @@ export const TranslationSheet: React.FC<TranslationSheetProps> = ({ riwaya, ayah
   );
 };
 
-/** Who translated it, who publishes it, its version, QuranEnc's transcript information: shown under every ayah. */
+/** Who translated it, who publishes it, its version, QuranEnc's transcript information: shown under every ayah. Each
+ *  Latin piece isolated (<bdi>), or the line's directions mix («· 2026-11-21 · بعدّ»). */
 const Source: React.FC<{ entry: TranslationEntry; hafs: { s: number; a: number }[]; riwaya: string }> = ({ entry, hafs, riwaya }) => (
   <div className="tr-source">
     <p>
-      {citation(entry)}
+      <bdi>{entry.translator}</bdi>
+    </p>
+    <p>
+      <a href={entry.source} target="_blank" rel="noreferrer">
+        <bdi dir="ltr">{entry.publisher}</bdi>
+      </a>
+      {' · '}
+      {entry.version ? (
+        <>
+          النسخة <bdi dir="ltr">{entry.version}</bdi>
+        </>
+      ) : (
+        <>
+          كما نُشرت في <bdi dir="ltr">{entry.fetched}</bdi>
+        </>
+      )}
       {riwaya !== 'hafs' && riwaya !== 'shouba' && hafs.length > 0 && (
-        <span dir="rtl"> · بعدّ حفص {hafs.map((h) => `${h.s}:${h.a}`).join('، ')}</span>
+        <>
+          {' · '}بعدّ حفص <bdi dir="ltr">{hafs.map((h) => `${h.s}:${h.a}`).join(', ')}</bdi>
+        </>
       )}
     </p>
     {entry.description && (
@@ -195,9 +215,6 @@ const Source: React.FC<{ entry: TranslationEntry; hafs: { s: number; a: number }
         {entry.title} — {entry.description}
       </p>
     )}
-    <a href={entry.source} target="_blank" rel="noreferrer" dir="ltr">
-      QuranEnc.com
-    </a>
   </div>
 );
 
@@ -258,8 +275,8 @@ export const TranslationRoot: React.FC<{ riwaya: string }> = ({ riwaya }) => {
     });
   }, []);
   if (!open) return null;
-  const go = (id: number) => openTranslation(id, { riwaya: r });
-  return <TranslationSheet riwaya={r} ayahId={open.ayahId} onClose={closeTranslation} onPrev={() => go(Math.max(1, open.ayahId - 1))} onNext={() => go(open.ayahId + 1)} />;
+  const go = (id: number) => openTranslation(id, { riwaya: open.riwaya });
+  return <TranslationSheet riwaya={r} ayahId={open.ayahId} lang={open.lang} onClose={closeTranslation} onPrev={() => go(Math.max(1, open.ayahId - 1))} onNext={() => go(open.ayahId + 1)} />;
 };
 
 /**

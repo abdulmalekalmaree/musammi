@@ -7,7 +7,7 @@ import { namesAnEnd } from '../live/audio';
 import { ayahIdOf, hafsGroups, registerRiwaya, hafsMapLoaded } from './hafs';
 import { citation, findTranslation, loadCatalog, type TranslationEntry } from './catalog';
 import { translationOfAyat, voiceText } from './loader';
-import { openTranslation } from './store';
+import { openTranslation, trState } from './store';
 export { TRANSLATION_TOOL } from './declaration';
 
 export const MAX_AYAT = 20;
@@ -33,7 +33,7 @@ const holdFor = (t: string) => 15000 + 70 * t.length + 180 * (t.match(/[\u3040-\
 /** Arabic names of the stored languages, for the refusal (so the teacher can say what there is). */
 const available = (es: TranslationEntry[]) => es.map((e) => e.ar).join('، ');
 
-export async function translationTool(args: Record<string, unknown>, ctx: ToolContext, lang?: string | null): Promise<Record<string, unknown>> {
+export async function translationTool(args: Record<string, unknown>, ctx: ToolContext, lang: string | null = trState().lang): Promise<Record<string, unknown>> {
   if (ctx.praying) return { error: 'لا ترجمة في الصلاة. اسكت.' };
   const action = String(args.action ?? 'show') === 'read' ? 'read' : 'show';
   const cat = await loadCatalog();
