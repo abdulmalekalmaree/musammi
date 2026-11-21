@@ -587,5 +587,57 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   check('the conversation screen: as before (this rule is the page\'s)', r.teacher === 'وهم صاغرون', r);
 }
 
+// ── 15. The small ya and nun that are said, and a stretch's first word cut at its first letter ────────────────────
+// HANDOFF «Bugs»: «نحيي» for «لنحيي» at a resume (25:49 «لِّنُحْـِۧيَ بِهِۦ بَلْدَةٗ مَّيْتاٗ»): the breath guard could not hold. The
+// mushaf's word was «لنحي» to the tracker (the small high ya left out), so even «لنحيي» written whole was a word changed.
+{
+  check('spokenForm: the small high ya and nun are letters', spokenForm('لِّنُحْـِۧيَ') === 'لنحيي' && spokenForm('اَ۬لنَّبِيٓـِٕۧنَ') === 'النبيئين' && spokenForm('نُۨجِے') === 'ننجي', [spokenForm('لِّنُحْـِۧيَ'), spokenForm('اَ۬لنَّبِيٓـِٕۧنَ'), spokenForm('نُۨجِے')]);
+  const at2549 = (said: string, cutFirst = true) => {
+    const t = tracker([25, 47], [25, 49, 0]);
+    if (cutFirst) t.cut();
+    const m = t.mark();
+    t.feed(said + ' ');
+    return { exact: t.exactSince(m), seen: t.seen - m.seen, followed: t.followed(m), right: t.readRight(m), short: t.shortRight(m), brk: t.since(m).brk };
+  };
+  let r = at2549('لنحيي به بلدة ميتا');
+  check('25:49 «لنحيي به بلدة ميتا» as every transcript writes it: each word the mushaf\'s own', r.exact === 4 && r.right && r.brk < 0, r);
+  r = at2549('نحيي به بلدة ميتا');
+  check('…«نحيي» opening the stretch (its first letter lost at the cut): read, the breath guard holds', r.exact === 4 && r.right && r.followed && r.brk < 0, r);
+  r = at2549('نحيي به');
+  check('…two words of it: «short» holds', r.exact === 2 && r.short && r.brk < 0, r);
+  r = at2549('ميتا نحيي به بلدة', true);
+  check('…not inside a stretch (only the word that opens one)', r.exact < r.seen, r);
+  const conj = tracker([26, 9], [26, 10, 0]);
+  conj.cut();
+  const m = conj.mark();
+  conj.feed('إذ نادى ربك موسى ');
+  check('a conjunction left out at a stretch\'s start («إذ نادى» for «وإذ نادى», 26:10) is no cut: not the mushaf\'s word', conj.exactSince(m) === 3 && !conj.readRight(m) && !conj.followed(m), { exact: conj.exactSince(m), followed: conj.followed(m) });
+  // every word printed with a small ya or nun, in every riwaya: the tracker's word is the mushaf's with that letter in
+  for (const k of ['warsh', 'qaloon', 'hafs', 'shouba', 'doori', 'soosi', 'bazzi', 'qumbul']) {
+    const q: any[] = k === 'warsh' ? quran : load(k, 'quran.json');
+    const having = q.filter((x) => /[\u06E7\u06E8]/.test(x.t));
+    const t: any = new PositionTracker();
+    t.setRange(having, false, {});
+    const small = t.words.filter((w: any) => w.t && /[\u06E7\u06E8]/.test(w.t));
+    const cOf = new Map<string, string>();
+    for (const x of having) {
+      const printed = x.t.split(/\s+/).filter((p: string) => /[\u0621-\u064A\u0671-\u06D3]/.test(p));
+      const cs = n(x.c).split(' ').filter((w: string) => /[\u0621-\u064A]/.test(w));
+      if (printed.length === cs.length) printed.forEach((p: string, i: number) => cOf.set(p, cs[i]));
+    }
+    // (the word is `c`'s with one letter more for each small letter, in order)
+    const sub = (a: string, b: string) => { let i = 0; for (const ch of b) if (ch === a[i]) i++; return i === a.length; };
+    const bad = small.filter((w: any) => { const c = cOf.get(w.t); const marks = (w.t.match(/[\u06E7\u06E8]/g) ?? []).length; return !c || w.w.length !== c.length + marks || !sub(c, w.w); });
+    check(`${k}: the ${small.length} words printed with a small ya or nun hold it as a letter`, small.length >= 20 && bad.length === 0, bad.slice(0, 5).map((w: any) => `${w.t} → ${w.w} (c ${cOf.get(w.t)})`));
+  }
+  const hafs: any[] = load('hafs', 'quran.json');
+  const th: any = new PositionTracker();
+  th.setRange(rangeFrom(hafs, 2, 124), false, {});
+  th.matched = 6;
+  const mh = th.mark();
+  th.feed('وإذ ابتلى إبراهيم ربه بكلمات فأتمهن ');
+  check('Hafs 2:124 «وإذ ابتلى إبراهيم ربه بكلمات فأتمهن»: every word the mushaf\'s own («إِبۡرَٰهِـۧمَ»)', th.exactSince(mh) === 6 && th.since(mh).brk < 0, { exact: th.exactSince(mh), r: th.since(mh) });
+}
+
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);
