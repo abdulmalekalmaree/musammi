@@ -369,5 +369,18 @@ const html = (el: React.ReactElement) => renderToStaticMarkup(el);
     ar.length >= 4 && ar.every((c) => c.reciter === 'العيون الكوشي' && c.end < Infinity) && pl.clips[0].kind === 'ar' && tr.length === 6 && pl.notes.some((n) => n.includes('عبد الباسط') && n.includes('العيون الكوشي')), { kinds: pl.clips.map((c) => c.kind).join(' '), notes: pl.notes });
 }
 
+// ── S4. the idle player: a whole file's natural end is an end, not a stop ──
+{
+  const { PagePlayer } = await import('../client/src/mushaf/player.ts');
+  const said: (string | null)[] = [];
+  const pp = new PagePlayer({ onLabel: (l) => said.push(l), onShow() {}, onWord() {} });
+  const n0 = els.length;
+  const why = await pp.play(mushaf as any, 67, 1, 1, 3, 'عبد الباسط عبد الصمد');
+  const el = els[n0];
+  const t0 = Date.now();
+  while (pp.playing && Date.now() - t0 < 8000) await sleep(50);
+  check('S4 Abdul Basit (a whole file), «استمع» ×3 with no session: it plays three times', why === '' && el?.srcs.length === 3 && said.some((l) => !!l && l.includes('(3/3)')), { why, plays: el?.srcs.length, said });
+}
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);
