@@ -747,5 +747,58 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   check('another ayah: opened as before', r.pos() === '27:7:0', r.pos());
 }
 
+// ── 19. A command the transcription made up ───────────────────────────────────────────────────────────────────────
+// The 11-21 live runs of his 11-19 audio: twelve bare commands in the first transcript that the second ear never had.
+// b1 and a2, f2, 19.7 s: «قالوا لئن لم تنته يا لوط لتكونن من | اقرأها لي.» → play_recitation 26:167 over his recitation (the
+// ear: «قالوا لئن لم تنته يا لوط لتكونن من المخرجين»); b2 f13: «شغّل» after a guest's English («Also the the jeans…»); b1 f8:
+// «افتح الآن» for «Vous êtes d'accord que j'éteigne la lumière ?» → the screen switched.
+{
+  const asked = async (said: string, ear: string | null | undefined, tool: string, args: Record<string, unknown>, opts: { screen?: 'mushaf' | 'talk'; typed?: boolean; again?: boolean } = {}) => {
+    const p = page([26, 160], [26, 167, 0], opts.screen ?? 'mushaf');
+    p.s.deps.ear = { feed() {}, warm() {}, rest() {}, close() {}, cut: async () => null };
+    p.s.outCtx = {};
+    p.cut();
+    if (opts.typed) p.s.say(said);
+    else p.hear(said);
+    if (ear !== undefined) p.s.cuts.at(-1).ear = { heard: ear === null ? null : { text: ear, stretches: 1 } };
+    await p.tool(tool, args);
+    if (opts.again) {
+      p.cut();
+      p.hear(said);
+      p.s.cuts.at(-1).ear = { heard: { text: ear, stretches: 1 } };
+      await p.tool(tool, args);
+    }
+    const answers = p.sent.filter((x) => x.includes('functionResponses'));
+    return { notRun: answers.filter((x) => x.includes('لم يُنفَّذ')).length, calls: answers.length, ev: p.events.filter((e) => e.startsWith('tool ')).map((e) => e.slice(0, 90)) };
+  };
+  const play = { surah: 26, from_ayah: 167, to_ayah: 167 };
+  let r = await asked('قالوا لئن لم تنته يا لوط لتكونن من اقرأها لي.', 'قالوا لئن لم تنته يا لوط لتكونن من المخرجين', 'play_recitation', play);
+  check('«…لتكونن من | اقرأها لي» with the ear reading the ayah: play_recitation not run', r.notRun === 1 && r.ev.length === 1, r);
+  r = await asked('شغّل', 'Also the the jeans. Jeans? Yes.', 'play_recitation', { last_read: true });
+  check('«شغّل» with the ear hearing a guest\'s English: not run', r.notRun === 1, r);
+  r = await asked('مسلمين. افتح الآن.', "Vous êtes d'accord que j'éteigne la lumière ?", 'set_option', { name: 'screen', value: 'talk' });
+  check('«افتح الآن» with the ear hearing French: the screen is not switched', r.notRun === 1, r);
+  r = await asked('الآية التالية', 'قال سننظر أصدقت أم كنت من الكاذبين', 'play_recitation', play);
+  check('«الآية التالية» with the ear reading recitation: not run', r.notRun === 1, r);
+  r = await asked('اقرأها لي', 'اقرأها لي', 'play_recitation', play);
+  check('the ear heard the request too: run', r.notRun === 0, r);
+  r = await asked('اقرأها لي', 'إقرأها', 'play_recitation', play);
+  check('…in its own spelling: run', r.notRun === 0, r);
+  r = await asked('اقرأ', 'سارة', 'play_recitation', play);
+  check('the ear has one word (it may be the same sound): run', r.notRun === 0, r);
+  r = await asked('اقرأ', null, 'play_recitation', play);
+  check('no second reading of that stretch: run, as before', r.notRun === 0, r);
+  r = await asked('اقرأ لي ثلاث آيات من سورة الشعراء', 'يقرأ ثلاث ايات من سورة الشعراء', 'play_recitation', play);
+  check('a request of several words is not a bare command: run', r.notRun === 0, r);
+  r = await asked('اقرأ لي الآية', 'قالوا لئن لم تنته يا لوط', 'play_recitation', play);
+  check('«اقرأ لي الآية» (three words): run', r.notRun === 0, r);
+  r = await asked('اقرأها لي', 'قالوا لئن لم تنته يا لوط لتكونن من المخرجين', 'play_recitation', play, { typed: true });
+  check('tapped or typed on the screen: run', r.notRun === 0, r);
+  r = await asked('اقرأها لي', 'قالوا لئن لم تنته يا لوط لتكونن من المخرجين', 'play_recitation', play, { again: true });
+  check('asked again within half a minute: the second call is run', r.notRun === 1 && r.calls === 2, r);
+  r = await asked('قالوا لئن لم تنته يا لوط لتكونن من اقرأها لي.', 'قالوا لئن لم تنته يا لوط لتكونن من المخرجين', 'play_recitation', play, { screen: 'talk' });
+  check('the conversation screen: as before', r.notRun === 0, r);
+}
+
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);

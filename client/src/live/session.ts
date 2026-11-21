@@ -376,6 +376,10 @@ const NOTE_TURN_MS = 8000; // the mic's turn stays closed this long at most for 
 const SAYS_DONE = /^(حسنا |طيب |تمام )?(تم|تمت|صار|صارت|عادت|عاد|انتقلت|انتقلنا|اخفيت|اظهرت|فتحت|غيرت|ضبطت|حولت)( |$)/;
 const DUP_TOOL_MS = 30000; // the same call again with nothing said since: not run again
 const OPEN_ASK_MS = 60_000; // on the page, another surah asked for in a word or two: asked again this soon, it is opened
+// The words of a bare command as the first transcript writes them, and what marks a request in a second reading (madeUp)
+const BARE_COMMAND = /^(اقرا|اقراها|اقرئي|شغل|شغلها|اسمعني|اسمعها|افتح|افتحها|هات|هاتها|التاليه|الايه|الان|لي)$/;
+const ASKS_STEM = /اقرا|شغل|اسمع|افتح|تالي|هات/;
+const MADE_UP_MS = 30_000; // a request taken as made up, asked again this soon: run
 const PRAISE_AFTER_REDO_MS = 30_000; // on the page: «أحسنت» this soon after a played «أعد» answers his correction
 
 // The model sometimes "says" placeholders instead of staying silent: <no speech>, {pause}, *صمت تام*, <!-- … -->, ___, and
@@ -652,6 +656,7 @@ export class RecitationSession {
   private lastAskedAt = 0;
   private typedAt = 0; // a request typed or tapped on the screen (say): its words are his own, no transcript's
   private openAsked: { s: number; at: number } | null = null; // on the page: the surah the teacher was told to ask about before opening it
+  private madeUpCall: { tool: string; at: number } | null = null; // on the page: the last tool call not run as a request nobody made
   private nudged = ''; // the last unanswered request the model was reminded of (once)
   private shownPage = 0; // the mushaf page he turned to last (mushaf mode): «من أول الصفحة»
   // …and when he turned to it with his place kept (openAt): reading on from that page is a move, not ayat left out
@@ -870,6 +875,36 @@ export class RecitationSession {
   /** His words of the stretch a tool call answers may still be on their way when the call comes: waited for a moment. */
   private async wordsSoon() {
     for (let i = 0; i < 24 && !this.you.trim() && this.voiceSinceGen > 0 && this.heardWords === 0; i++) await new Promise((r) => setTimeout(r, 50));
+  }
+
+  /** On the mushaf page: the request a tool call answers, as the first transcript has it, is a bare command of a word or
+   *  two at the end of his words («اقرأ», «شغّل», «اقرأها لي», «افتح الآن», «الآية التالية»), and the second ear, which
+   *  heard the same stretch, wrote two words or more with no request among them: the transcription made the command up.
+   *  Its vocabulary hint (prompt.ts) names the app's command words so that he is understood, and it then writes them
+   *  for the end of an ayah, for a guest's English or French, for noise: in the 56 live runs of 11-21 on his 11-19
+   *  audio, twelve such commands (a recording started over his recitation eight times, the screen switched once), each
+   *  time with the second ear reading recitation or the other language («…لتكونن من | اقرأها لي» / «قالوا لئن لم تنته يا
+   *  لوط لتكونن من المخرجين»). Returns what the ear heard when the call is not to be run, '' to run it: no second ear, no
+   *  reading of that stretch, a request of three words or more, one typed or tapped, or the same tool asked for again
+   *  within half a minute. */
+  private async madeUp(tool: string): Promise<string> {
+    const again = this.madeUpCall?.tool === tool && Date.now() - this.madeUpCall.at < MADE_UP_MS;
+    this.madeUpCall = null;
+    if (!this.onPage || !this.deps.ear || this.praying || again || Date.now() - this.typedAt < ASKED_MS) return '';
+    await this.wordsSoon();
+    const ws = plain(this.you || (Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : '')).trim().split(/\s+/).filter(Boolean);
+    let n = 0;
+    while (n < 2 && n < ws.length && BARE_COMMAND.test(ws[ws.length - 1 - n])) n++;
+    if (!n || !ws.slice(-n).some((w) => ASKS_STEM.test(w))) return '';
+    // (words of a request before it: «ثلاث آيات من سورة الملك، اقرأها» is no bare command)
+    if (REQUEST.test(ws.slice(0, -n).join(' ')) || ASKING.test(ws.slice(0, -n).join(' '))) return '';
+    const c = this.cuts.at(-1);
+    for (let i = 0; i < 16 && c?.ear && c.ear.heard === undefined; i++) await new Promise((r) => setTimeout(r, 50));
+    const heard = plain(c?.ear?.heard?.text ?? '').trim();
+    if (heard.split(/\s+/).filter((w) => w.length >= 2).length < 2 || ASKS_STEM.test(heard)) return '';
+    this.madeUpCall = { tool, at: Date.now() };
+    this.ev.onEvent(`tool ${tool} on «${ws.slice(-n).join(' ')}»: the second ear heard «${heard.slice(-60)}», no request: not run`);
+    return heard;
   }
 
   /** On the mushaf page the teacher opens another surah because he asked for it (`announced`), and what he asked in
@@ -3427,6 +3462,8 @@ export class RecitationSession {
           response = { result: `صارت الرواية المختارة: ${riwayaOf(next.key).name}. احكم بها من الآن، واستدعِ open_mushaf للموضع.\n${riwayaBrief(riwayaOf(next.key))}` };
         } else if (c.name === 'prayer_mode') {
           this.setPraying(Boolean(args.on));
+        } else if ((c.name === 'play_recitation' || (c.name === 'set_option' && String(args.name) === 'screen')) && (await this.madeUp(c.name))) {
+          response = { result: 'لم يُنفَّذ: ما كُتب من طلبه كلمة أو كلمتان، والسمع الثاني لم يسمع طلباً بل تلاوةً أو كلاماً آخر، فالأرجح أن التفريغ أخطأ. لا تقل شيئاً وتابع الاستماع؛ وإن أعاد الطلب فنفّذه.' };
         } else if (c.name === 'play_recitation') {
           const run = args.last_read === true || String(args.last_read) === 'true' ? this.lastRead : null;
           // the call can come before the words of his request (requests test 11-09: «اقرأ لي من أول الصفحة» played one
