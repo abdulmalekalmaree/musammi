@@ -60,6 +60,8 @@ export interface FirstHearing {
   /** A word it wrote in another's place that is a similar ayah's own word there («ماذا», al-Ṣāffāt 85, for 26:70's «ما»):
    *  what to call it in the reason. Unset: none. */
   twin?: string;
+  /** The first word it wrote of that audio ('' or unset: none). */
+  head?: string;
 }
 
 const COVER = 0.7; // the second transcript must hold this share of the words the first one wrote
@@ -89,15 +91,34 @@ export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard:
   const no = (why: string): Opinion => ({ right: false, why, words: said.length });
   if (said.length < 2) return no('too short');
   if (said.length < Math.ceil(first.words * COVER)) return no(`short of the first hearing (${said.length} of ${first.words} words)`);
-  const t = new PositionTracker();
-  t.setRange(ayat, false, diffs);
-  t.matched = 6; // his place is known: a stretch that reads further on is a skip, not a start
-  t.startAtWord(at);
-  const m = t.mark();
-  t.feed(said.join(' ') + ' ');
-  const r = t.since(m);
+  const read = (words: string[]) => {
+    const t = new PositionTracker();
+    t.setRange(ayat, false, diffs);
+    t.matched = 6; // his place is known: a stretch that reads further on is a skip, not a start
+    t.startAtWord(at);
+    const m = t.mark();
+    t.feed(words.join(' ') + ' ');
+    return { t, m, r: t.since(m) };
+  };
+  let x = read(said);
+  // The window opens inside a word: what is left of it comes back as a word of its own, which fits nowhere and counted as
+  // a word said in the due word's place (2026-11-19 21:08, 410 s: «…مما | يعملون | فنجيناه وأهله» read right, the ear
+  // wrote «ما يعملون فنجيناه واهله», the «ما» of «مما», and its verdict was «not read: «يَعْمَلُونَ»»; 22:13, 14 s: «في السوء…»
+  // from «ويكشف السوء»). Such a first word is left out when the rest then reads right: one that is the tail of the
+  // mushaf's word just before his place, or of three letters at most; never one the first hearing wrote too (a word
+  // both heard there was said).
+  const edge = said[0];
+  const stray = x.t.strayedSince(x.m)[0];
+  if (x.r.brk >= 0 && said.length >= 3 && stray?.said === edge && stray.before === '' && edge !== first.head) {
+    const before = at > 0 ? x.t.plainAt(at - 1) : '';
+    if (edge.length <= 3 || (before.length > edge.length && before.endsWith(edge))) {
+      const y = read(said.slice(1));
+      if (y.r.brk < 0) x = y;
+    }
+  }
+  const { t, m, r } = x;
   if (r.brk >= 0) return no(`not read: «${t.printed(r.brk, r.brk + 1)}»`);
-  if (r.pass < Math.min(3, said.length)) return no('no run of right words at the end');
+  if (r.pass < Math.min(3, r.words)) return no('no run of right words at the end');
   if (r.broke && !r.caught) return no('put right, but not up to where he had got');
   // (as far as it got: a reading that went back over its words afterwards heard them, 22:52 replayed at 166 s: «العالمين |
   // فاتيا فرعون فقولا», back to the ayah's start after «أعد»)

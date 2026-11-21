@@ -94,7 +94,9 @@ class FakeCtx {
     return src;
   }
   createMediaElementSource() {
-    return { connect() {} };
+    // (connect() returns what it is given, as a Web Audio node does: the session chains .connect(gain).connect(destination),
+    // and with nothing returned every play_recitation was refused here with a TypeError, agent U, 2026-11-21)
+    return { connect(x: any) { return x; } };
   }
   decodeAudioData(b: ArrayBuffer) {
     // the recorded words («أعِد» 0.8 s): only their duration matters here

@@ -600,5 +600,66 @@ await run('9. the rules kept: a refused handle is dropped, a quota error ends at
   check('a service that drops every new connection: ended, told in Arabic', m.s.stopped === true && m.events(/drops in 2 min, giving up/).length === 1 && m.states.some((x) => /^closed: .*[ء-ي]/.test(x)), { states: m.states.slice(-3), sockets: sockets.length });
 });
 
+// ── 10. the first connection ────────────────────────────────────────────
+// 2026-11-19 21:45:35: «9s start failed: Failed to fetch», those words on the screen; started again by hand 25 s later.
+await run('10. the first connection on a network that fails it', async () => {
+  let m = make();
+  net.down = true;
+  let p = m.s.connectFirst().then(() => 'up', (e: Error) => 'failed: ' + e.message);
+  await advance(500); // the first try failed at once; the second comes a second later
+  net.down = false;
+  await advance(1500);
+  let r = await p;
+  check('«Failed to fetch» on the first try: tried again a second later, and the session is up', r === 'up' && up(m.s) && tokens.length === 2 && m.events(/start try 1 failed: Failed to fetch/).length === 1, { r, tokens: tokens.length, ev: m.events(/start try/) });
+
+  m = make();
+  net.down = true;
+  p = m.s.connectFirst().then(() => 'up', (e: Error) => 'failed: ' + e.message);
+  await advance(10_000);
+  r = await p;
+  check('no network at all: three tries in three seconds, then said in Arabic (never «Failed to fetch»)', r.startsWith('failed: ') && /[ء-ي]/.test(r) && !/fetch/i.test(r) && tokens.length === 3 && tokens[2].at - tokens[0].at === 3000, { r, tokens: tokens.map((t) => t.at - T0) });
+
+  m = make();
+  net.refuse = 'You exceeded your current quota.';
+  p = m.s.connectFirst().then(() => 'up', (e: Error) => 'failed: ' + e.message);
+  await advance(10_000);
+  r = await p;
+  check('a refusal (Google answered: the quota): said once with its own words, not tried again', r === 'failed: You exceeded your current quota.' && tokens.length === 1 && m.events(/start try/).length === 0, { r, tokens: tokens.length });
+});
+
+// ── 11. a phone that slept for hours in the middle of a reconnect ────────
+// 2026-11-20 21:33: lost at 52 s (3G), four tries failed, the page hidden at 82 s and frozen; shown again 3 h 6 min
+// later, the loop went on, reconnected into a new context and the mic was live again.
+await run('11. a reconnect frozen for hours with the page', async () => {
+  let m = make();
+  await begin(m);
+  net.down = true;
+  last().drop(1006);
+  await mic(m.s, 20_000, tone);
+  page('hidden');
+  await mic(m.s, 60_000);
+  let n = tokens.length;
+  now += 3 * 3600_000; // frozen: no frame, no timer
+  net.down = false;
+  page('visible');
+  await mic(m.s, 5000);
+  check('shown again three hours later: the session is over (said in Arabic, since when), not reconnected', m.s.stopped === true && tokens.length === n && m.states.some((x) => /^closed: انقطع الاتصال منذ 3 ساعات ولم يعد/.test(x)) && m.events(/gave up .*asleep past the limit/).length === 1,
+    { stopped: m.s.stopped, tokens: tokens.length - n, states: m.states.slice(-2), ev: m.events(/^reconnect/).slice(-3) });
+
+  m = make();
+  await begin(m);
+  net.down = true;
+  last().drop(1006);
+  await mic(m.s, 10_000, tone);
+  page('hidden');
+  await mic(m.s, 20_000);
+  n = tokens.length;
+  now += 4 * 60_000; // asleep four minutes: within what a hidden page is given
+  net.down = false;
+  page('visible');
+  await mic(m.s, 5000);
+  check('shown again after four minutes: reconnected, as before', up(m.s) && tokens.length > n && m.events(/^reconnected/).length === 1, { up: up(m.s), tokens: tokens.length - n, ev: m.events(/^reconnect/).slice(-3) });
+});
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

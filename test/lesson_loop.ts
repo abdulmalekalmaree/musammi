@@ -336,6 +336,7 @@ S.endLesson('test');
 }
 
 // 3b. a tap (or «حسبك») during a step: his turn to repeat it
+S.stopMushaf(); // (the thumn above is still playing: a request made over a recording is not run, session.ts, 11-21)
 r = await call('play_recitation', { surah: 78, from_ayah: 1, to_ayah: 1 }, 'حفظني سورة النبأ آية آية');
 await sleep(150);
 S.stopMushaf(true);

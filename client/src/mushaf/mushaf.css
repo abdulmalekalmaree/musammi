@@ -304,6 +304,12 @@
   color: transparent;
 }
 
+/* the word a «أعد» sent him back to, until he reads it right or reads on (session.ts onExpected): a thin line under
+   its place, hidden or not. The word itself is not shown: no fath on the page. */
+.w.expect {
+  box-shadow: inset 0 -2px 0 #e0675f;
+}
+
 /* ── the screen around the page ─────────────────────── */
 .app.mapp {
   max-width: 720px;

@@ -14,6 +14,7 @@ export interface Ayah {
 export interface SurahInfo {
   no: number;
   name_ar: string;
+  name_en?: string;
   ayah_count: number;
 }
 
@@ -30,8 +31,9 @@ export function rangeFrom(quran: Ayah[], s: number, a: number, pages = 10, maxAy
   return out;
 }
 
-/** Words a riwaya reads differently from Hafs, keyed by "surah:ayah" in its numbering (scripts/build_riwayat.py). */
-export type HafsDiffs = Record<string, [warsh: string, hafs: string][]>;
+/** Words a riwaya reads differently from Hafs, keyed by "surah:ayah" in its numbering (scripts/build_riwayat.py).
+ *  at: which of the ayah's printed words it is (0-based), given where the ayah has that word more than once. */
+export type HafsDiffs = Record<string, [warsh: string, hafs: string, at?: number][]>;
 
 export function formatReference(
   ayat: Ayah[],
@@ -156,14 +158,39 @@ export const isNumberWord = (w: string) => NUMBER_WORDS.has(w) || (/^[وفبل]/
  *  («هَٰذَا», «ذَٰلِكَ», «حَتَّيٰ»: c has «هاذا», «حتيا»; Google writes «هذا», «حتى») and the seatless hamza written as alif
  *  («يَجْـَٔرُونَ»: c has «يجرون»; Google writes «يجأرون»). The HANDOFF bug of 2026-11-01: `exact` failed on these words,
  *  so the breath guard could not save a stretch holding one (23:65: 6 of 8). */
+/** The vocative «يا» as the mushaf writes it, joined to the word it calls («يَٰمُوس۪ىٰ», «يَٰٓأَيُّهَا», «وَيَٰقَوْمِ»: 349 words
+ *  in 347 ayat of every riwaya): a ya, its fatha, the dagger alif. $1: the ya (with «و» / «ف» before it). */
+const VOCATIVE = /^((?:[\u0648\u0641][\u064B-\u0652]*)?\u064A)\u064E?\u0670\u0653?/;
+/** The short interrogatives «بِمَ», «لِمَ», «فِيمَ», «عَمَّ», «مِمَّ» (20 words of every riwaya), whose «ما» the transcript writes
+ *  whole: «فناظرة بما يرجع المرسلون» for 27:36 «بِمَ», two letters against three: not followed at all, and the second ear's
+ *  «not read: «بِمَ»» (the 11-21 live run of his 11-19 21:47 audio, 45 s: «أعد» on the ayah read right). */
+const WHAT = /^(?:\u0628\u0650|\u0644\u0650|\u0641\u0650[\u0649\u064A\u06CC\u06D2]|\u0639\u064E|\u0645\u0650)\u0645(?:\u0651?\u064E|\u064E\u0651)[\u06D6-\u06DC]*$/;
+/** The small high ya and the small high nun the mushaf prints over a word: letters that are said, which `c` leaves
+ *  out and every transcript writes. «إِبۡرَٰهِـۧمَ» (al-Baqara in the mushafs of ʿAsim and Abu ʿAmr: 15 times), «ٱلنَّبِيِّـۧنَ»,
+ *  «ٱلۡأُمِّيِّـۧنَ», «رَبَّٰنِيِّـۧنَ», «ٱلۡحَوَارِيِّـۧنَ», «لِّنُحْـِۧيَ», «يُحْـِۧيَ», «وَلِـِّۧيَ», «نُـۨجِي»: 22 words of Warsh, 24–39 of the others.
+ *  With them out, «إبراهيم» was 0.86 against «ابراهم», «لنحيي» 0.8 against «لنحي» and a word changed: never the mushaf's own
+ *  word, so no guard held on a stretch with one (HANDOFF «Bugs»: «نحيي» for «لنحيي», 25:49). */
+const SMALL_LETTER = /[\u06E7\u06E8]/;
+const saidSmall = (printed: string) => printed.replace(/\u06E7/g, 'ي').replace(/\u06E8/g, 'ن');
+
 export function spokenForm(printed: string): string | undefined {
-  if (!/[\u0670\u0654\u0655\u06D3]|\u0621[\u064E\u06EA]*\u0627|\u0624\u064F?\u0627/.test(printed)) return undefined;
+  if (WHAT.test(printed)) return normalizeTranscript(printed) + 'ا';
+  // the small ya that is a letter said («يُحْيِۦ» → «يحيي», «ءَات۪يٰنِۦَ» → «آتاني», the ya'at Warsh adds: «اَ۬لدَّاعِۦٓ», «دَعَانِۦ»: 72
+  // words of Warsh, 22 of Hafs): c drops it, as it drops the one that only lengthens a «هِۦ», which stays dropped
+  const asPrinted = printed;
+  printed = printed.replace(/(.)([\u064B-\u0652\u06D6-\u06DC]*)\u06E6/g, (m, c: string, marks: string) => (c === 'ه' ? m : c + marks + 'ي'));
+  // …and the small high ya and nun, always letters said (SMALL_LETTER): «اَ۬لنَّبِيٓـِٕۧنَ» → «النبيئين», «نُۨجِے» → «ننجي»
+  printed = saidSmall(printed);
+  if (printed === asPrinted && !/[\u0670\u0654\u0655\u06D3]|\u0621[\u064E\u06EA]*\u0627|\u0624\u064F?\u0627/.test(printed)) return undefined;
   // the 2026-11-08 data audit (~1 % of the words in every riwaya never exact): «الصلوٰة» → «الصلاة», «رءا» → «رأى»,
   // the KFGQPC hamza mark on its seat («شَيْـًٔا» / «جِئتَ» → «شيئا», «جئت»), «ءال» → «آل»
   const M = '[\u064B-\u0652\u0656-\u065F\u06D6-\u06ED]';
   const rank = (m: string) => (/[\u064D\u0650]/.test(m) ? 3 : /[\u064C\u064F]/.test(m) ? 2 : /[\u064B\u064E]/.test(m) ? 1 : 0);
   const v = normalizeTranscript(
     printed
+      // the vocative «يَٰ» joined to its word: its alif is written by every transcript («يا موسى», joined by the tracker:
+      // «ياموسي»), where c has the word's last dagger alif as a letter too («ياموسيا»: never exact, 21 words of Warsh)
+      .replace(VOCATIVE, '$1َا')
       // the rasm's «ـَٰٓؤُاْ» / «ـَؤُاْ» at a word's end, said and written «ـاء» / «ـأ»: «أَنۢبَٰٓؤُاْ» → «أنباء», «جَزَٰٓؤُاْ» →
       // «جزاء», «يَبْدَؤُاْ» → «يبدأ», «نَبَؤُاْ» → «نبأ» (37 words in each riwaya; 26:5 «فسيأتيهم أنباء…» read right was not
       // followed there, nor by the second ear: a false «أعد» of his 11-09 22:52 audio)
@@ -171,6 +198,13 @@ export function spokenForm(printed: string): string | undefined {
       .replace(/\u064E\u0624\u064F?\u0627[\u06DF\u0652]?(?=[\u06D6-\u06DC]*$)/, '\u064Eأ')
       .replace(new RegExp(`\u0631(${M}*)\u0621(${M}*)\u0627(${M}*)$`), 'رأى$3')
       .replace(/\u0648\u0670\u0627?[\u06E1\u0652]?/g, 'ا')
+      // a ya that only carries the dagger alif, inside the word: an alif to every transcript («أَدْر۪يٰكَ» → «أدراك»,
+      // «ءَات۪يٰنِۦَ» → «آتاني», «هَد۪يٰنَا», «مَوْل۪يٰكُمْ», «اَ۬لتَّوْر۪يٰةِ»: 335–340 words of each riwaya, 232 different ones in
+      // Warsh). c has «يا» there and the form below a bare «ي»: «آتاني» was 0.83 and 0.8 against them, never exact, and
+      // counted as a word changed, so no guard held on a stretch with one (HANDOFF «Bugs», the dagger-alif forms; the
+      // 11-21 live run of his 21:47 audio, 61 s: «فما آتاني», «أعد»). Not a ya with a vowel of its own («القِيَٰمة»,
+      // «ءَايَٰت», the vocative), which is a letter; the word's last one stays «ى» («موسى»).
+      .replace(/[\u0649\u064A\u06CC\u06D2]\u0670(?=[\u064B-\u065F\u06D6-\u06ED]*[\u0621-\u064A\u0671-\u06D3])/g, 'ا')
       .replace(/[\u0649\u06D2]\u0670(?=[\u064B-\u0652]*\u0629)/g, 'ا')
       .replace(/\u0670/g, '')
       .replace(new RegExp(`\u0640(${M}*)\u0654(${M}*)\u0627`, 'g'), 'آ$1$2')
@@ -206,6 +240,7 @@ const sameSeat = (x: string, y: string) =>
   (SEATS.has(x) && SEATS.has(y)) || (/[وؤ]/.test(x) && /[وؤ]/.test(y)) || (/[يئ]/.test(x) && /[يئ]/.test(y)) ||
   TWINS.some((t) => t.includes(x) && t.includes(y));
 const PREFIX = new Set('يتناأ'); // a first letter it swaps («ينزل» for «ننزل»)
+const STOPS = new Set('كتطقبدضج'); // the letters said with a closure: silence inside a word
 const FADED = new Set('نهاوي'); // a last letter it loses at a stop («يجأرو»)
 /** The heard word differs from the mushaf's only the way the transcription errs (11-09 campaign, the recorded reciters):
  *  a hamza or its seat, an alif written or dropped, the first letter dropped or swapped for a prefix letter, «ال»
@@ -228,6 +263,18 @@ export function joinLetters(text: string): string {
   }
   if (run) out.push(run);
   return out.join(' ');
+}
+
+// The surahs' opening letters as normalizeTranscript writes them (the one-letter ones are not matched at all).
+const OPENINGS = new Set(['الم', 'المص', 'الر', 'المر', 'كهيعص', 'طه', 'طسم', 'طس', 'يس', 'حم', 'عسق']);
+
+/** How close heard `w` is to a word as this riwaya's mushaf has it, in the spellings a transcript gives it: `c`'s «ءا» is
+ *  its «ا» («ءامنوا» / «امنوا»); `c`'s «اا», the madd after a hamza carried to the word before in Warsh («قَدْ كَانَتَ اٰيَٰتِے»,
+ *  c «ااياتي»; «اٰيَٰتِنَا», «اَ۬لَاٰيَٰتِ»: where the word has another dagger alif the spoken form drops both), its one alif; the
+ *  spoken form; the hamza on any seat. */
+function ownSim(w: string, W: { w: string; v?: string }): number {
+  const a = W.w.replace(/ءا/g, 'ا');
+  return Math.max(sim(w, a), a.includes('اا') ? sim(w, a.replace(/اا/g, 'ا')) : 0, W.v ? sim(w, W.v) : 0, sim(seatFold(w), seatFold(W.w)));
 }
 
 export function noiseLike(heard: string, own: string): boolean {
@@ -300,10 +347,11 @@ export function skeletonLatin(text: string): string {
 
 /**
  * A farsh word whose Hafs form the live transcript writes only when he reads it so (campaign 2026-11-09, agent A):
- * a consonant or the word's make-up differs («يخادعون»/«يخدعون», «نغفر»/«يغفر», «تعملون»/«يعملون»). Not the hamza
+ * a consonant or the word's make-up differs («نغفر»/«يغفر», «تعملون»/«يعملون», «عباد»/«عند»). Not the hamza
  * («يومنون»/«يؤمنون»: every transcriber writes the Hafs hamza for Warsh's ibdal, 13/13 on the user's sessions), not a
  * spelling («اامن»/«ءامن», «جزاؤا»/«جزاء», «بلقاء»/«بلقاي», «كلمه»/«كلمت», «وجنا»/«وجني»), not a long vowel alone
- * («ملك»/«مالك»: Gemini wrote «مالك» for Husary's «ملك»). Both words as normalizeTranscript writes them.
+ * («ملك»/«مالك»: Gemini wrote «مالك» for Husary's «ملك»; «يخادعون»/«يخدعون» is of that kind too, agent E 11-09: it
+ * was this comment's own first example until 2026-11-21). Both words as normalizeTranscript writes them.
  */
 export function robustFarsh(own: string, hafs: string): boolean {
   const ortho = (w: string) => w.replace(/^(و|ف|ب|ل|ك|و?ل|و?ب|و?ف)?اا/, (_m, p?: string) => (p ?? '') + 'ءا');
@@ -420,9 +468,74 @@ export class PositionTracker {
   private placing = 0; // words of the stretch being placed that are on the trail already (its earlier pieces)
   private better = -1; // …and how many of them the pieces followed in order: placed where it was only if that reads better
   private placed = false; // placeStretch found the stretch a place
+  /** A stretch's last word that is only the head of the mushaf's word there: the app's own cut fell inside the word
+   *  (a stretch is cut at a dip of 200 ms, which a soft consonant makes), and the transcript writes what it got of it.
+   *  2026-11-19 21:08, 183 s: «إني أخاف عليكم | عذاب يوم عظيم» read in one breath, cut after «عليكـ»; both hearings
+   *  wrote «عليك», no guard could vouch for the stretch, and «أعد» played. 22:13, 14 s: «ويجعل» for «ويجعلكم». Such a
+   *  word counts as read while it is the last one heard (shortAt, its place on the trail), and for good once the next
+   *  cut finds it still the last (shortKept): a word after it in the same stretch means it was not the cut's doing.
+   *  shortOdd: it would have counted as a word changed (odd), which is put back if it turns out not to be the last. */
+  private shortAt = -1;
+  private shortOdd = false;
+  private shortKept = new Set<number>();
+  private tailOf = -1; // the range's word whose head ended the stretch last cut: its tail may open the next one
+  /** The next word heard opens a stretch (the transcript of the stretch just cut comes after its cut). The cut can fall
+   *  on a word's first sound as it can inside its last word: «نحيي» for «لنحيي» at 25:49 (HANDOFF «Bugs»). A stretch's
+   *  first word that is the mushaf's word at its place but for its first letter counts as read, as a last word cut short
+   *  does (shortKept). Never a «و» or «ف» left out: that is the conjunction, a slip of his («قال» for «وقال»). */
+  private opens = false;
+  /** A stretch followed further back than the word loop looks (placeStretch: «a deliberate return»), whose first word
+   *  was also the word due at his place: his place then, where that stretch's words begin on the trail, and the word he
+   *  had to go back to then. A return to an ayah behind him and a slip into it, when it opens like the words due, read
+   *  the same; what tells them apart is the teacher's «أعد» (undoBack). */
+  private backFrom: { ptr: number; trail: number; slip: number } | null = null;
+
+  /** `w` is the head of the mushaf's word k, three letters at least and most of the word, one to three letters short.
+   *  Or two letters, half the word at least, when what is missing begins with a stop: the cut is made at a dip of 200 ms,
+   *  which the closure of a «ك» or a «ط» is in a slow recitation («عليـ|ـكم», «ويجعلـ|ـكم», «المضـ|ـطر», «أحـ|ـطت» in his 11-19
+   *  audio). «…ما خلق لكم رب | كم من أزواجكم» (21:08, 386 s) came as «…لكم رب» from both hearings in every live run of
+   *  11-21, and the teacher's «أعد» at that cut was played in three of six. Not «له» for «لهم», «من» for «منهم». */
+  private headOf(w: string, k: number): boolean {
+    const W = this.words[k];
+    if (!W || w.length < 2) return false;
+    return [W.w.replace(/ءا/g, 'ا'), W.v].some(
+      (f) => !!f && f.length > w.length && f.length - w.length <= 3 && (f.startsWith(w) || seatFold(f).startsWith(seatFold(w))) &&
+        (w.length >= 3 ? w.length >= f.length * 0.55 : w.length >= f.length * 0.5 && STOPS.has(f[w.length])),
+    );
+  }
+
+  /** `w` is the mushaf's word k without its first letter (not a conjunction), three letters of it at least. */
+  private tailless(w: string, k: number): boolean {
+    const W = this.words[k];
+    if (!W || w.length < 3) return false;
+    return [W.w.replace(/ءا/g, 'ا'), W.v].some((f) => !!f && f.length === w.length + 1 && !'وف'.includes(f[0]) && (f.endsWith(w) || seatFold(f).endsWith(seatFold(w))));
+  }
+
+  /** The word at trail index i was cut short by a cut (see shortAt): read, as far as anyone can tell. */
+  private forgiven(i: number): boolean {
+    return this.shortKept.has(i) || (i === this.shortAt && i === this.trail.length - 1);
+  }
+
+  /** How many words heard since the mark were cut short by a cut. */
+  private shortSince(m: { trail?: number }): number {
+    if (m.trail === undefined) return 0;
+    let n = this.shortAt >= m.trail && this.shortAt === this.trail.length - 1 ? 1 : 0;
+    for (const i of this.shortKept) if (i >= m.trail) n++;
+    return n;
+  }
+
+  /** Words heard since the mark that are the mushaf's own at their place (a last word cut short by the cut among them). */
+  exactSince(m: { exact: number; trail?: number }): number {
+    return this.exact - m.exact + this.shortSince(m);
+  }
 
   /** A word heard, onto the trail: followed at word k of the range (-1: nowhere), as the mushaf has it or not. */
   private walked(w: string, k: number) {
+    // a word after one taken as cut short, in the same stretch: that one was not the stretch's last
+    if (this.shortAt >= 0 && this.shortAt === this.trail.length - 1) {
+      if (this.shortOdd) this.odd++;
+      this.shortAt = -1;
+    }
     this.trail.push(k);
     this.said.push(w);
     if (k >= 0 && this.strays(w, k)) this.loose.add(this.trail.length - 1);
@@ -432,7 +545,7 @@ export class PositionTracker {
    *  Hafs's form of it. */
   private strays(w: string, k: number): boolean {
     const W = this.words[k];
-    const own = Math.max(sim(w, W.w.replace(/ءا/g, 'ا')), W.v ? sim(w, W.v) : 0, sim(seatFold(w), seatFold(W.w)));
+    const own = ownSim(w, W);
     const noise = own >= 0.88 || noiseLike(w, W.w) || (!!W.v && noiseLike(w, W.v));
     return !noise || (!!W.h && sim(w, W.h) > own);
   }
@@ -441,11 +554,60 @@ export class PositionTracker {
     this.trail.length = Math.min(this.trail.length, Math.max(0, n));
     this.said.length = this.trail.length;
     for (const i of [...this.loose]) if (i >= this.trail.length) this.loose.delete(i);
+    for (const i of [...this.shortKept]) if (i >= this.trail.length) this.shortKept.delete(i);
+    if (this.shortAt >= this.trail.length) this.shortAt = -1;
+    if (this.backFrom && this.backFrom.trail >= this.trail.length) this.backFrom = null;
   }
 
   /** The words (index into the range's words) last heard in Hafs's form at a robust farsh: his line marks their
    *  differing letters (wordAt). Read again in this riwaya's form, the mark goes. */
   private hafsAt = new Set<number>();
+
+  /** The opening letters at his place, as the mushaf has them, when the transcript wrote the letters of another opening
+   *  that begins like it or that it begins («طسم» for «طس», «الم» for «المص»). The transcription cannot tell them apart:
+   *  al-Naml's «طس» said right (2026-11-19 21:08, 733 s; Whisper «طاسين», Muaalem «طَااسِۦۦۦۦن», no mim) was written «طسم»
+   *  by the live transcript and «ط س م» by the second ear, and «أعد» played; he then tried al-Shuʿarāʾ's wording. Only
+   *  where the mushaf has opening letters within two words of his place. */
+  private openingLetters(text: string): string {
+    let own = '';
+    for (let k = Math.max(0, this.ptr - 2); k <= this.ptr + 2 && k < this.words.length && !own; k++) {
+      const W = this.words[k];
+      if (OPENINGS.has(W.w) && (k === 0 || this.words[k - 1].idx !== W.idx || OPENINGS.has(this.words[k - 1].w))) own = W.w;
+    }
+    if (!own) return text;
+    return text
+      .split(' ')
+      .map((w) => (w !== own && OPENINGS.has(w) && (w.startsWith(own) || own.startsWith(w)) ? own : w))
+      .join(' ');
+  }
+
+  /** The range's words that hold the vocative «يا» joined to them (VOCATIVE), in every form a transcript may write once
+   *  its «يا» and the word after it are put together (joinVocative). */
+  private vocative = new Set<string>();
+
+  /** «يا موسى», «يا أيها», «ويا قوم»: two words in every transcript, one in the mushaf. Followed word by word, «يا»
+   *  fitted nowhere and the word after it reached its place only by its tail («موسي» against «ياموسيا», never exact): no
+   *  guard could vouch for a stretch that holds one, nor could the second ear (2026-11-19 21:08, 969 s and 999 s: 27:10
+   *  read right twice after a «أعد», «second ear: … not right (not read: «يَٰمُوس۪ىٰ»)», «أعد» played both times). A «يا»
+   *  (or «ويا», «فيا») is put together with the word after it when the two make a word of the range. */
+  private joinVocative(text: string): string {
+    if (!this.vocative.size || !/(^| )[وف]?يا /.test(text)) return text;
+    const ws = text.split(' ');
+    const out: string[] = [];
+    for (let i = 0; i < ws.length; i++) {
+      const w = ws[i], next = ws[i + 1];
+      if (next && next.length >= 2 && /^[وف]?يا$/.test(w)) {
+        const both = w + next;
+        if (this.vocative.has(both) || [...this.vocative].some((v) => sim(both, v) >= 0.85)) {
+          out.push(both);
+          i++;
+          continue;
+        }
+      }
+      out.push(w);
+    }
+    return out.join(' ');
+  }
 
   /**
    * A whole stretch (the transcript arrives per stretch): where in the range does it fit best? If clearly
@@ -473,6 +635,8 @@ export class PositionTracker {
       // the stretch's words on the trail: each where it was placed (its pieces, already there, are taken back first)
       this.trim(this.trail.length - this.placing);
       f.per.forEach((k, i) => this.walked(ws[i], k));
+      const end = f.per[ws.length - 1];
+      if (end >= 0 && !this.exactly(ws[ws.length - 1], end) && this.headOf(ws[ws.length - 1], end)) [this.shortAt, this.shortOdd] = [this.trail.length - 1, false];
       // ...and the words heard just before it that the mushaf has just before its place: a first piece cut off from the
       // stretch («فأتبعوهم مشرقين» | «فلما تراءى الجمعان…», back at 26:60 after a «أعد»: 11-09 23:14) is his reading too
       const head = this.trail.length - ws.length;
@@ -557,8 +721,11 @@ export class PositionTracker {
       if (!(enough(back) || this.headRun(back) >= 4) || back.hit <= best.hit) return;
       if (behind.some((f) => f.hit >= back.hit && Math.abs(f.start - back.start) > 8)) return;
       for (let k = Math.max(0, this.ptr - 8); k < this.ptr + 8 && k < this.words.length; k++) if (fits(k).hit >= back.hit) return;
+      const was = this.ptr, slip = this.slipFrom;
       this.ptr = back.end;
       took(back);
+      // (the stretch begins with the word that was due: the place behind and his own open alike, see backFrom)
+      this.backFrom = was < this.words.length && simWord(ws[0], this.words[was]) >= 0.8 ? { ptr: was, trail: this.trail.length - ws.length, slip } : null;
       return;
     }
     const from = this.ayat[this.words[Math.max(0, Math.min(this.ptr, this.words.length) - 1)].idx]; // last ayah reached
@@ -596,6 +763,7 @@ export class PositionTracker {
     const curId = keepPosition ? this.current()?.id : undefined;
     this.ayat = ayat;
     this.words = [];
+    this.vocative = new Set();
     ayat.forEach((x, idx) => {
       // letters only: the sajda sign «۩» is a token of its own in `c` (13 ayat), which put every printed word out of line
       // and a waqf mark printed inside a word before its last alif («مَفْعُولۖاً» 4:46, «حِوَلۖاٗ» 18:103) split it in two
@@ -605,21 +773,30 @@ export class PositionTracker {
         .reduce<string[]>((out, w) => (w === 'ا' && out.length ? (out[out.length - 1] += w) : out.push(w), out), []);
       const printed = x.t.split(/\s+/).filter((t) => /[\u0621-\u064A\u0671-\u06D3]/.test(t));
       const hafs = new Map<number, string>();
-      for (const [r, h] of diffs[`${x.s}:${x.a}`] ?? []) {
+      for (const [r, h, at] of diffs[`${x.s}:${x.a}`] ?? []) {
         const [nr, nh] = [normalizeTranscript(r), normalizeTranscript(h)];
         if (nr === nh || nr.includes(' ') || nh.includes(' ')) continue; // same once unvowelled, or several words
-        const k = ws.findIndex((w, i) => w === nr && !hafs.has(i));
+        // the word's own place where the ayah has it more than once: 2:8 «يخادعون الله … وما يخادعون», the second of
+        // which Hafs reads «يخدعون». Tied to the first, Hafs's form said at the second was no Hafs form at all, only
+        // an alif the transcription dropped, and the «followed» guard vouched for it (agent U, 2026-11-21)
+        const k = at !== undefined && printed.length === ws.length && ws[at] === nr && !hafs.has(at) ? at : ws.findIndex((w, i) => w === nr && !hafs.has(i));
         if (k >= 0) hafs.set(k, nh);
       }
       // pk: the printed word it is in (a printed word can normalize to two words, or to none)
       const pk: number[] = [];
       printed.forEach((t, i) => normalizeTranscript(t).split(' ').filter(Boolean).forEach(() => pk.push(i)));
       const at = (k: number) => (pk.length === ws.length ? pk[k] : Math.min(printed.length - 1, Math.floor((k * printed.length) / ws.length)));
-      ws.forEach((w, k) => {
+      ws.forEach((w0, k) => {
+        let w = w0;
         const t = printed.length === ws.length ? printed[k] : undefined;
         const v = t ? spokenForm(t) : undefined;
         const h = hafs.get(k);
-        this.words.push({ w, idx, t, h, r: !!h && robustFarsh(w, h), v: v !== w ? v : undefined, pk: at(k) });
+        // (the word with its small ya or nun as the letter it is: what the transcript writes; see SMALL_LETTER)
+        if (t && SMALL_LETTER.test(t)) w = normalizeTranscript(saidSmall(t)).split(' ').join('') || w;
+        // (the spoken form drops the dagger alif, as in «هذا»: where that is Hafs's own reading of the word, «يُخَٰدِعُونَ» /
+        // «يخدعون», it is no form of this riwaya's word, or Hafs's reading counted as the mushaf's)
+        this.words.push({ w, idx, t, h, r: !!h && robustFarsh(w, h), v: v !== w && v !== h ? v : undefined, pk: at(k) });
+        if (t ? VOCATIVE.test(t) : w.length >= 5 && /^[وف]?يا/.test(w)) for (const f of [w, v]) if (f) this.vocative.add(f);
       });
     });
     this.ptr = 0;
@@ -632,6 +809,9 @@ export class PositionTracker {
     this.hits = [];
     this.trim(0);
     this.tail = [];
+    this.tailOf = -1;
+    this.opens = false;
+    this.backFrom = null;
     this.hafsAt.clear();
     this.reached = this.ptr;
     this.slipFrom = -1;
@@ -696,12 +876,28 @@ export class PositionTracker {
   feed(chunk: string): boolean {
     this.pending += chunk;
     // Only consume complete words (a chunk may end mid-word).
-    const lastSpace = this.pending.lastIndexOf(' ');
+    let lastSpace = this.pending.lastIndexOf(' ');
     if (lastSpace < 0) return false;
-    const done = joinLetters(normalizeTranscript(this.numbersAsWords(this.pending.slice(0, lastSpace))));
+    // ...and a «يا» with the word it calls: one that ends the text so far waits for it (the next chunk's first word)
+    const held = this.vocative.size ? this.pending.slice(0, lastSpace).match(/(^|\s)[وف]?يا\s*$/) : null;
+    if (held) lastSpace = held.index! + held[1].length - 1;
+    if (lastSpace < 0) return false;
+    const done = this.openingLetters(this.joinVocative(joinLetters(normalizeTranscript(this.numbersAsWords(this.pending.slice(0, lastSpace))))));
     this.pending = this.pending.slice(lastSpace + 1);
     const before = this.ptr;
-    const ws = done.split(' ').filter((w) => w.length >= 2);
+    const heard = done.split(' ').filter((w) => w.length >= 2);
+    // the stretch before ended inside a word (its head was heard): what opens this one may be that word's tail, no word
+    if (this.tailOf >= 0 && heard.length) {
+      const W = this.words[this.tailOf], due = this.words[this.ptr];
+      if (W && [W.w, W.v].some((f) => !!f && f.length > heard[0].length && f.endsWith(heard[0]))) heard.shift();
+      // …or what the transcript made of that tail: a word of three letters at most that is neither the word due nor the
+      // clipped word said again, with the word due right after it («وكن من أزواجكم» for «ـكم من أزواجكم», the same runs)
+      else if (W && due && heard.length >= 2 && heard[0].length <= 3 && simWord(heard[0], due) < 0.72 && simWord(heard[0], W) < 0.72 && simWord(heard[1], due) >= 0.88) heard.shift();
+      this.tailOf = -1;
+    }
+    const ws = heard;
+    const opening = this.opens && ws.length > 0; // its first word opens a stretch
+    if (ws.length) this.opens = false;
     if (ws.length >= 4) this.tail = []; // a piece long enough to be placed by itself
     if (!this.tail.length) this.tailAt = this.ptr;
     this.placed = false;
@@ -715,10 +911,23 @@ export class PositionTracker {
       this.tail = [];
       return true;
     }
+    // a short piece (with the pieces before it that fitted nowhere) that reads at the word he must go back to: followed
+    // there before the word loop takes one of its words for a like word near his place («عليهم», 27:72)
+    const kept = this.tail.length, all = kept + ws.length;
+    if (this.slipFrom >= 0 && ws.length && all >= 2 && all < 4 && this.trail.slice(this.trail.length - kept).every((k) => k < 0) && this.backToSlip([...this.tail, ...ws], kept)) {
+      this.seen += ws.length;
+      this.matched += all;
+      this.exact += all;
+      this.reached = Math.max(this.reached, this.ptr);
+      this.onTrack = true;
+      this.wentOn();
+      this.tail = [];
+      return true;
+    }
     let words = 0, inOrder = 0;
     const sure = this.matched >= 6, h0 = this.hits.length; // (placeStretch's rule: no skip before the place is confirmed)
-    for (const w of done.split(' ')) {
-      if (!w || w.length < 2) continue;
+    for (let i = 0; i < ws.length; i++) {
+      const w = ws[i];
       this.seen++;
       words++;
       let best = -1, bestScore = 0.72;
@@ -728,13 +937,29 @@ export class PositionTracker {
         const sc = simWord(w, this.words[k]) - Math.abs(k - this.ptr) * 0.004;
         if (sc > bestScore) { bestScore = sc; best = k; }
       }
+      // the last word so far, only the head of the mushaf's word at its place (the due word, when it reached none):
+      // the cut fell inside it (shortAt)
+      let short = false;
+      if (i === ws.length - 1) {
+        const k = best >= 0 ? best : this.ptr;
+        if (k <= this.ptr + 1 && !this.exactly(w, k) && this.headOf(w, k)) [short, best] = [true, k];
+      }
+      // …the stretch's first word, the mushaf's at its place (the due word, when it reached none) but for its first letter
+      let headless = false;
+      if (i === 0 && opening && !short) {
+        const k = best >= 0 ? best : this.ptr;
+        if (k <= this.ptr + 1 && !this.exactly(w, k) && this.tailless(w, k)) [headless, best] = [true, k];
+      }
       if (!this.placed) this.walked(w, best); // (a stretch placeStretch took where it was is on the trail already)
       if (best >= 0) {
         // exact only in this riwaya's own form: a Hafs form reaches the word but may be a real slip
         const W = this.words[best]; // «ءامنوا» is transcribed «امنوا»; the spoken form is this riwaya's own word too
-        const own = Math.max(sim(w, W.w.replace(/ءا/g, 'ا')), W.v ? sim(w, W.v) : 0, sim(seatFold(w), seatFold(W.w)));
-        if (own - Math.abs(best - this.ptr) * 0.004 >= 0.88) this.exact++;
-        else if (!noiseLike(w, W.w) && !(W.v && noiseLike(w, W.v))) this.odd++;
+        const own = ownSim(w, W);
+        const changed = !noiseLike(w, W.w) && !(W.v && noiseLike(w, W.v));
+        if (short) [this.shortAt, this.shortOdd] = [this.trail.length - 1, changed];
+        else if (headless) this.shortKept.add(this.trail.length - 1); // (counted as the mushaf's own through shortSince)
+        else if (own - Math.abs(best - this.ptr) * 0.004 >= 0.88) this.exact++;
+        else if (changed) this.odd++;
         if (W.h && sim(w, W.h) > own) this.hafs++;
         if (best >= this.ptr && best <= this.ptr + 2) inOrder++;
         this.hits.push(best);
@@ -801,6 +1026,14 @@ export class PositionTracker {
   /** A stretch ended (the session cut it): the pieces that come next are another stretch. */
   cut() {
     this.tail = [];
+    this.opens = true;
+    // the last word heard is the head of its word: this cut's stretch comes next, so the one before ended inside it
+    this.tailOf = -1;
+    if (this.shortAt >= 0 && this.shortAt === this.trail.length - 1) {
+      this.shortKept.add(this.shortAt);
+      this.tailOf = this.trail[this.shortAt];
+    }
+    this.shortAt = -1;
   }
 
   /** How many of a stretch's first words a fit follows one after the other from an ayah's first word (0: its first
@@ -819,6 +1052,34 @@ export class PositionTracker {
     if (a < 2 || b < 2 || a === b) return false;
     const W = this.words;
     return W[a - 1].idx === W[a - 2].idx && W[b - 1].idx === W[b - 2].idx && W[a - 1].w === W[b - 1].w && W[a - 2].w === W[b - 2].w;
+  }
+
+  /** Two or three words that follow nowhere near, and are the mushaf's own, one after the other, in the ayah he must go
+   *  back to (slipFrom) or the one before it, there alone: he went back. After a slip into a similar ayah far ahead his
+   *  place is there, out of the word loop's reach and of backToStart's 80 words, and what he reads back at his place
+   *  comes two and three words a piece (2026-11-19 22:10: «فانظر كيف كان عاقبة المجرمين» said for 27:60 «فساء مطر
+   *  المنذرين» was followed at 27:71; after the «أعد» he read «وأمطرنا عليهم مطرا | فساء مطر المنذرين» right, written
+   *  «(تلاوة لم أتابعها)»). */
+  private backToSlip(ws: string[], held: number): boolean {
+    if (this.slipFrom < 0 || this.slipFrom >= this.words.length) return false;
+    const W = this.words, at = W[this.slipFrom].idx;
+    let found = -1;
+    for (let k = 0; k + ws.length <= W.length && W[k].idx <= at; k++) {
+      if (W[k].idx < at - 1 || !ws.every((w, i) => this.exactly(w, k + i))) continue;
+      if (found >= 0) return false; // the words stand twice there
+      found = k;
+    }
+    if (found < 0 || found > this.slipFrom) return false; // (from the word he must go back to at the latest)
+    // …and not the words due at his place as well (a refrain: he may be reading on)
+    for (let k = this.ptr; k <= this.ptr + 1; k++) if (ws.every((w, i) => this.exactly(w, k + i))) return false;
+    this.trim(this.trail.length - held); // the pieces before it, which fitted nowhere, are its first words
+    ws.forEach((w, i) => {
+      this.hits.push(found + i);
+      this.walked(w, found + i);
+    });
+    this.ptr = found + ws.length;
+    if (this.ptr > this.slipFrom) this.slipFrom = -1; // read again, right, from where he left it
+    return true;
   }
 
   /** Two or three words that follow nowhere near, and are the first words of an ayah a little behind him, of that one
@@ -847,7 +1108,7 @@ export class PositionTracker {
   /** Heard `w` is word k as this riwaya's mushaf has it. */
   private exactly(w: string, k: number): boolean {
     const W = this.words[k];
-    return !!W && Math.max(sim(w, W.w.replace(/ءا/g, 'ا')), W.v ? sim(w, W.v) : 0, sim(seatFold(w), seatFold(W.w))) >= 0.88;
+    return !!W && ownSim(w, W) >= 0.88;
   }
 
   /** His last one or two words: each the mushaf's own at its place, one after the other up to his place, stopped
@@ -871,17 +1132,23 @@ export class PositionTracker {
    *  mushaf passed over between two words heard one after the other, each as the mushaf has it, one to three words apart
    *  (-1: none): this transcript's own witness that he left it out. Not across a cut (`cuts`: the trail at the cuts since
    *  the mark): a word is lost there by the transcription itself. */
-  heardSince(m: { trail?: number }, cuts: number[] = []): { words: number; reach: number; passed: number } {
+  heardSince(m: { trail?: number }, cuts: number[] = []): { words: number; reach: number; passed: number; head: string } {
     const from = m.trail ?? this.trail.length;
     let reach = 0, passed = -1;
     for (let i = from; i < this.trail.length; i++) {
       const k = this.trail[i];
-      if (k < 0 || this.loose.has(i)) continue;
+      const off = (j: number) => this.loose.has(j) && !this.forgiven(j);
+      if (k < 0 || off(i)) continue;
       reach = Math.max(reach, k + 1);
       const p = i > from ? this.trail[i - 1] : -1;
-      if (passed < 0 && p >= 0 && !this.loose.has(i - 1) && k > p + 1 && k <= p + 4 && !cuts.includes(i)) passed = p + 1;
+      if (passed < 0 && p >= 0 && !off(i - 1) && k > p + 1 && k <= p + 4 && !cuts.includes(i)) passed = p + 1;
     }
-    return { words: this.trail.length - from, reach, passed };
+    return { words: this.trail.length - from, reach, passed, head: this.said[from] ?? '' };
+  }
+
+  /** The mushaf's word k as the transcript is matched against it (letters only), '' past the range. */
+  plainAt(k: number): string {
+    return this.words[k]?.w ?? '';
   }
 
   /** Since the mark: the words he said that were followed nowhere, each with the word of the mushaf due when it was said
@@ -1007,6 +1274,12 @@ export class PositionTracker {
     return this.slipFrom >= 0 ? this.slipFrom : this.ptr;
   }
 
+  /** The word he is to read next as the teacher has it: his place, or the word a «أعد» sent him back to (or that he
+   *  slipped from into a similar ayah) while he has neither gone back to it nor read on. The page stays with it. */
+  dueAt(): number {
+    return this.fathAt();
+  }
+
   /** The ayah the reciter is in (or about to start). */
   current(): Ayah | undefined {
     if (!this.words.length) return undefined;
@@ -1072,7 +1345,7 @@ export class PositionTracker {
         pass = 0; // he went back: another run (k = p - 1 is the last word again: a stutter, a doubled word)
         back = true;
       }
-      if (this.loose.has(i)) lose(k);
+      if (this.loose.has(i) && !this.forgiven(i)) lose(k);
       else {
         if (k === brk && back) brk = -1; // gone back to and read right this time (the due word after an added one is no mending)
         pass++;
@@ -1087,7 +1360,34 @@ export class PositionTracker {
   /** The word of his not yet complete (feed keeps it until the next one comes) fits the next word of the mushaf. */
   pendingFits(): boolean {
     const last = normalizeTranscript(this.pending).trim();
-    return !last || this.ptr >= this.words.length || simWord(last, this.words[this.ptr]) >= 0.72;
+    return !last || this.ptr >= this.words.length || this.callsNext(last) || simWord(last, this.words[this.ptr]) >= 0.72;
+  }
+
+  /** Since the mark he was followed back to a place behind him (backFrom): the word that was due before that, or -1. */
+  wentBackSince(m: { trail?: number }): number {
+    return this.backFrom && m.trail !== undefined && this.backFrom.trail >= m.trail ? this.backFrom.ptr : -1;
+  }
+
+  /** That going back was the slip itself, not a return: a «أعد» fell on it. His place is the word that was due again
+   *  (returned). 2026-11-19 21:47, 185 s: due 27:43 «فلما جاءت قيل أهكذا عرشك», he said «فلما جاء سليمان قال أهكذا…», the
+   *  opening of 27:37: followed back there as a return; the «أعد» named 27:37 as the place to go back to, and 27:43 read
+   *  right next was «skip 27:37→27:43», a second «أعد» (221 s). */
+  undoBack(): number {
+    const b = this.backFrom;
+    this.backFrom = null;
+    if (!b) return -1;
+    this.ptr = Math.min(b.ptr, this.words.length);
+    this.slipFrom = b.slip;
+    this.skipped = null;
+    this.tail = [];
+    this.onTrack = true;
+    return this.ptr;
+  }
+
+  /** The word of his not yet complete is a «يا» waiting for the word it calls (feed), and the mushaf's next word holds
+   *  one: it fits. */
+  private callsNext(last: string): boolean {
+    return /^[وف]?يا$/.test(last) && this.vocative.has(this.words[this.ptr]?.w);
   }
 
   /** After a «أعد»: word k is where he must go back to. A fath starts there, and a stretch that reads there is
@@ -1121,7 +1421,7 @@ export class PositionTracker {
         this.odd !== (m.odd ?? 0) || !this.onTrack)
       return false;
     const last = normalizeTranscript(this.pending).trim(); // a word not yet complete: it must fit too
-    return !last || this.ptr >= this.words.length || simWord(last, this.words[this.ptr]) >= 0.72;
+    return !last || this.ptr >= this.words.length || this.callsNext(last) || simWord(last, this.words[this.ptr]) >= 0.72;
   }
 
   /** Since the mark: 3+ words, each as printed, in order with nothing left out (going back over them is a restart), up
@@ -1129,9 +1429,9 @@ export class PositionTracker {
   /** Since the mark: one or two words, each exactly the mushaf's next at his place (going back to read them again is no
    *  jump), none in its Hafs form, stopped inside an ayah: he paused after a word or two and goes on. A «أعد» on that is
    *  the model taking an unfinished phrase for a wrong one (11-09 campaign: «طسم» alone, resumed at 26:2). */
-  shortRight(m: { seen: number; exact: number; jumps: number; hafs?: number; at?: number }): boolean {
+  shortRight(m: { seen: number; exact: number; jumps: number; hafs?: number; at?: number; trail?: number }): boolean {
     const seen = this.seen - m.seen;
-    return seen >= 1 && seen <= 2 && this.exact - m.exact === seen && this.jumps === m.jumps && this.hafs === (m.hafs ?? 0) && this.onTrack &&
+    return seen >= 1 && seen <= 2 && this.exactSince(m) === seen && this.jumps === m.jumps && this.hafs === (m.hafs ?? 0) && this.onTrack &&
       (this.midAyah() || this.wholeAyah(m.at));
   }
 
@@ -1144,11 +1444,11 @@ export class PositionTracker {
       (this.ptr === this.words.length || this.words[this.ptr].idx !== idx);
   }
 
-  readRight(m: { seen: number; exact: number; jumps: number }): boolean {
+  readRight(m: { seen: number; exact: number; jumps: number; trail?: number }): boolean {
     const seen = this.seen - m.seen;
-    if (!(seen >= 3 && this.exact - m.exact === seen && this.jumps === m.jumps && this.onTrack && this.midAyah())) return false;
+    if (!(seen >= 3 && this.exactSince(m) === seen && this.jumps === m.jumps && this.onTrack && this.midAyah())) return false;
     const last = normalizeTranscript(this.pending).trim(); // feed keeps a word until it is complete: the stretch's last one
-    return !last || sim(last, this.words[this.ptr].w.replace(/ءا/g, 'ا')) >= 0.88;
+    return !last || this.callsNext(last) || sim(last, this.words[this.ptr].w.replace(/ءا/g, 'ا')) >= 0.88;
   }
 
   /** Is this word in the text around the reciter's place? In salat the teacher may only say those (a fath). */

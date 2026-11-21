@@ -232,7 +232,8 @@ function session(at: [number, number, number?]) {
   now += 5000;
   t.read(5, 'قال آمنتم له', 'قبل أن آذن لكم');
   r = t.reply('أعِد');
-  check('the ayah read again from its start, right, in pieces: not played (followed)', !r.played && /^muted \((followed|corrected)\)/.test(r.muted), r);
+  // (since 11-21 its first piece is followed at the place the «أعد» sent him back to with no jump counted: «breath»)
+  check('the ayah read again from its start, right, in pieces: not played (followed)', !r.played && /^muted \((followed|corrected|breath)\)/.test(r.muted), r);
 }
 {
   // 22:52 at 437–445 s: «قالوا أرجه وابعث» («وأخاه» left out) → «أعد» at 442 s while he says «في المدائن حاشرين» → «أعد»

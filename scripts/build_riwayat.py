@@ -6,7 +6,9 @@ github.com/thetruetruth/quran-data-kfgqpc) into client/public/riwayat/<key>/:
   surahs.json        surah names and ayah counts in this riwaya's counting
   mutashabihat.json  phrases (4-5 opening words) shared by several ayat, for the exam
   diff.json          words read differently from Hafs (farsh), keyed "surah:ayah" in this riwaya's
-                     numbering: the live prompt lists them so the model stops "correcting" to Hafs
+                     numbering: the live prompt lists them so the model stops "correcting" to Hafs.
+                     Each [word, Hafs's]; where the ayah has that word more than once, a third element:
+                     which of its words it is (0-based, the tokens with letters), for the tracker
   font.woff2
 
   to_hafs.json       "surah:ayah" → Hafs global ayah id (Shamela's tafsir index; other numberings)
@@ -39,6 +41,14 @@ def normalize_arabic(text):
 
 def words(t):
     return [w for w in NUM.sub(' ', t.replace('\xa0', ' ')).split() if re.search('[ء-ي]', w)]
+
+
+def clean(t):
+    """The ayah's text as the app keeps it: a waqf mark that stands alone is on its word (Doori and Soosi 4:44), and
+    no double space (4 to 8 ayat of six riwayat, most of Soosi). The 2026-11-08 data audit made these two repairs in
+    the built files only: this script then gave back the unrepaired text."""
+    t = re.sub(r' (?=[ۖ-ۜ] )', '', t.strip())
+    return re.sub(r' {2,}', ' ', t)
 
 
 def norm(w, vowels):
@@ -89,17 +99,23 @@ def compare(R, H, hid):
             j = next((wmap[k] for k in range(i, min(i + 8, len(ra))) if k in wmap), None)
             if j is not None:
                 to_hafs[f'{s}:{a}'] = hid[(s, ha[j][0])]
+        first = {}  # ayah → the index in ra of its first word
+        for i, (a, _) in enumerate(ra):
+            first.setdefault(a, i)
         for op, i1, i2, j1, j2 in sm.get_opcodes():
             pairs = []
             if op == 'equal':
-                pairs = [(ra[i1 + k], ha[j1 + k][1]) for k in range(i2 - i1) if norm(ra[i1 + k][1], 1) != norm(ha[j1 + k][1], 1)]
+                pairs = [(ra[i1 + k], ha[j1 + k][1], i1 + k) for k in range(i2 - i1) if norm(ra[i1 + k][1], 1) != norm(ha[j1 + k][1], 1)]
             elif i1 < len(ra):
-                pairs = [((ra[i1][0], ' '.join(w for _, w in ra[i1:i2])), ' '.join(w for _, w in ha[j1:j2]))]
-            for (a, w), h in pairs:
+                pairs = [((ra[i1][0], ' '.join(w for _, w in ra[i1:i2])), ' '.join(w for _, w in ha[j1:j2]), i1)]
+            for (a, w), h, i in pairs:
                 w = re.sub(r'[ۖ-ۜ۞۩]', '', w).strip()
                 h = re.sub(r'[ۖ-ۜ۞۩]', '', h).strip()
                 if w and h and 'ۧ' not in h:
-                    out.setdefault(f'{s}:{a}', []).append([w, h])
+                    # the ayah has this word more than once (2:8 «يخادعون», the second of which Hafs reads «يخدعون»):
+                    # which one it is, or the tracker ties Hafs's form to the first
+                    same = [x for b, x in ra if b == a and normalize_arabic(x) == normalize_arabic(w)]
+                    out.setdefault(f'{s}:{a}', []).append([w, h, i - first[a]] if len(same) > 1 else [w, h])
     return out, to_hafs
 
 
@@ -133,7 +149,7 @@ for key in KEYS:
         name = (x.get('sura_name_ar') or x.get('sora_name_ar')).strip()
         surahs.setdefault(x['s'], {'no': x['s'], 'name_ar': name, 'name_en': (x.get('sura_name_en') or x.get('sora_name_en')).strip(), 'ayah_count': 0, 'start_page': page, 'start_juz': int(x['jozz'])})
         surahs[x['s']]['ayah_count'] += 1
-        ayat.append({'id': int(x['id']), 's': x['s'], 'a': x['a'], 'p': page, 'j': int(x['jozz']), 'h': None, 'th': None, 't': x['aya_text'].strip(), 'c': normalize_arabic(x['aya_text'])})
+        ayat.append({'id': int(x['id']), 's': x['s'], 'a': x['a'], 'p': page, 'j': int(x['jozz']), 'h': None, 'th': None, 't': clean(x['aya_text']), 'c': normalize_arabic(x['aya_text'])})
     diff, to_hafs = ({}, {f"{x['s']}:{x['a']}": x['id'] for x in H}) if key == 'hafs' else compare(R, H, hid)
     out = os.path.join(PUBLIC, key)
     os.makedirs(out, exist_ok=True)
