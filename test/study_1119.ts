@@ -860,7 +860,7 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
 // Solomon for a while.» (b2 f12, 25 s; he then read on from 27:27) and 27:22 with announced=true on «…and they are
 // address to» (a3 f13, 153 s; the session ended with his place at 27:22). Both transcriptions wrote English.
 {
-  const open = async (said: string, ear: string | null | undefined, args: Record<string, unknown>, opts: { screen?: 'mushaf' | 'talk'; typed?: boolean; again?: boolean; before?: string } = {}) => {
+  const open = async (said: string, ear: string | null | undefined, args: Record<string, unknown>, opts: { screen?: 'mushaf' | 'talk'; typed?: boolean; again?: boolean; atOnce?: boolean; before?: string } = {}) => {
     const p = page([27, 1], [27, 27, 0], opts.screen ?? 'mushaf');
     p.s.deps.ear = { feed() {}, warm() {}, rest() {}, close() {}, cut: async () => null };
     p.s.outCtx = {};
@@ -879,6 +879,7 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
       p.s.cuts.at(-1).ear = { heard: { text: ear, stretches: 1 } };
       await p.tool('open_mushaf', args);
     }
+    if (opts.atOnce) await p.tool('open_mushaf', args);
     const answers = p.sent.filter((x) => x.includes('functionResponses'));
     return { pos: p.pos(), notOpened: answers.filter((x) => x.includes('لم يُفتح')).length, calls: answers.length, ev: p.events.filter((e) => e.startsWith('open ')).map((e) => e.slice(0, 120)) };
   };
@@ -903,6 +904,8 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   check('an Arabic request in the seconds before it: opened', r.pos === '27:1:0', r);
   r = await open(solomon, solomon, { surah: 27, ayah: 1 }, { again: true });
   check('asked again within half a minute: the second call opens', r.pos === '27:1:0' && r.notOpened === 1 && r.calls === 2, r);
+  r = await open(solomon, solomon, { surah: 27, ayah: 1 }, { atOnce: true });
+  check('the same call again at once, nothing heard since (a5 f13, 0.8 s later): still not opened', r.pos === '27:27:0' && r.notOpened === 2 && r.calls === 2, r);
   r = await open(solomon, solomon, { surah: 27, ayah: 1, announced: true }, { typed: true });
   check('a request typed or tapped after it: opened', r.pos === '27:1:0', r);
   r = await open(solomon, solomon, { surah: 27, ayah: 1 }, { screen: 'talk' });

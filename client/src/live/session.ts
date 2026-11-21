@@ -399,7 +399,9 @@ const OPEN_ASK_MS = 60_000; // on the page, another surah asked for in a word or
 const BARE_COMMAND = /^(اقرا|اقراها|اقرئي|شغل|شغلها|اسمعني|اسمعها|افتح|افتحها|هات|هاتها|التاليه|الايه|الان|لي)$/;
 const ASKS_STEM = /اقرا|شغل|اسمع|افتح|تالي|هات/;
 const MADE_UP_MS = 30_000; // a request taken as made up, asked again this soon: run
-const FOREIGN_MS = 6000; // words written in another language: an open_mushaf this soon after them answers them
+// words written in another language: an open_mushaf this soon after them answers them (the first transcript can be a
+// stretch behind: 5.1 s in the live run where the second ear had «Tonight you open for me no?» and it nothing yet)
+const FOREIGN_MS = 10_000;
 // a place named in another language: a number, or the word for a surah, an ayah, a page, a juz, a hizb
 const PLACE_NAMED = /[\d\u0660-\u0669]|\b(sura[ht]?|sourates?|aya[ht]?|ayet|verses?|versets?|pages?|juz|hizb|chapters?|chapitres?)\b/;
 /** Latin letters as a plain keyboard has them: lower case, no marks, no ‘ ’ («Āl-‘Imrān» → «al-imran»). */
@@ -684,6 +686,7 @@ export class RecitationSession {
   private madeUpCall: { tool: string; at: number } | null = null; // on the page: the last tool call not run as a request nobody made
   private foreign: { text: string; at: number } | null = null; // the last words written with no Arabic letter in them
   private otherTongueAt = 0; // on the page: an open_mushaf not run as an answer to talk in another language
+  private otherTongueCut: unknown = null; // …and the stretch it answered: the call again after a new one is «asked again»
   private nudged = ''; // the last unanswered request the model was reminded of (once)
   private shownPage = 0; // the mushaf page he turned to last (mushaf mode): «من أول الصفحة»
   // …and when he turned to it with his place kept (openAt): reading on from that page is a move, not ayat left out
@@ -942,10 +945,11 @@ export class RecitationSession {
    *  they are address to» (the session ended there: the next one would resume at 27:22, not 27:27). Returns what was
    *  written when the place is not to be opened, '' to open it: no second ear or no reading of that stretch by it,
    *  Arabic in either writing or in a stretch of the last seconds, a place named, a request typed or tapped, or
-   *  open_mushaf called again within half a minute. */
+   *  open_mushaf called again within half a minute after another stretch was heard (not at once: in the live run where
+   *  this first held, 27:27 on «…And they are addressed with the Islam like», the model made the same call 0.8 s later). */
   private async otherTongue(target: Ayah): Promise<string> {
-    const again = Date.now() - this.otherTongueAt < MADE_UP_MS;
-    this.otherTongueAt = 0;
+    const again = Date.now() - this.otherTongueAt < MADE_UP_MS && this.cuts.at(-1) !== this.otherTongueCut;
+    if (again) this.otherTongueAt = 0;
     const f = this.foreign;
     if (!this.onPage || !this.deps.ear || this.praying || this.exam || again || !f || Date.now() - f.at > FOREIGN_MS || Date.now() - this.typedAt < ASKED_MS) return '';
     if (this.openAsked?.s === target.s && Date.now() - this.openAsked.at < OPEN_ASK_MS) return ''; // (his answer to «أتريد الانتقال إلى سورة …؟», in any language)
@@ -959,6 +963,7 @@ export class RecitationSession {
     const name = latin(this.deps.mushaf.surahs.find((x) => x.no === target.s)?.name_en ?? '').split(/[^a-z]+/).filter(Boolean).at(-1)?.replace(/h$/, '') ?? '';
     if (PLACE_NAMED.test(both) || (name.length >= 4 && both.replace(/[^a-z]/g, '').includes(name))) return '';
     this.otherTongueAt = Date.now();
+    this.otherTongueCut = c;
     this.ev.onEvent(`open ${target.s}:${target.a} on «${f.text.slice(-50)}» (another language, no place named; the second ear: «${heard.slice(-50)}»): not opened`);
     return f.text;
   }
