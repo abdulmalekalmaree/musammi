@@ -474,9 +474,18 @@ export class PositionTracker {
    *  wrote «عليك», no guard could vouch for the stretch, and «أعد» played. 22:13, 14 s: «ويجعل» for «ويجعلكم». Such a
    *  word counts as read while it is the last one heard (shortAt, its place on the trail), and for good once the next
    *  cut finds it still the last (shortKept): a word after it in the same stretch means it was not the cut's doing.
-   *  shortOdd: it would have counted as a word changed (odd), which is put back if it turns out not to be the last. */
+   *  shortOdd: it would have counted as a word changed (odd), which is put back if it turns out not to be the last.
+   *  And only when the cut was a dip inside continuous speech (`dip`): a real slip has the same shape («كتب عليك» for
+   *  «عليكم», «قال» for «قالوا»), and a reciter who says the wrong word often stops right after it. A word the cut
+   *  itself clipped is followed by his voice at once (the three cases above: 100 ms); a word he stopped on is not.
+   *  Not forgiven, it stays followed at its place as a word changed (loose, odd), where it is the teacher's to judge. */
   private shortAt = -1;
   private shortOdd = false;
+  /** The cut that ended the stretch whose words are coming in was a dip inside continuous speech: his voice was back
+   *  within a moment (the session says so, from the mic: session.ts HEAD_DIP_MS; the second ear's reading is given the
+   *  session's answer). False until told: a last word cut short is then not taken as read (the second review of
+   *  2026-11-21, M3: forgiven at every cut, «…كتب عليك» before a real pause was muted as a breath). */
+  dip = false;
   private shortKept = new Set<number>();
   private tailOf = -1; // the range's word whose head ended the stretch last cut: its tail may open the next one
   /** The next word heard opens a stretch (the transcript of the stretch just cut comes after its cut). The cut can fall
@@ -520,13 +529,24 @@ export class PositionTracker {
 
   /** The word at trail index i was cut short by a cut (see shortAt): read, as far as anyone can tell. */
   private forgiven(i: number): boolean {
-    return !this.strict && (this.shortKept.has(i) || (i === this.shortAt && i === this.trail.length - 1));
+    return !this.strict && (this.shortKept.has(i) || (this.dip && this.pendingShort() === i));
+  }
+
+  /** The last word heard, when it is only the head of its word and no cut has settled it yet: its place on the trail (-1: none). */
+  private pendingShort(): number {
+    return this.shortAt >= 0 && this.shortAt === this.trail.length - 1 ? this.shortAt : -1;
+  }
+
+  /** That word as he said it and the word of the range it is the head of: for the session's event at the next cut. */
+  cutShort(): { said: string; k: number } | null {
+    const i = this.pendingShort();
+    return i < 0 || this.strict ? null : { said: this.said[i], k: this.trail[i] };
   }
 
   /** How many words heard since the mark were cut short by a cut. */
   private shortSince(m: { trail?: number }): number {
     if (m.trail === undefined || this.strict) return 0;
-    let n = this.shortAt >= m.trail && this.shortAt === this.trail.length - 1 ? 1 : 0;
+    let n = this.dip && this.pendingShort() >= m.trail ? 1 : 0;
     for (const i of this.shortKept) if (i >= m.trail) n++;
     return n;
   }
@@ -946,10 +966,12 @@ export class PositionTracker {
       }
       // the last word so far, only the head of the mushaf's word at its place (the due word, when it reached none):
       // the cut fell inside it (shortAt)
-      let short = false;
+      // (forced: it reached that word only as its head. Should the cut turn out to be no dip, it is no word of the
+      // mushaf there: a word changed, whatever the transcription's own kind of difference allows)
+      let short = false, forced = false;
       if (i === ws.length - 1 && !this.strict) {
         const k = best >= 0 ? best : this.ptr;
-        if (k <= this.ptr + 1 && !this.exactly(w, k) && this.headOf(w, k)) [short, best] = [true, k];
+        if (k <= this.ptr + 1 && !this.exactly(w, k) && this.headOf(w, k)) [short, forced, best] = [true, best < 0, k];
       }
       // …the stretch's first word, the mushaf's at its place (the due word, when it reached none) but for its first letter
       let headless = false;
@@ -958,12 +980,13 @@ export class PositionTracker {
         if (k <= this.ptr + 1 && !this.exactly(w, k) && this.tailless(w, k)) [headless, best] = [true, k];
       }
       if (!this.placed) this.walked(w, best); // (a stretch placeStretch took where it was is on the trail already)
+      if (forced && !this.placed) this.loose.add(this.trail.length - 1);
       if (best >= 0) {
         // exact only in this riwaya's own form: a Hafs form reaches the word but may be a real slip
         const W = this.words[best]; // «ءامنوا» is transcribed «امنوا»; the spoken form is this riwaya's own word too
         const own = ownSim(w, W);
         const changed = !noiseLike(w, W.w) && !(W.v && noiseLike(w, W.v));
-        if (short) [this.shortAt, this.shortOdd] = [this.trail.length - 1, changed];
+        if (short) [this.shortAt, this.shortOdd] = [this.trail.length - 1, changed || forced];
         else if (headless) this.shortKept.add(this.trail.length - 1); // (counted as the mushaf's own through shortSince)
         else if (own - Math.abs(best - this.ptr) * 0.004 >= 0.88) this.exact++;
         else if (changed) this.odd++;
@@ -1035,12 +1058,15 @@ export class PositionTracker {
     this.tail = [];
     this.opens = true;
     // the last word heard is the head of its word: this cut's stretch comes next, so the one before ended inside it
+    // …when that cut was a dip in his voice (`dip`). After a real pause the word stands as he said it: a word changed
     this.tailOf = -1;
-    if (this.shortAt >= 0 && this.shortAt === this.trail.length - 1 && !this.strict) {
-      this.shortKept.add(this.shortAt);
-      this.tailOf = this.trail[this.shortAt];
-    }
+    const short = this.pendingShort();
+    if (short >= 0 && this.dip && !this.strict) {
+      this.shortKept.add(short);
+      this.tailOf = this.trail[short];
+    } else if (short >= 0 && this.shortOdd) this.odd++;
     this.shortAt = -1;
+    this.dip = false; // (this cut's own: not known until his voice is back)
   }
 
   /** How many of a stretch's first words a fit follows one after the other from an ayah's first word (0: its first
@@ -1433,8 +1459,10 @@ export class PositionTracker {
    *  too. On such a stretch the transcript cannot tell a slip from a mishearing. */
   followed(m: { seen: number; jumps: number; matched?: number; hafs?: number; odd?: number }): boolean {
     const seen = this.seen - m.seen;
+    // (a last word cut short that is not taken as read, the cut being no dip, is a word changed already: see shortOdd)
+    const odd = this.odd + (this.shortOdd && this.pendingShort() >= 0 && !this.forgiven(this.shortAt) ? 1 : 0);
     if (m.matched === undefined || seen < 3 || this.matched - m.matched !== seen || this.jumps !== m.jumps || this.hafs !== (m.hafs ?? 0) ||
-        this.odd !== (m.odd ?? 0) || !this.onTrack)
+        odd !== (m.odd ?? 0) || !this.onTrack)
       return false;
     const last = normalizeTranscript(this.pending).trim(); // a word not yet complete: it must fit too
     return !last || this.ptr >= this.words.length || this.callsNext(last) || simWord(last, this.words[this.ptr]) >= 0.72;

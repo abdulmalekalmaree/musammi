@@ -330,6 +330,14 @@ const REPEAT_MS = 30000; // the same remark again within this, with nothing new 
 // 66.4 and 67.6 s on «الله خير», «ما», «بلال»).
 const VOUCHED_MS = 8000;
 const VOUCHED = /^(breath|followed|short|corrected|same breath|repeat|second ear)/;
+// A stretch's last word that is only the head of the mushaf's word («عليك» for «عليكم»: reference.ts headOf) is taken as
+// read only when the cut that ended the stretch fell inside continuous speech: the whole quiet around it, from his last
+// voiced frame to his next, lasted this long at most (a cut is made 200–300 ms into it, so 500 is his voice back within
+// 400 ms of the cut). The app's own cut inside a word, at a stop's closure, is such a dip (2026-11-19 21:08, 183 s,
+// «عليـ|ـكم»; 22:13, 14 s, «ويجعلـ|ـكم»); a wrong word he stops on is followed by a real pause, and is the teacher's to
+// judge. The owner has not decided this trade: the stricter default (review R2 of 11-21, M3). `Infinity`: such a word is
+// read at every cut, whatever follows it (F's rule of 11-21).
+const HEAD_DIP_MS = 500;
 const AFTER_CLIP_MS = 4000; // after the recorded fath the model may still whisper it: not played
 const ASKED_MS = 12000; // a tool's answer or an app note may be answered a generation later: a remark this soon after one is not «on nothing»
 // The correction word is a recording played by the client, not the model's voice: always the same calm word, and the
@@ -540,7 +548,8 @@ export class RecitationSession {
   // the last cuts: the tracker at each (the stretch's words come back after it), when it fell, when its stretch began
   // and what came back of it (for the why-answer); of: the range the mark was taken in
   // ear: what the second ear heard when the stretch ended (undefined: not in yet; null: it cannot tell)
-  private cuts: { m: ReturnType<PositionTracker['mark']>; at: number; began: number; of: Ayah[]; said: string; ear?: { heard?: Heard | null } }[] = [];
+  // quiet: the silence so far when it fell; then the whole quiet around it once his voice is back (HEAD_DIP_MS), voiced
+  private cuts: { m: ReturnType<PositionTracker['mark']>; at: number; began: number; of: Ayah[]; said: string; quiet?: number; voiced?: boolean; ear?: { heard?: Heard | null } }[] = [];
   // a «أعِد» waiting for the second ear's words of the last stretch (EAR_WAIT_MS): the generation's end is kept until then
   private earWait: { timer: ReturnType<typeof setTimeout>; ended: unknown[]; at: number } | null = null;
   private stretchBegan = 0; // his first voiced frame since the last cut
@@ -1608,6 +1617,7 @@ export class RecitationSession {
     if (this.seg.speaking && !deaf) {
       this.voiceSinceGen += 100;
       this.stretchVoiced += 100;
+      if (!this.stretchBegan) this.voiceBack(now);
       this.stretchBegan ||= now;
       this.voiceFrom ??= Math.max(0, this.tapePos - pcm.length - TAPE_BEFORE);
     }
@@ -1675,11 +1685,15 @@ export class RecitationSession {
     }
     if (cut || (this.cutOwed && this.seg.silentMs >= DEFAULT_PAUSES.pauseMs)) {
       this.cutOwed = false;
+      // the words that come back now are this stretch's: placed together, not with the one before. (Before the marks:
+      // a last word of the stretch before that this cut settles as a word changed is that stretch's, not this one's)
+      this.cutShort();
+      this.tracker.cut();
+      this.tracker.dip = !Number.isFinite(HEAD_DIP_MS); // (this cut's own: known when his voice is back, voiceBack)
       this.stretchMark = { ...this.tracker.mark(), reached: this.tracker.reached };
       this.stretchFrom = this.lastCut;
       this.lastCut = this.tracker.mark();
-      this.tracker.cut(); // the words that come back now are this stretch's: placed together, not with the one before
-      this.cuts = [...this.cuts.slice(-9), { m: this.lastCut, at: now, began: this.stretchBegan || now, of: this.tracker.ayat, said: '' }];
+      this.cuts = [...this.cuts.slice(-9), { m: this.lastCut, at: now, began: this.stretchBegan || now, of: this.tracker.ayat, said: '', quiet: this.seg.silentMs }];
       this.earCut();
       this.stretchBegan = 0;
       this.ev.onEvent(`cut lvl=${this.seg.level.toFixed(3)}`);
@@ -1726,6 +1740,28 @@ export class RecitationSession {
       clearTimeout(this.hardTimer);
       this.hardTimer = setTimeout(() => this.reopen(), 5000);
     }
+  }
+
+  /** His first voiced frame since the last cut: how long the quiet around that cut lasted, from his last voiced frame
+   *  before it. A dip inside continuous speech (HEAD_DIP_MS) is where the app's own cut clips a word, and the tracker is
+   *  told: only then is the stretch's last word, cut short, taken as read. */
+  private voiceBack(now: number) {
+    const c = this.cuts.at(-1);
+    if (!c || c.voiced) return;
+    c.voiced = true;
+    c.quiet = Math.max(0, now - c.at + (c.quiet ?? 0) - 100);
+    this.tracker.dip ||= c.quiet <= HEAD_DIP_MS;
+  }
+
+  /** A cut is about to be made and the last word heard is only the head of its word: said for the session's events
+   *  whether it is taken as read (the cut before it was a dip in his voice) or left to the teacher (a real pause). */
+  private cutShort() {
+    const h = this.tracker.cutShort(), c = this.cuts.at(-1);
+    if (!h || !c || c.of !== this.tracker.ayat) return;
+    const word = this.tracker.wordAt(h.k)?.text ?? '';
+    this.ev.onEvent(this.tracker.dip
+      ? `clipped «${word}»: «${h.said}» heard, his voice back after ${c.voiced ? c.quiet : '?'} ms of quiet: read`
+      : `«${h.said}» for «${word}» before a pause${c.voiced ? ` of ${c.quiet} ms` : ''}: not read as clipped`);
   }
 
   /** Words only come back when a stretch closes, so while he recites this is the screen's sign that the voice goes
@@ -2029,7 +2065,7 @@ export class RecitationSession {
     // the stretch before heard as the mushaf has it, is not left out (his place is after it)
     const before = mine[from - 1]?.ear?.heard?.text;
     const lost = before ? t.heardOn(win[0].m.at, joinLetters(normalizeTranscript(before)).split(' ').filter((w) => w.length >= 2)) : 0;
-    const o = secondOpinion(t.ayat, this.deps.mushaf.diffs, win[0].m.at + lost, e.heard.text, first, { strict: this.praying });
+    const o = secondOpinion(t.ayat, this.deps.mushaf.diffs, win[0].m.at + lost, e.heard.text, first, { strict: this.praying, dip: this.tracker.dip });
     return { ...o, why: lost && o.right ? `${o.why}, +${lost} at the cut` : o.why, heard: e.heard.text };
   }
 

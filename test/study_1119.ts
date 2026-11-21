@@ -39,8 +39,10 @@ function tracker(open: [number, number], at?: [number, number, number]) {
  *  the marks whole (with the trail, which the tolerance rules count by), the tracker told (cut(): the next word heard
  *  opens a stretch), the cut kept. Until the second review of 11-21 this helper built `stretchMark` without `trail`
  *  and never cut, so the salat guard and the rules for a stretch's first and last word were tested on other semantics
- *  than the session's (review R2, S4). The words come in through the session, as Google's transcript does. */
-function reply(said: string, stretch: string, opts: { open: [number, number]; at?: [number, number, number]; before?: string; praying?: boolean; mode?: 'mushaf' }) {
+ *  than the session's (review R2, S4). The words come in through the session, as Google's transcript does.
+ *  `dip`: the stretch's own cut fell inside continuous speech, his voice back at once (what the session tells the
+ *  tracker from the mic, HEAD_DIP_MS: only then is a last word cut short read). Without it: he stopped there. */
+function reply(said: string, stretch: string, opts: { open: [number, number]; at?: [number, number, number]; before?: string; praying?: boolean; mode?: 'mushaf'; dip?: boolean }) {
   const events: string[] = [], teacher: string[] = [];
   const ev: any = new Proxy({}, { get: (_t, k) => (k === 'onEvent' ? (e: string) => events.push(e) : k === 'onTeacher' ? (t: string) => teacher.push(t) : () => {}) });
   const s: any = new RecitationSession({ mushaf: { key: 'warsh', quran, surahs: [], diffs }, mode: opts.mode } as any, ev);
@@ -53,19 +55,20 @@ function reply(said: string, stretch: string, opts: { open: [number, number]; at
   const t = tracker(opts.open, opts.at);
   s.tracker = t;
   s.lastCut = t.mark();
-  const cut = () => {
+  const cut = (dip: boolean) => {
+    t.cut();
+    t.dip = dip;
     s.stretchMark = { ...t.mark(), reached: t.reached };
     s.stretchFrom = s.lastCut;
     s.lastCut = t.mark();
-    t.cut();
     s.cuts = [...s.cuts.slice(-9), { m: s.lastCut, at: Date.now(), began: Date.now(), of: t.ayat, said: '' }];
   };
   const hear = (text: string) => s.handle({ serverContent: { inputTranscription: { text: text + ' ' } } });
   if (opts.before) {
-    cut();
+    cut(true);
     hear(opts.before);
   }
-  cut();
+  cut(!!opts.dip);
   hear(stretch);
   s.heardWords = Math.max(s.heardWords, 4); // (the «nothing heard» and «repeat» rules are not what these cases test)
   s.handle({ serverContent: { outputTranscription: { text: said } } });
@@ -100,11 +103,12 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   s.current = { s: at[0], a: at[1] };
   s.lastCut = s.tracker.mark();
   const hear = (text: string) => s.handle({ serverContent: { inputTranscription: { text: text + ' ' } } });
-  const cut = () => {
+  const cut = (dip = false) => { // (dip: this cut fell inside continuous speech, see reply())
+    s.tracker.cut();
+    s.tracker.dip = dip;
     s.stretchMark = { ...s.tracker.mark(), reached: s.tracker.reached };
     s.stretchFrom = s.lastCut;
     s.lastCut = s.tracker.mark();
-    s.tracker.cut();
     s.cuts = [...s.cuts.slice(-9), { m: s.lastCut, at: Date.now(), began: Date.now(), of: s.tracker.ayat, said: '' }];
     s.finishYou();
   };
@@ -191,12 +195,14 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
 // ── 2. A stretch cut inside a word ────────────────────────────────────────────────────────────────────────────────
 // 11-19 21:08, 183 s: «إني أخاف عليكم عذاب يوم عظيم» in one breath (Muaalem: «…ءَخَاافُعَلَيكُمعابَيَومِن…»), cut at a
 // dip after «عليكـ»; both hearings wrote «إني أخاف عليك», «أعد» played. 22:13, 14 s: «ويكشف السوء | ويجعل|كم خلفاء».
+// Each of these cuts fell inside one breath, his voice back in the next frame (`dip`): since the second review of 11-21
+// (M3) the word is read only then; the same words before a real pause are in test/review2_fixes.ts (played).
 {
-  let rep = reply('أعِد', 'إني أخاف عليك', { open: [26, 128], at: [26, 134, 0], before: 'وجنات وعيون', mode: 'mushaf' });
+  let rep = reply('أعِد', 'إني أخاف عليك', { open: [26, 128], at: [26, 134, 0], before: 'وجنات وعيون', mode: 'mushaf', dip: true });
   check('«إني أخاف عليك» ending a stretch at «عليكم» (183 s): not played', !rep.played && rep.muted.startsWith('muted (breath)'), rep);
   rep = reply('أعِد', 'إني أخاف عليك عذاب يوم عظيم', { open: [26, 128], at: [26, 134, 0], before: 'وجنات وعيون', mode: 'mushaf' });
   check('«عليك» for «عليكم» inside a stretch (words after it): played', rep.played && !rep.muted, rep);
-  rep = reply('أعِد', 'ويجعل', { open: [27, 60], at: [27, 64, 6], before: 'السوء', mode: 'mushaf' });
+  rep = reply('أعِد', 'ويجعل', { open: [27, 60], at: [27, 64, 6], before: 'السوء', mode: 'mushaf', dip: true });
   check('«السوء | ويجعل» ending at «ويجعلكم» (22:13, 14 s): not played', !rep.played && rep.muted.startsWith('muted'), rep);
   rep = reply('أعِد', 'وجعل', { open: [27, 60], at: [27, 64, 6], before: 'السوء', mode: 'mushaf' });
   check('«وجعل» for «ويجعلكم» (not its head): played', rep.played && !rep.muted, rep);
@@ -205,6 +211,7 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   let m = t.mark();
   t.feed('أمن يجيب المض ');
   check('«المض» ending a stretch reaches «المضطر»', t.position()?.word === 3, t.position());
+  t.dip = true;
   t.cut();
   t.feed('طر إذا دعاه ويكشف السوء ');
   let r = t.since(m);
@@ -212,7 +219,7 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   // two letters of four, the cut at a stop's closure: «…ما خلق لكم رب | كم من أزواجكم» (the 11-21 live runs of his 21:08
   // audio, 386 s: «…لكم رب» from both hearings in all six, the teacher's «أعد» at that cut in three, played)
   const lut = 'أتأتون الذكران من العالمين وتذرون ما خلق لكم رب';
-  rep = reply('أعِد', lut, { open: [26, 160], at: [26, 165, 0], mode: 'mushaf' });
+  rep = reply('أعِد', lut, { open: [26, 160], at: [26, 165, 0], mode: 'mushaf', dip: true });
   check('«…ما خلق لكم رب» ending a stretch at «ربكم» (386 s): not played', !rep.played && rep.muted.startsWith('muted'), rep);
   rep = reply('أعِد', lut + ' من أزواجكم', { open: [26, 160], at: [26, 165, 0], mode: 'mushaf' });
   check('«رب» for «ربكم» inside a stretch (words after it): played', rep.played && !rep.muted, rep);
@@ -222,6 +229,7 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
     t = tracker([26, 160], [26, 165, 0]);
     m = t.mark();
     t.feed(lut + ' ');
+    t.dip = true;
     t.cut();
     t.feed(next + ' ');
     r = t.since(m);
@@ -230,13 +238,15 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   t = tracker([26, 160], [26, 165, 0]);
   m = t.mark();
   t.feed(lut + ' ');
+  t.dip = true;
   t.cut();
   t.feed('في أزواجكم بل أنتم قوم عادون ');
   check('…a word said for the next one («في» for «من») is not that tail', t.since(m).brk >= 0, t.since(m));
   t = tracker([26, 160], [26, 165, 0]);
   m = t.mark();
   t.feed(lut + ' ');
-  const o2 = secondOpinion(t.ayat, diffs, m.at, lut, t.heardSince(m));
+  t.dip = true;
+  const o2 = secondOpinion(t.ayat, diffs, m.at, lut, t.heardSince(m), { dip: true });
   check('the second ear on «…ما خلق لكم رب»: right', o2.right, o2);
   // a word after it in the same stretch (no cut between): it was not the cut's doing
   t = tracker([27, 32], [27, 33, 0]);
@@ -251,7 +261,8 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   t.feed('وجنات وعيون ');
   t.cut();
   t.feed('إني أخاف عليك ');
-  const o = secondOpinion(t.ayat, diffs, m.at, 'وجنات وعيون إني أخاف عليك', t.heardSince(m));
+  t.dip = true;
+  const o = secondOpinion(t.ayat, diffs, m.at, 'وجنات وعيون إني أخاف عليك', t.heardSince(m), { dip: true });
   check('the second ear on «وجنات وعيون إني أخاف عليك»: right', o.right, o);
 }
 

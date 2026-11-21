@@ -78,10 +78,10 @@ function live(open: [number, number], at: [number, number, number], opts: { scre
     s.handle({ serverContent: { inputTranscription: { text: text + ' ' } } });
   };
   const read = (words: string, pause: number | null = null) => {
-    const cuts = events.filter((e) => e.startsWith('cut ')).length;
+    const cuts = events.filter((e) => e.startsWith('cut lvl')).length;
     voice(2000);
     quiet(200);
-    if (events.filter((e) => e.startsWith('cut ')).length !== cuts + 1) throw new Error('no cut after 200 ms of quiet');
+    if (events.filter((e) => e.startsWith('cut lvl')).length !== cuts + 1) throw new Error('no cut after 200 ms of quiet');
     if (pause !== null) {
       quiet(pause);
       voice(400); // his voice goes on: the next stretch has begun
@@ -173,6 +173,61 @@ function live(open: [number, number], at: [number, number, number], opts: { scre
     second = x.say(word);
     check(`${where}: …then «كتب على» (the mushaf's own two words): the same one, not played`, !first.played && !second.played && second.muted.startsWith('muted'), { first, second });
   }
+}
+
+// ── M3a. Out of salat: a last word cut short is read only when the cut was a dip inside continuous speech ─────────
+// The review's probe1/probe4, talk screen: «…كتب عليك» (pause) for «عليكم» and «…في الأرض قال» (pause) for «قالوا» were
+// muted as a breath on d257fa6. The cut that clipped «عليـ|ـكم» in his session (11-19 21:08, 183 s) fell inside one
+// breath: his voice was back in the next frame. The quiet around the cut tells the two apart (session HEAD_DIP_MS).
+{
+  for (const screen of ['talk', 'mushaf'] as const) {
+    const at = (open: [number, number], place: [number, number, number], words: string, pause: number | null, before?: string) => {
+      const x = live(open, place, { screen });
+      if (before) x.read(before, 0);
+      x.read(words, pause);
+      const r = x.say('أعِد');
+      x.read('ثم', 0); // (the next cut: what it says of the word)
+      return { ...r, ev: x.events.filter((e) => e.includes('clipped')).join(' | ') };
+    };
+    let r = at([2, 180], [2, 182, 0], 'يا أيها الذين آمنوا كتب عليك', null);
+    check(`${screen}: «…كتب عليك» for «عليكم», then he stays silent (2:182): «أعد» is played`, r.played && !r.muted, r);
+    r = at([2, 180], [2, 182, 0], 'يا أيها الذين آمنوا كتب عليك', 1000);
+    check(`${screen}: …then a pause of a second and he reads on: played, and the session says why`, r.played && !r.muted && /«عليك» for «[^»]+» before a pause of 1200 ms: not read as clipped/.test(r.ev), r);
+    r = at([2, 180], [2, 182, 0], 'يا أيها الذين آمنوا كتب عليك', 400);
+    check(`${screen}: …a pause of 600 ms: played`, r.played && !r.muted, r);
+    r = at([2, 8], [2, 10, 0], 'وإذا قيل لهم لا تفسدوا في الأرض قال', null);
+    check(`${screen}: «…في الأرض قال» for «قالوا», then a pause (2:10): played`, r.played && !r.muted, r);
+    r = at([26, 160], [26, 165, 0], 'أتأتون الذكران من العالمين وتذرون ما خلق لكم رب', null);
+    check(`${screen}: «…ما خلق لكم رب» for «ربكم», then a pause (26:166): played`, r.played && !r.muted, r);
+    // the app's own cut inside the word, his voice going on: read, as since 11-21 (his sessions' three cases)
+    r = at([26, 128], [26, 134, 0], 'إني أخاف عليك', 0, 'وجنات وعيون');
+    check(`${screen}: «إني أخاف عليـ|ـكم» in one breath (11-19 21:08, 183 s): not played`, !r.played && r.muted.startsWith('muted (breath)') && /^clipped «[^»]+»: «عليك» heard, his voice back after 200 ms of quiet: read/.test(r.ev), r);
+    r = at([27, 60], [27, 64, 5], 'ويجعل', 0, 'ويكشف السوء');
+    check(`${screen}: «ويكشف السوء | ويجعلـ|ـكم» in one breath (22:13, 14 s): not played`, !r.played && r.muted.startsWith('muted'), r);
+    r = at([26, 160], [26, 165, 0], 'أتأتون الذكران من العالمين وتذرون ما خلق لكم رب', 0);
+    check(`${screen}: «…ما خلق لكم ربـ|ـكم» in one breath (21:08, 386 s): not played`, !r.played && r.muted.startsWith('muted'), r);
+    r = at([2, 180], [2, 182, 0], 'يا أيها الذين آمنوا كتب عليك', 300);
+    check(`${screen}: a quiet of 500 ms around the cut is still a dip: not played`, !r.played && r.muted.startsWith('muted'), r);
+  }
+  // the second ear's reading ends at the same cut: it vouches for the clipped word only when the cut was a dip
+  const t = tracker([2, 180], [2, 182, 0]);
+  const m = t.mark();
+  t.feed('يا أيها الذين آمنوا كتب عليك ');
+  let o = secondOpinion(t.ayat, diffs, m.at, 'يا أيها الذين آمنوا كتب عليك', t.heardSince(m), { dip: false });
+  check('the second ear on «…كتب عليك» before a pause: not right', !o.right, o);
+  t.dip = true;
+  o = secondOpinion(t.ayat, diffs, m.at, 'يا أيها الذين آمنوا كتب عليك', t.heardSince(m), { dip: true });
+  check('…at a dip in his voice: right', o.right, o);
+  // a word he stopped on is no clipped word: what opens the next stretch is no tail of it, and the stretch after it is
+  // judged by itself («followed» is not lost to the stretch before)
+  const u = tracker([26, 160], [26, 165, 0]);
+  const mu = u.mark();
+  u.feed('أتأتون الذكران من العالمين وتذرون ما خلق لكم رب ');
+  u.cut();
+  const next = u.mark();
+  u.feed('كم من أزواجكم بل أنتم قوم عادون ');
+  check('«…لكم رب» (a pause) then «كم من أزواجكم…»: «كم» is a word he said, not the tail of «ربكم»', u.since(mu).brk >= 0 && u.seen - next.seen === 7, { r: u.since(mu), seen: u.seen - next.seen });
+  check('…and the word he stopped on is a word changed in its own stretch, not in the next', next.odd === mu.odd + 1 && u.odd === next.odd, { before: mu.odd, atCut: next.odd, now: u.odd });
 }
 
 console.log(fails ? `${fails} failing` : 'all ok');

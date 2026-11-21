@@ -84,7 +84,7 @@ const COVER = 0.7; // the second transcript must hold this share of the words th
  *   times of 31, and it took the «أعِد» back 19 times; said after «قالوا نعبد أصناما» instead, both wrote «ماذا» every
  *   time. With the rule, 6 runs: the «أعِد» played in all 4 where the first hearing had «ماذا»).
  */
-export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard: string, first: FirstHearing, how: { strict?: boolean } = {}): Opinion {
+export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard: string, first: FirstHearing, how: { strict?: boolean; dip?: boolean } = {}): Opinion {
   // the opening letters spelled apart are one word (the tracker joins them, but only if they reach it: «ط س م» for 26:1,
   // his 22:49 audio replayed, was dropped letter by letter here and «طسم» counted as not read)
   const said = joinLetters(normalizeTranscript(heard)).split(' ').filter((w) => w.length >= 2);
@@ -95,6 +95,7 @@ export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard:
     const t = new PositionTracker();
     t.setRange(ayat, false, diffs);
     t.strict = !!how.strict; // (in salat it vouches for no word the transcript did not write as the mushaf has it)
+    t.dip = !!how.dip; // (its reading ends at the stretch's own cut: a last word cut short is read only if that was a dip)
     t.matched = 6; // his place is known: a stretch that reads further on is a skip, not a start
     t.startAtWord(at);
     const m = t.mark();
