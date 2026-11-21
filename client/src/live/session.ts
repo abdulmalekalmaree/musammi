@@ -2184,7 +2184,9 @@ export class RecitationSession {
         // the words that find his place (11-10 19:01, 129 s and 199 s: «سمع الله لمن حمده، الله أكبر», «الله أكبر» and
         // al-Fatiha's head placed as 2:215, «…منه اكبر عند الله والفتنه اكبر…»)
         if (this.salatWords(ayahWords)) ayahWords = '';
-        const chunkWords = plain(t).split(/\s+/).filter(isWord).length;
+        // (every word of two letters counts here, a «يا» too: what the «nothing heard» guard goes by. R2's runs of 11-10
+        // 12:41 replayed: a real «أعد» whose only new words were «يا» was muted as said on nothing when it did not)
+        const chunkWords = plain(t).split(/\s+/).filter((w) => w.length >= 2).length;
         const before = this.tracker.save();
         let moved = ayahWords.trim() ? this.tracker.feed(ayahWords + ' ') : false;
         // the words this chunk followed: its hits (a stretch the tracker placed further on, a skip or a move, adds hits
