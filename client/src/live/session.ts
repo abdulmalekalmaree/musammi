@@ -699,7 +699,8 @@ export class RecitationSession {
   private nudged = ''; // the last unanswered request the model was reminded of (once)
   private shownPage = 0; // the mushaf page he turned to last (mushaf mode): «من أول الصفحة»
   // …and when he turned to it with his place kept (openAt): reading on from that page is a move, not ayat left out
-  private turned: { page: number; at: number } | null = null;
+  // (hits: the tracker's words followed so far when he turned: what he reads at his own place after that undoes it)
+  private turned: { page: number; at: number; hits: number } | null = null;
   private lastPlayed: Played | null = null; // the last ayat of the recorded mushaf played for him («التالية» goes on from there)
   // A lesson under way («حفّظني ثلاث آيات ثلاث آيات»): the app holds it, not the model's memory. Each step plays, he repeats
   // it, and when he has read it to its end with no «أعد» the app plays the next step itself (campaign 2026-11-09: the
@@ -2865,6 +2866,16 @@ export class RecitationSession {
     }
     const fresh = t.hits.slice(this.hitsSeen);
     this.hitsSeen = t.hits.length;
+    // A page he looked at with his place kept (openAt) counts as where he went only until he reads on at his own place:
+    // three words followed there one after the other since the look (a common word of the new page's first words can
+    // match near his old place; three in a row do not). What he leaves out after that is left out. For two minutes after
+    // the look any skip that landed on that page was a silent «move» (he slides from the bottom of 382 to 383 and back,
+    // reads on for a minute, then leaves out 382's last ayah: no «أعد», the second review of 11-21, S1)
+    if (this.turned) {
+      const page = this.turned.page;
+      const own = t.hits.slice(this.turned.hits).filter((k) => t.ayahAt(k)?.p !== page);
+      if (own.some((k, i) => i >= 2 && own[i - 1] === k - 1 && own[i - 2] === k - 2)) this.turned = null;
+    }
     if (fresh.length) {
       this.stretchHits.push(...fresh);
       this.ev.onWords(fresh.map((k) => t.printedAt(k)).filter((x): x is WordAt => !!x), false);
@@ -3057,7 +3068,7 @@ export class RecitationSession {
     if (how === 'turned' && cur && this.everFollowed && this.tracker.matched >= HELD_WORDS && this.tracker.ayat.includes(at) && Math.abs(page - cur.p) <= 1) {
       this.ev.onEvent(`page ${page} (${at.s}:${at.a}): his place ${cur.s}:${cur.a} kept`);
       this.shownPage = page;
-      this.turned = { page, at: Date.now() };
+      this.turned = { page, at: Date.now(), hits: this.tracker.hits.length };
       return true;
     }
     this.turned = null;

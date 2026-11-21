@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs';
 import { RecitationSession } from '../client/src/live/session';
 import { secondOpinion } from '../client/src/live/ear';
 import { PositionTracker, rangeFrom } from '../client/src/live/reference';
+import { normalizeTranscript as n } from '../client/src/utils/arabic';
 (globalThis as any).WebSocket = { OPEN: 1 };
 const R = 'client/public/riwayat/';
 const load = (k: string, f: string) => JSON.parse(readFileSync(`${R}${k}/${f}`, 'utf8'));
@@ -302,6 +303,41 @@ function live(open: [number, number], at: [number, number, number], opts: { scre
     r = after([26, 160], [26, 165, 0], 'أتأتون الذكران من العالمين وتذرون ما خلق لكم رب', 'له من أزواجكم بل أنتم قوم');
     check(`${screen}: …then «له من أزواجكم…» (a word with nothing of «كم»): played`, r.played && !r.muted, r);
   }
+}
+
+// ── S1. A page he looked at is forgotten once he reads on at his own place ────────────────────────────────────────
+// The review's scenario: near the bottom of a page he slides to the next one to look and back (his place kept), reads
+// on at his place, then leaves out his page's last ayah and goes on with the next page's first. For two minutes after
+// the look, any skip that landed on that page was «moved … (he turned to page N)»: silent.
+{
+  const text = (s: number, a: number) => n(ayah(s, a).c);
+  const first = quran.find((x) => x.s === 27 && x.p === 382); // the next page's first ayah
+  const lastA = first.a - 1; // his page's last ayah
+  const peek = (readOn: boolean) => {
+    const x = live([27, 45], [27, lastA - 2, 0], { screen: 'mushaf' });
+    x.s.openAt(first.id, 382); // he slides to 382 and back
+    const kept = x.pos();
+    if (readOn) {
+      x.hear(text(27, lastA - 2)); // …and reads on at his place
+      x.hear(text(27, lastA - 1));
+    }
+    x.hear(`${text(27, first.a)} ${text(27, first.a + 1).split(' ').slice(0, 3).join(' ')}`); // the page's last ayah left out
+    return { kept, pos: x.pos(), ev: x.events.filter((e) => /^(moved|skip|page)/.test(e)), notes: x.sent.filter((t) => t.includes(`الآية ${first.a}`)).length };
+  };
+  let r = peek(true);
+  check(`page 382 looked at with his place at 27:${lastA - 2} (page 381): kept`, r.kept === `27:${lastA - 2}:0` && r.ev.some((e) => /^page 382 .*kept/.test(e)), r);
+  check(`…he reads 27:${lastA - 2}–${lastA - 1} at his place, then leaves out 27:${lastA} and reads 27:${first.a}: a skip, the teacher is told`,
+    r.ev.some((e) => e.startsWith(`skip 27:${lastA - 1}→27:${first.a}`)) && !r.ev.some((e) => e.includes('he turned to page')) && r.notes === 1, r);
+  // what the rule is for stays: he turns the page and reads on from it at once
+  r = peek(false);
+  check(`…he reads from page 382 right after turning to it: a move, as before`, r.ev.some((e) => /^moved 27:\d+→27:\d+ \(he turned to page 382\)/.test(e)) && r.notes === 0, r);
+  // …also when its first words come two a piece and a common one of them matches near his old place («إن», 26:121)
+  const y = live([26, 112], [26, 120, 3], { screen: 'mushaf' });
+  y.s.tracker.feed('إن في ذلك لآية ');
+  y.s.openAt(ayah(26, 137).id, 373);
+  for (const piece of ['إن هذا', 'إلا خلق', 'الأولين وما نحن', 'بمعذبين فكذبوه فأهلكناهم']) y.hear(piece);
+  const ev = y.events.filter((e) => /^(moved|skip|page)/.test(e));
+  check('he turns to 373 before his page\'s end and reads on from it, the words in small pieces: a move', y.pos().startsWith('26:139') && ev.some((e) => /^moved 26:\d+→26:137 \(he turned to page 373\)/.test(e)) && !y.sent.some((t) => /ترك ما بينهما/.test(t)), { pos: y.pos(), ev });
 }
 
 console.log(fails ? `${fails} failing` : 'all ok');
