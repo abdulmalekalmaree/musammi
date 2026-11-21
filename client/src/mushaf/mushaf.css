@@ -149,6 +149,50 @@
   display: inline-block;
   font-size: 1.3em;
   line-height: 1;
+  /* a button: a tap opens the ayah's menu (AyahMenu.tsx) */
+  position: relative;
+  font-family: inherit;
+  border-radius: 50%;
+  touch-action: manipulation;
+  transition: color 0.2s ease, filter 0.2s ease;
+}
+
+/* what the finger can hit: 45 × 49 px at a phone's size (measured in the render), around a sign of 19 × 25,
+   without moving a word */
+.num::after {
+  content: '';
+  position: absolute;
+  inset: -12px -13px;
+}
+
+.num:active,
+.num.sel {
+  color: var(--parchment);
+  filter: drop-shadow(0 0 0.3em var(--ink));
+}
+
+/* the reader's bookmark: a drop of ink over the sign, as the dots of a Maghrebi mushaf */
+.num.marked::before {
+  content: '';
+  position: absolute;
+  top: -0.12em;
+  left: 50%;
+  width: 0.2em;
+  height: 0.2em;
+  margin-left: -0.1em;
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: 0 0 0.3em var(--ink);
+}
+
+/* the ayah whose menu is open, or the one the reader was just taken to: written in the riwaya's ink; on a hidden
+   page, where nothing is written, a wash of it over the words' places */
+.w.sel {
+  color: var(--ink);
+}
+
+.is-hidden .w.sel:not(.on) {
+  background: var(--ink-soft);
 }
 
 .num svg {
@@ -211,6 +255,40 @@
   color: var(--hafs-ink);
 }
 
+/* a word his stretch reached that was not followed: written dim in its place, as the conversation writes it
+   (index.css .line.you .dim); a doubt, not a verdict, and a repeat that follows it writes it plainly */
+.is-hidden .w.doubt:not(.on) {
+  color: var(--doubt);
+  opacity: 0.75;
+}
+
+/* ── the larger page (settings «تكبير الصفحة»): it scrolls inside its frame, its 15 lines as they are ── */
+.mushaf.zoom .mpage {
+  overflow: auto;
+  justify-content: flex-start;
+  align-items: flex-start;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+}
+
+.mushaf.zoom .mpage::-webkit-scrollbar {
+  display: none;
+}
+
+.mushaf.zoom .mpage-in {
+  flex: 0 0 auto;
+  max-width: none;
+  height: auto;
+  min-height: 100%;
+  margin-inline: auto;
+  padding-bottom: 14px;
+}
+
+.mushaf.zoom .mpage-in:not(.opening) .mlines {
+  grid-template-rows: none;
+  grid-auto-rows: 2.05em;
+}
+
 /* where a «أعد» fell earlier in the session: a faint patch, hidden or not */
 .w.missed {
   background: color-mix(in srgb, #e0675f 14%, transparent);
@@ -229,7 +307,7 @@
 /* ── the screen around the page ─────────────────────── */
 .app.mapp {
   max-width: 720px;
-  padding: max(6px, env(safe-area-inset-top)) 8px max(8px, env(safe-area-inset-bottom));
+  padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
   grid-template-rows: auto minmax(0, 1fr) auto auto;
   grid-template-columns: minmax(0, 1fr);
   row-gap: 4px;
@@ -248,17 +326,30 @@
   color: var(--ink);
   font-size: 1rem;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
+/* one line whatever it says: a longer status is cut, and nothing under it moves */
 .mstatus {
   color: var(--faint);
   font-size: 0.85rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   display: flex;
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-end;
   gap: 6px;
   align-items: center;
+}
+
+.mstatus-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.mstatus .prayer {
+  flex-shrink: 0;
 }
 
 .mstatus.on {
@@ -351,11 +442,12 @@
   flex-shrink: 0;
 }
 
+/* the eye and «ماذا أقول؟» on one side of the orb, the index and «المزيد» on the other */
 .mbar {
   display: grid;
-  grid-template-columns: 1fr auto 1fr auto;
+  grid-template-columns: 1fr 1fr auto 1fr 1fr;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .mtool {
@@ -384,64 +476,53 @@
   --size: 76px;
 }
 
-.mmenu-body p {
-  color: var(--parchment-dim);
-  line-height: 1.9;
-}
-
-/* where he is (the conversation screen's line under the status) and «إنهاء الجلسة» (its button under the writing) */
-.mmenu-body .mwhere {
-  color: var(--ink);
-}
-
-.mmenu-body .mend {
-  align-self: flex-start;
-  margin-top: 8px;
-}
-
-.mmenu-body .link {
-  align-self: flex-start;
-  margin-top: 0;
-  text-decoration: none;
-}
-
-.mgoto input {
-  width: 8.5em;
-  min-height: 40px;
-  border-radius: 10px;
+/* what the page says back to a tap (a bookmark set, where the session will start, why a recording does not play) */
+.mtoast,
+.mhint {
+  position: absolute;
+  inset-inline: 8px;
+  z-index: 2;
+  margin-inline: auto;
+  width: fit-content;
+  max-width: calc(100% - 16px);
+  padding: 6px 16px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--night-3) 94%, transparent);
   border: 1px solid var(--rule);
-  background: var(--night-2);
   color: var(--parchment);
-  font: inherit;
-  font-size: 0.95rem;
-  padding-inline: 10px;
+  font-family: var(--ui);
+  font-size: 0.92rem;
+  line-height: 1.7;
   text-align: center;
+  box-shadow: 0 10px 30px rgba(4, 6, 20, 0.45);
+  animation: rise 0.25s ease-out;
 }
 
-.mindex {
-  gap: 0;
+/* over the page's own header line (its surah and juz), never over a line of the mushaf */
+.mtoast,
+.mhint {
+  top: -4px;
 }
 
-.mindex-row {
-  display: grid;
-  grid-template-columns: 2.4em 1fr auto;
-  align-items: center;
-  gap: 10px;
-  min-height: 48px;
-  padding-inline: 6px;
-  border-bottom: 1px solid var(--rule);
-  text-align: start;
-}
-
-.mindex-no,
-.mindex-page {
-  color: var(--faint);
+/* shown a few times until the ayah menu has been opened once: nothing on the page says its signs can be tapped */
+.mhint {
+  color: var(--parchment-dim);
   font-size: 0.85rem;
-  font-variant-numeric: tabular-nums;
+  cursor: pointer;
 }
 
-.mindex-name {
+.mhint-sign {
   font-family: var(--quran);
-  font-size: 1.3rem;
-  color: var(--parchment);
+  color: var(--ink);
+  font-size: 1.25em;
+  line-height: 1;
+  vertical-align: -0.12em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msaid,
+  .mtoast,
+  .mhint {
+    animation: none;
+  }
 }

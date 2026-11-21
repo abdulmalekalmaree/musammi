@@ -32,7 +32,11 @@
 - **الحرف الذي تقرؤه بقراءة حفص** يُكتب في الصفحة بلون حفص الأخضر، كما في شاشة الكلام، وتمحوه إعادتُك الكلمة على ورش.
 - **«المحادثة»** في قائمة «المزيد»: الجلسة مكتوبةً كما في شاشة الكلام (ما قرأتَه، والكلمة التي لم يتابعها التطبيق باهتة، وكلام شيخك كله)، وموضعك. ويبقى كلام الشيخ فوق الصفحة أطول إذا طال، ولمسُه يفتح المحادثة. وفي القائمة أيضاً «إنهاء الجلسة».
 - **ترجمة المعاني** بست وثلاثين لغة من QuranEnc.com: «ترجم لي الآية بالفرنسية» تظهر الآية وترجمتها ومصدرها، و«اقرأ ترجمتها بالأردية» يقرؤها شيخك من النص المخزَّن كما هو. الترجمات بعدّ حفص وعلى قراءته، فتُعلَّم آيات الفرش بـ«الترجمة على قراءة حفص». ولا ترجمة في الصلاة.
-- **الفهرس**: السور بصفحاتها، أو رقم صفحة. والرابط `?p=50` يفتح الصفحة 50.
+- **الفهرس**: السور بصفحاتها، والأجزاء والأحزاب، وعلاماتك، وخانة «اذهب إلى» لرقم صفحة أو لسورة وآية («الكهف 10»، «18:10»). والرابط `?p=50` يفتح الصفحة 50.
+- **اضغط علامة آخر الآية** فتُفتح قائمتها بجانبها: «استمع» (بعدد مرات «التكرار») و«من هنا» إلى آخر السورة، بصوت القارئ المسجّل، ولو قبل بدء الجلسة وبلا مفتاح؛ و«أقرأ من هنا»؛ و«المتشابهات» (الآيات التي تشبهها في ألفاظها، تنتقل إليها)؛ و«علامة»؛ و«نسخ» و«مشاركة»؛ وموضع الآية: صفحتها وجزؤها وحزبها وربعه وثمنه.
+- **«ماذا أقول؟»** أسفل الصفحة (وفي شاشة الكلام تحت الدائرة، مع «دليل البدء»): ما تطلبه من شيخك مجموعاتٍ بأمثلتها. في أثناء الجلسة يُرسَل المثال الذي تضغطه إلى شيخك مكتوباً.
+- **الإعدادات** في «المزيد»: لون الصفحة (ليلي، ورقي، أسود)، و«تكبير الصفحة» (تكبر وتُمرَّر بالإصبع وأسطرها الخمسة عشر كما هي)، وإخفاء الكتابة، والقارئ، ومرات «استمع»، وعدد الآيات في كل تشغيل، ومستوى صوت الشيخ، والسمع الثاني قبل «أعِد».
+- **الكلمة التي لم يتابعها التطبيق** تُكتب في موضعها من الصفحة المخفية باهتةً، كما في شاشة الكلام، حتى تعيدها.
 
 </div>
 
@@ -157,6 +161,44 @@ app in both modes, so switching to the page shows what was recited; the page ope
 is Warsh only, so another riwaya is switched to Warsh first. «افتح المصحف» is a request for the page, not a fath:
 the app's fath request excludes it (`SCREEN_ASKED`), and the prompt says so.
 
+### 6. The page's controls
+
+What the voice could ask and nothing on the screen offered (2026-11-21). Each control goes the way its voice command
+goes; none has logic of its own for what the session already does.
+
+- **The ayah's menu** ([`AyahMenu.tsx`](../client/src/mushaf/AyahMenu.tsx)): an ayah's end sign is a button (44 px to
+  the finger around a sign of 22, by a pseudo-element, so no word moves); a tap opens a modal `<dialog>` placed by the
+  sign's rectangle, under it or over it, and the ayah is written in the riwaya's ink while it is open. Escape, the
+  back gesture and a tap elsewhere close it, and the focus returns to the sign.
+  - «استمع» / «من هنا»: with a session, `RecitationSession.playAyat()`: the same `recitationSpan` and `playMushaf` as
+    `play_recitation` (the reciter's stop to his stop, the word followed, «حسبك», a lesson moved or ended), and a note
+    tells the teacher to keep silent. With none, [`player.ts`](../client/src/mushaf/player.ts) plays it from the same
+    span: listening needs neither Gemini nor a key.
+  - «أقرأ من هنا»: `openAt(…, 'chosen')` with a session (the tracker opens there, the teacher gets the text and is told
+    he chose it); with none, the next session starts there instead of at the page's first ayah.
+  - «المتشابهات»: every other occurrence of the phrases the ayah shares (`mutashabihat.json`, fetched on first use),
+    else the one ayah `similar.ts` would name; a tap goes to it.
+  - The facts line: `facts.ts`, from `athman.json` (480 eighths: hizb, quarter, eighth) and the mushaf's own juz.
+  - Bookmarks, the tone, the larger page and the repeat count are kept on the phone (`prefs.ts`, localStorage).
+- **«ماذا أستطيع أن أقول؟»** ([`Commands.tsx`](../client/src/mushaf/Commands.tsx), both screens): eight groups of
+  examples ([`commandList.ts`](../client/src/mushaf/commandList.ts)). Every example is pinned to words of the teacher's
+  own prompt for that screen, and a test fails if the prompt no longer carries them. In a session a tap calls
+  `RecitationSession.say()`: the open stretch is closed and the words go as realtime text, a turn of its own that the
+  model answers as it answers the voice (the count and range of a playback are read from them as from his voice).
+  «حسبك» typed over a recording is obeyed by the app and not sent. The salat's words are never typed.
+- **The settings** ([`SettingsSheet.tsx`](../client/src/mushaf/SettingsSheet.tsx)): the reciter, the teacher's volume
+  and the ayat per playback go through `RecitationSession.option()` (the tool's own `setOption`, saved, the teacher
+  told) while a session runs, and into the saved options the next one starts with otherwise. The second ear is the
+  `hifz_warsh_ear` key, read when a session starts. The quiet-voice gain is not offered: it raises nothing by default
+  (`quiet.ts`, measured only).
+- **The larger page**: the font goes past what fits (`prefs.ts zoomedFont`) and the page scrolls inside its frame, its
+  15 lines unbroken. A page held by its height (a wide window, a phone turned sideways) grows to the width and scrolls
+  down only; one held by its width (a phone upright) grows by a third and is also moved sideways.
+- **The page's tones**: night (the app's own), paper and black, as custom properties on the root while the page is
+  the screen ([`controls.css`](../client/src/mushaf/controls.css)).
+- The sheets ([`Sheet.tsx`](../client/src/mushaf/Sheet.tsx)) are native modal dialogs: the browser keeps the focus
+  inside, closes on Escape and gives the focus back.
+
 ## Who can use it
 
 - **With your own Gemini key**: the key saved in al-Musammiʿ on this phone serves here too; otherwise «أدخل مفتاحك».
@@ -194,6 +236,10 @@ Nothing of its own: it ships with al-Musammiʿ (`npx wrangler deploy`), with its
   a dropped word is written once the stretch passes, and so is one lost between two stretches; «صٓ» is written after
   the stretch that follows it, «افتح» asks
   no fath, and turning to a page sends its text to the teacher.
+
+[`test/mushaf_ui.ts`](../test/mushaf_ui.ts) checks the page's controls: the facts line on the whole mushaf, the go-to's
+parsing, the similar ayat, bookmarks, the examples against the prompt of each screen, and the session's side
+(`say`, `option`, `playAyat`, `openAt` chosen) on a session with a stubbed socket.
 
 The existing tracker, breath guard, echo guard, phrase and stop word tests pass unchanged. End to end, a real
 recording of the owner reciting an-Nur 47–52, played as the microphone into a headless browser against the live

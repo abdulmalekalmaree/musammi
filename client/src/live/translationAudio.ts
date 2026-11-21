@@ -372,6 +372,8 @@ export async function playTranslationAudio(o: {
   base?: string;
   onClip?: (c: Clip | null) => void;
   make?: () => HTMLAudioElement;
+  /** in a session: its own playback (session.playClips: stop word, echo guard, the page), instead of a plain element */
+  play?: (clips: Clip[]) => void;
 }): Promise<(StopHandle & { clips: Clip[]; source: TrSource }) | { error: string }> {
   const base = o.base ?? '';
   let man: TrManifest;
@@ -390,5 +392,9 @@ export async function playTranslationAudio(o: {
   const ayat = m.quran.filter((x) => x.s === first.s && x.a >= first.a && x.a <= to);
   const { clips } = await buildPlaylist({ mushaf: m, ayat, src, withArabic: !!o.withArabic, reciter: o.reciter, base });
   if (!clips.length) return { error: 'لا شيء يُشغَّل' };
+  if (o.play) {
+    o.play(clips);
+    return { stop: () => {}, done: Promise.resolve('end'), clips, source: src };
+  }
   return { ...playClipsAlone(clips, o.onClip, o.make), clips, source: src };
 }

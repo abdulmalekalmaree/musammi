@@ -2680,10 +2680,11 @@ export class RecitationSession {
 
   /** He turned the mushaf to a page: he will recite from there. The tracker opens it (the place is not confirmed, so
    *  it is found anywhere in the next pages) and the teacher gets its text. */
-  openAt(ayahId: number, page: number, how: 'turned' | 'remembered' = 'turned') {
+  openAt(ayahId: number, page: number, how: 'turned' | 'remembered' | 'chosen' = 'turned'): boolean {
     const m = this.deps.mushaf;
     const at = m.quran.find((x) => x.id === ayahId);
-    if (!at || this.exam || this.mushafAudio) return;
+    if (!at || this.exam || this.mushafAudio) return false; // (an exam's place is its question's; a recording moves the page itself)
+    if (how === 'chosen') this.endLesson('reads from the page');
     const range = rangeFrom(m.quran, at.s, at.a);
     this.anchor = null;
     this.tracker.setRange(range, false, m.diffs);
@@ -2692,14 +2693,18 @@ export class RecitationSession {
     this.deps.ear?.warm?.();
     this.current = { s: at.s, a: at.a };
     const name = m.surahs.find((x) => x.no === at.s)?.name_ar ?? '';
-    this.ev.onPosition(`سورة ${name} · الصفحة ${page}`);
+    this.ev.onPosition(how === 'chosen' ? `سورة ${name} · من الآية ${at.a}` : `سورة ${name} · الصفحة ${page}`);
     this.ev.onReciting(this.current);
-    this.ev.onEvent(`page ${page} (${at.s}:${at.a})`);
+    this.ev.onEvent(`page ${page} (${at.s}:${at.a})${how === 'chosen' ? ' chosen' : ''}`);
     this.shownPage = page;
     const sent = rangeFrom(m.quran, at.s, at.a, 3);
     this.refUntil = sent.length - 1;
     const note =
-      (how === 'turned'
+      (how === 'chosen'
+        ? // «أقرأ من هنا» in the page's ayah menu (client/src/mushaf/AyahMenu.tsx)
+          `(ملاحظة آلية من التطبيق: اختار القارئ في الصفحة ${page} أن يقرأ من سورة ${name}، الآية ${at.a}. سيقرأ منها، وانتقاله إليها مقصود. ` +
+          `هذا نصّها المرجعي فاحكم به، ولا تقل شيئاً بسبب هذه الملاحظة.)\n`
+        : how === 'turned'
         ? `(ملاحظة آلية من التطبيق: فتح القارئ المصحف على الصفحة ${page}، وأولها سورة ${name}، الآية ${at.a}. إن قرأ فمنها أو مما بعدها غالباً، ` +
           `وانتقاله إليها مقصود. هذا نصّها المرجعي فاحكم به، ولا تقل شيئاً بسبب هذه الملاحظة.)\n`
         : // the page shown at launch is only the one he left the mushaf on (2026-11-08 02:44: 361 while he read Maryam)
@@ -2708,6 +2713,73 @@ export class RecitationSession {
       formatReference(sent, m.surahs, m.diffs, riwayaOf(m.key).short);
     if (this.ready && !this.closing) this.send({ realtimeInput: { text: note } });
     else this.noteOnReopen = note;
+    return true;
+  }
+
+  // ── the screen's controls (client/src/mushaf: the ayah menu, «ماذا أستطيع أن أقول؟», the settings sheet) ──
+  /** A request tapped on the screen (an example of the commands sheet), sent for him as typed words. Realtime text
+   *  with no activity open is a user turn of its own, which the model answers (N4 probes, 2026-11-10), so the stretch
+   *  still open is closed first, as a fath request closes it; play_recitation reads its count and range from these
+   *  words as from his voice (lastAsked). False: nothing was sent (not connected, in salat, the riwaya sheet open). */
+  say(text: string): boolean {
+    text = text.trim();
+    if (!text || !this.ready || this.stopped || this.holding || this.praying || this.switching) return false;
+    this.ev.onEvent(`typed: «${text.slice(0, 60)}»`);
+    // «حسبك» while a recording plays is the app's to obey, as when it is said (the stop word never reaches the teacher
+    // then): typed on to it after the playback was cut, it called play_recitation for the next ayah (live probe 11-21)
+    if (this.mushafAudio && /(^| )حسبك( |$)/.test(plain(text))) {
+      this.stopMushaf(true);
+      return true;
+    }
+    this.stopMushaf();
+    if (!this.closing) {
+      this.send({ realtimeInput: { activityEnd: {} } });
+      this.closing = true;
+      this.finishYou();
+    }
+    this.answered = false;
+    this.lastAsked = text;
+    this.lastAskedAt = this.lastActiveAt = Date.now();
+    this.ev.onYou(text, true);
+    this.send({ realtimeInput: { text } }); // (not a silent note: its reply is «asked», send() opens that window)
+    clearTimeout(this.hardTimer);
+    this.hardTimer = setTimeout(() => this.reopen(), 8000);
+    return true;
+  }
+
+  /** A setting changed on the screen: the same path as set_option by voice (setOption), and the teacher is told what
+   *  holds now, so that it does not speak of the old one. The screen itself is switched by setMode. */
+  async option(name: Exclude<OptionName, 'screen'>, value: string, save: boolean): Promise<{ result?: string; error?: string }> {
+    const r = (await this.setOption(name, value, save)) as { result?: string; error?: string };
+    if (r.error || !r.result) return r;
+    const note = `(ملاحظة آلية من التطبيق: غيّر القارئ إعداداً من الشاشة: ${r.result} لا تقل شيئاً بسبب هذه الملاحظة.)`;
+    if (this.ready && !this.closing) this.send({ realtimeInput: { text: note } });
+    else this.noteOnReopen = note;
+    return r;
+  }
+
+  /** «استمع» / «من هنا» in the page's ayah menu: ayat `from`..`to` of a surah from the recorded mushaf, `times` times,
+   *  in the default reciter, played as play_recitation plays them (the same span, the same player, a lesson moved or
+   *  ended the same way); the teacher is told, and keeps silent. '' when it plays, else why it does not. */
+  async playAyat(s: number, from: number, to: number, times = 1): Promise<string> {
+    const m = this.deps.mushaf;
+    if (this.praying) return 'لا تشغيل في الصلاة.';
+    if (!this.outCtx || this.stopped) return 'الجلسة لم تبدأ بعد.';
+    const r = await recitationSpan(m, { surah: s, from_ayah: from, to_ayah: Math.max(from, to), reciter: this.prefReciter || undefined }, s);
+    if ('error' in r) return r.error;
+    if (this.stopped) return '';
+    times = Math.max(1, Math.min(20, Math.round(times) || 1));
+    const played = r.ayat.length ? { s, from: r.ayat[0].a, to: r.ayat[r.ayat.length - 1].a } : null;
+    if (played) this.lastPlayed = played;
+    this.lessonFor(played, false, undefined, times);
+    this.ev.onEvent(`page menu: play ${s}:${from}${to > from ? '–' + to : ''}${times > 1 ? ` ×${times}` : ''}`);
+    const what = played && played.to > played.from ? `الآيات ${played.from}–${played.to}` : `الآية ${from}`;
+    const name = m.surahs.find((x) => x.no === s)?.name_ar ?? String(s);
+    const note = `(ملاحظة آلية من التطبيق: طلب القارئ من الصفحة سماع ${what} من سورة ${name}، فيتلوها التطبيق الآن بصوت ${r.span.reciter}${times > 1 ? ` ${times} مرات` : ''}. اسكت حتى تنتهي، ولا تقل شيئاً بسبب هذه الملاحظة.)`;
+    if (this.ready && !this.closing) this.send({ realtimeInput: { text: note } });
+    else this.noteOnReopen = note;
+    this.playMushaf(r.span.url, r.span.start, r.span.end, r.label, !holdsStopWord(r.heard ?? r.ayat), r.ayat, r.span.reciter, times);
+    return '';
   }
 
   /** `followed`: his words followed in the open range before this chunk. */

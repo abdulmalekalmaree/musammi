@@ -49,7 +49,8 @@ check('its licence ships beside it', /SIL OPEN FONT LICENSE/i.test(readFileSync(
 const css = readFileSync('client/src/mushaf/mushaf.css', 'utf8');
 check('mushaf.css loads it', css.includes("url(/fonts/ayah-digits.woff2)") && /\.num \.d \{[^}]*'Ayah Digits'/.test(css));
 const view = readFileSync('client/src/mushaf/MushafView.tsx', 'utf8');
-check('no Eastern digits on the page', !/٠١٢٣٤٥٦٧٨٩/.test(view) && view.includes('<AyahNumber n={x.a} />'));
+// (the sign is a button since 2026-11-21 and takes more than its number: the number it draws is still x.a, in plain digits)
+check('no Eastern digits on the page', !/٠١٢٣٤٥٦٧٨٩/.test(view) && view.includes('<AyahNumber n={x.a} '));
 
 console.log(fails ? `${fails} FAILED` : `all passed (numbers 1..${max})`);
 process.exit(fails ? 1 : 0);
