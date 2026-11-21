@@ -86,7 +86,8 @@ export async function translationTool(args: Record<string, unknown>, ctx: ToolCo
   const where = `سورة ${surah.name_ar}، ${from === to ? `الآية ${from}` : `الآيات ${from}–${to}`}`;
   const range = from === to ? '' : ' (الأولى منها، وبقيتها بزرّ «التالية»)';
   if (action === 'show') {
-    return { result: `ظهرت على الشاشة ترجمة ${where} ب${entry.ar}${range}: ${citation(entry)}. ${notes.join(' ')}قل في جملة قصيرة إنها على الشاشة، ولا تقرأها إلا إن طلب.` };
+    return { result: `ظهرت على الشاشة ترجمة ${where} ب${entry.ar}${range}: ${citation(entry)}. ${notes.join(' ')}قل في جملة قصيرة إنها على الشاشة، ولا تقرأها. وإن طلب بعدُ أن يسمعها فاستدعِ play_translation إن كان للغة تسجيل، وإلا translation بـ action=read؛ ولا تقرأ شيئاً منها لم تُرجعه الأداة (لا من حفظك).` };
+    // (review S8: «اقرأها لي» after a show was read from memory; in Urdu, Persian or Pashto it passed every guard)
   }
   if (!entry.voice) {
     return { result: `ظهرت ترجمة ${where} ب${entry.ar} على الشاشة، لكن صوتك لا يُحسن هذه اللغة فلا تقرأها: قل له ذلك بالعربية في جملة. ${notes.join(' ')}` };

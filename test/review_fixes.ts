@@ -467,5 +467,12 @@ const html = (el: React.ReactElement) => renderToStaticMarkup(el);
   check('S7 the clip after a missing one plays to its end (not cut by a second next())', seen.join(' ') === '5242.mp3 5243.mp3 5244.mp3 end' && third === 60 && why === 'end', { seen, third, why });
 }
 
+// ── S8. a `show` result sends a later «اقرأها» back to a tool, never to memory ──
+{
+  const { translationTool } = await import('../client/src/translations/tool.ts');
+  const r = await translationTool({ surah: 67, ayah: 2, language: 'ur', action: 'show' }, { riwaya: 'warsh', toHafs: mushaf.toHafs, diffs: mushaf.diffs, surahs: mushaf.surahs as any, current: null, praying: false, said: 'أرني ترجمتها بالأردية', show() {} });
+  check('S8 «أرني ترجمتها بالأردية» → shown; the result says how a later «اقرأها لي» is answered: a tool, nothing from memory', /action=read/.test(String(r.result)) && /play_translation/.test(String(r.result)) && /لا تقرأ شيئاً منها لم تُرجعه الأداة/.test(String(r.result)) && !r.text, String(r.result));
+}
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);
