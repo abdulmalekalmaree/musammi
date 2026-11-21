@@ -1134,6 +1134,15 @@ export class PositionTracker {
     return this.trail.slice(m.trail ?? this.trail.length).filter((k) => k < 0).length;
   }
 
+  /** Every word heard since the mark is the mushaf's own at its place: each written as the mushaf has it (none that only
+   *  looks like the word, none in Hafs's form), one after the other from where he was, none passed over, no going back.
+   *  True when none was heard. What «the same «أعد» said again» goes by (session.ts VOUCHED): a word followed at a place
+   *  as a word changed «fits», and may be the slip itself («كتب عليهم» for «كتب على الذين», 2:182). */
+  ownSince(m: { seen: number; exact: number; at?: number; trail?: number }): boolean {
+    const r = this.since(m), seen = this.seen - m.seen;
+    return !r.broke && r.pass === r.words && r.words === seen && this.exactSince(m) === seen;
+  }
+
   /** Since the mark, what a second reading of the same audio is held to (ear.ts): how many words were heard; the furthest
    *  word of the range one of them was followed at as the mushaf has it, plus one (0: none); and the first word of the
    *  mushaf passed over between two words heard one after the other, each as the mushaf has it, one to three words apart

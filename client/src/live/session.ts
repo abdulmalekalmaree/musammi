@@ -1811,10 +1811,13 @@ export class RecitationSession {
     // the same remark again, with hardly anything new heard
     const recent = Date.now() - this.lastSaid.at < REPEAT_MS;
     if (recent && redo && this.lastSaid.word === redo && this.heardWords < 3) return 'repeat'; // 2 words tell nothing either (00:34 213 s «كائن لا», 15:52 313 s «شر مكانا»: both false)
-    // (…nor one the guards just took back, said again on a word or two that read at his place: a word that fits nowhere
-    // since then may be the mistake itself, heard a moment after the «أعد» it brought: R2's runs of 11-10 12:41, his slip
-    // «إذ جاء | ربه بقلب سليم», the first «أعد» taken back on the words before it and the second, 2.4 s on, the real one)
-    if (redo && this.vouched && Date.now() - this.vouched.at < VOUCHED_MS && this.heardWords < 3 && this.vouched.of === this.tracker.ayat && !this.tracker.unfollowedSince(this.vouched.m)) return 'repeat';
+    // (…nor one the guards just took back, said again on a word or two that are the mushaf's own at his place. Any
+    // other word since then may be the mistake itself, heard a moment after the «أعد» it brought: one that fits nowhere
+    // (R2's runs of 11-10 12:41, his slip «إذ جاء | ربه بقلب سليم», the first «أعد» taken back on the words before it
+    // and the second, 2.4 s on, the real one), and one followed at a place as a word changed or in Hafs's form («كتب
+    // عليهم» for «كتب على الذين» right after 2:182's first words were vouched for: muted as a repeat, in talk and in
+    // salat, until the second review of 11-21, M2))
+    if (redo && this.vouched && Date.now() - this.vouched.at < VOUCHED_MS && this.heardWords < 3 && this.vouched.of === this.tracker.ayat && this.tracker.ownSince(this.vouched.m)) return 'repeat';
     if (recent && !redo && norm === this.lastSaid.text && this.heardWords < 3) return 'repeat';
     if (!redo && isInvite(norm) && Date.now() - this.lastInviteAt < INVITE_MS) return 'invite again'; // (voice() notes the time)
     // ...nor an invitation in answer to a mere «طيب» / «نعم» / «خلاص»: he asked for nothing and is about to go on

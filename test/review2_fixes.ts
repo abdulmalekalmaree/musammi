@@ -144,5 +144,36 @@ function live(open: [number, number], at: [number, number, number], opts: { scre
   check('salat: the second ear on «…كتب عليك» for «عليكم»: not right', !o.right, o);
 }
 
+// ── M2. A «أعد» taken back and said again: the same one only on words that are the mushaf's own ───────────────────
+// The review's probe2: 2:182 read right up to «كما» (the model's «أعد» taken back as a breath), then «كتب عليهم» for
+// «كتب على الذين», «أعد» again within 8 s. «عليهم» is followed at a place, as a word changed: it «fits», and on d257fa6
+// the second «أعد» was muted as a repeat of the first, in talk and in salat: the real slip got nothing.
+{
+  for (const praying of [false, true]) {
+    const where = praying ? 'salat' : 'talk';
+    const word = praying ? 'سبحان الله' : 'أعِد';
+    let x = live([2, 180], [2, 182, 0], { praying });
+    x.read('يا أيها الذين آمنوا كتب عليكم الصيام كما', 0);
+    let first = x.say(word);
+    x.read('كتب عليهم');
+    let second = x.say(word);
+    check(`${where}: 2:182 right up to «كما» (taken back), then «كتب عليهم» for «كتب على الذين»: the second is played`, !first.played && first.muted.startsWith('muted (breath)') && second.played && !second.muted, { first, second });
+    // the words that fit nowhere, as before (F's case, R2's 12:41 runs)
+    x = live([7, 110], [7, 112, 0], { praying });
+    x.read('وجاء السحرة فرعون قالوا', 0);
+    first = x.say(word);
+    x.read('إن لنا أجر');
+    second = x.say(word);
+    check(`${where}: 7:112 right (taken back), then «إن لنا أجر» for «إن لنا لأجرا»: the second is played`, !first.played && second.played, { first, second });
+    // …and what the rule is for: the same «أعد» said again on a word or two more that are the mushaf's own
+    x = live([2, 180], [2, 182, 0], { praying });
+    x.read('يا أيها الذين آمنوا كتب عليكم الصيام كما', 0);
+    first = x.say(word);
+    x.read('كتب على', 0);
+    second = x.say(word);
+    check(`${where}: …then «كتب على» (the mushaf's own two words): the same one, not played`, !first.played && !second.played && second.muted.startsWith('muted'), { first, second });
+  }
+}
+
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);

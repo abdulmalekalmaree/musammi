@@ -411,9 +411,21 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   p.say('أعِد');
   check('«أعد» on «قال أتمدونن بمال فما آتاني»: taken back', p.teacher.length === 0 && p.events.some((e) => e.startsWith('muted (breath)')), p.events);
   p.cut();
-  p.hear('بلال');
+  p.hear('الله خير');
   p.say('أعِد');
-  check('…said again on one more word («بلال», which reads as «بمال» behind him): the same «أعد», not played', p.teacher.length === 0 && p.events.filter((e) => e.startsWith('muted')).at(-1)?.startsWith('muted (repeat)'), p.events);
+  check('…said again on two more words, the mushaf\'s own («الله خير», 62.5 s): the same «أعد», not played', p.teacher.length === 0 && p.events.filter((e) => e.startsWith('muted')).at(-1)?.startsWith('muted (repeat)'), p.events);
+  // «بلال» (67.6 s, written for «بل أنتم») reads as «بمال» behind him: followed at a place, as a word changed. Until the
+  // second review of 11-21 (M2) that was «a word that fits» and the «أعد» on it the same one again; a real slip has
+  // that shape too («كتب عليهم» for «كتب على الذين», test/review2_fixes.ts), so it is the teacher's to say: this false
+  // «أعد» of the live run is played again
+  const b = page([27, 32], [27, 37, 3]);
+  b.cut();
+  b.hear('قال أتمدونن بمال فما آتاني');
+  b.say('أعِد');
+  b.cut();
+  b.hear('بلال');
+  b.say('أعِد');
+  check('…said again on «بلال» (a word changed, followed behind him): no longer the same «أعد»: played', b.teacher.length === 1 && b.events.some((e) => e.startsWith('muted (breath)')), { teacher: b.teacher, ev: b.events });
   // three words or more since: a new judgement
   p.cut();
   p.hear('إنا دمرناهم وقومهم أجمعين');
