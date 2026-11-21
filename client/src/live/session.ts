@@ -189,6 +189,8 @@ const NOTE_TALK =
   '(ملاحظة آلية من التطبيق: عادت شاشة الكلام بدل صفحة المصحف: يُكتب عليها ما يقرأ وما تقول. من الآن قواعد المُسَمِّع: لا فتح من تلقاء نفسك خارج الصلاة، وإذا قال «افتح» شغّله التطبيق من التسجيل وتصلك ملاحظة بذلك فاسكت؛ وفي الصلاة «سبحان الله» على الخطأ، والفتح عند الاستطعام يشغّله التطبيق. التفسير والروايات الأخرى تعود بعد لحظة. وإذا طلب المصحف («افتح المصحف») فاستدعِ set_option بـ screen=mushaf. لا تقل شيئاً بسبب هذه الملاحظة.)';
 // Reconnecting: nothing may hang the session or loop for ever.
 const CONNECT_MS = 15000; // one attempt (token, socket, setup) gets this long
+const START_TRIES = 3; // the first connection, when the network fails it before Google has answered
+const NO_NETWORK = 'تعذّر الاتصال: الشبكة لا تستجيب. تحقّق من الإنترنت ثم اضغط الدائرة.';
 const RECONNECT_MS = 60000; // after a drop, keep trying this long (a phone switching networks)
 const DROPS_WINDOW_MS = 2 * 60 * 1000;
 const MAX_DROPS = 4; // more drops than this within the window: the service is failing, end instead of looping
@@ -711,7 +713,29 @@ export class RecitationSession {
     globalThis.addEventListener?.('online', this.onOnline);
     await this.keepScreenOn();
     this.resume();
-    await this.connect();
+    await this.connectFirst();
+  }
+
+  /** The first connection. A network that fails it before Google has answered (the token's request: «Failed to
+   *  fetch», a page that is no JSON, no answer in time) is tried twice more, 1 s then 2 s later, and if it still fails
+   *  the session says so in Arabic: on 2026-11-19 21:45 a session ended at 9 s with «Failed to fetch» on the screen, and
+   *  the one he started by hand 25 s later connected. A refusal (the key, the quota, the setup) is what it was: said
+   *  once, with the server's own words. */
+  private async connectFirst() {
+    for (let i = 1; ; i++) {
+      try {
+        await this.connect();
+        return;
+      } catch (err) {
+        const e = err as Error & { refused?: boolean };
+        const net = !e.refused && (e instanceof TypeError || e instanceof SyntaxError || /Failed to fetch|NetworkError|Load failed|لا جواب/.test(e.message));
+        if (!net) throw e;
+        this.ev.onEvent(`start try ${i} failed: ${e.message.slice(0, 80)}`);
+        if (i >= START_TRIES) throw new Error(NO_NETWORK);
+        await new Promise((r) => setTimeout(r, i * 1000));
+        if (this.stopped) return;
+      }
+    }
   }
 
   /** Where the reciter is now (kept by the app, so that a quick restart goes on from there); none in an exam. */
