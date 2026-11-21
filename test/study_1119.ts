@@ -644,5 +644,45 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   check('Hafs 2:124 «وإذ ابتلى إبراهيم ربه بكلمات فأتمهن»: every word the mushaf\'s own («إِبۡرَٰهِـۧمَ»)', th.exactSince(mh) === 6 && th.since(mh).brk < 0, { exact: th.exactSince(mh), r: th.since(mh) });
 }
 
+// ── 16. On the page: praise over a recitation that goes on ─────────────────────────────────────────────────────────
+// 11-19 21:08: «أحسنت، بارك الله فيك» at 607 s (after 26:209), 660 s (after 26:219) and 705 s (the surah's last words).
+{
+  const praise = (opts: { screen?: 'mushaf' | 'talk'; at?: [number, number, number]; read: string; before?: (p: ReturnType<typeof page>) => void; said?: string }) => {
+    const p = page([26, 200], opts.at ?? [26, 208, 0], opts.screen ?? 'mushaf');
+    opts.before?.(p);
+    p.cut();
+    p.hear(opts.read);
+    p.say(opts.said ?? 'أحسنت، بارك الله فيك.');
+    return { teacher: p.teacher.join(' | '), muted: p.events.filter((e) => e.startsWith('muted')).at(-1) ?? '' };
+  };
+  let r = praise({ read: 'وما أهلكنا من قرية إلا لها منذرون ذكرى وما كنا ظالمين' });
+  check('the page, 26:208–209 read right, «أحسنت، بارك الله فيك.»: not played', r.teacher === '' && r.muted.startsWith('muted (unasked praise)'), r);
+  r = praise({ read: 'وما أهلكنا من قرية إلا لها منذرون ذكرى وما كنا ظالمين', said: 'ما شاء الله' });
+  check('…«ما شاء الله»: not played', r.teacher === '' && r.muted.startsWith('muted (unasked praise)'), r);
+  r = praise({
+    read: 'وما أهلكنا من قرية إلا لها منذرون',
+    before: (p) => {
+      p.cut();
+      p.hear('وما أهلكنا من قرية إلا لهم منذرون');
+      p.say('أعِد');
+    },
+  });
+  check('…after a «أعد» and the ayah read again right: «أحسنت» is played', r.teacher.endsWith('أحسنت، بارك الله فيك.'), r);
+  r = praise({ read: 'وما أهلكنا من قرية وما أهلكنا من قرية إلا لها منذرون' });
+  check('…after he went back over his words by himself (a stumble put right): played', r.teacher === 'أحسنت، بارك الله فيك.', r);
+  r = praise({ at: [26, 226, 13], read: 'وسيعلم الذين ظلموا أي منقلب' });
+  check('…at the surah\'s last words: played', r.teacher === 'أحسنت، بارك الله فيك.', r);
+  r = praise({ read: 'هل قرأت جيدا يا شيخ' });
+  check('…after his own question: played', r.teacher === 'أحسنت، بارك الله فيك.', r);
+  const q = page([26, 200], [26, 208, 0]);
+  q.cut();
+  q.hear('وما أهلكنا من قرية إلا لها منذرون ذكرى وما كنا ظالمين');
+  for (const text of ['أحسنت،', ' بارك الله', ' فيك.']) q.s.handle({ serverContent: { outputTranscription: { text } } });
+  q.s.handle({ serverContent: { generationComplete: true } });
+  check('…as it comes, in pieces («أحسنت،», « بارك الله», « فيك.»): not played', q.teacher.length === 0 && !!q.events.at(-1)?.startsWith('muted (unasked praise)'), { teacher: q.teacher, ev: q.events.slice(-2) });
+  r = praise({ screen: 'talk', read: 'وما أهلكنا من قرية إلا لها منذرون ذكرى وما كنا ظالمين' });
+  check('the conversation screen: as before', r.teacher === 'أحسنت، بارك الله فيك.', r);
+}
+
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);

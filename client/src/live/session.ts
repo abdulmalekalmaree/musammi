@@ -369,6 +369,7 @@ const DATA_ASK_MS = 15000;
 const SAYS_DONE = /^(حسنا |طيب |تمام )?(تم|تمت|صار|صارت|عادت|عاد|انتقلت|انتقلنا|اخفيت|اظهرت|فتحت|غيرت|ضبطت|حولت)( |$)/;
 const DUP_TOOL_MS = 30000; // the same call again with nothing said since: not run again
 const OPEN_ASK_MS = 60_000; // on the page, another surah asked for in a word or two: asked again this soon, it is opened
+const PRAISE_AFTER_REDO_MS = 30_000; // on the page: «أحسنت» this soon after a played «أعد» answers his correction
 
 // The model sometimes "says" placeholders instead of staying silent: <no speech>, {pause}, *صمت تام*, <!-- … -->, ___, and
 // an unclosed «<! السكوت» (requests test 11-09: written and spoken on the lesson's turns)
@@ -404,6 +405,11 @@ const isInvite = (norm: string) => {
   const ws = norm.split(' ').filter(Boolean);
   return ws.length > 0 && ws.every((w) => INVITE_WORDS.has(w));
 };
+
+/** Nothing but praise, so far («أحسنت، بارك الله فيك», «ما شاء الله»). */
+const PRAISE_WORDS = new Set('احسنت احسنتم وبارك بارك الله فيك فيكم ما شاء ماشاء تبارك جيد جيده ممتاز ممتازه رائع رائعه صحيح طيب تلاوه تلاوتك حسن علي'.split(' '));
+const PRAISE_HEAD = /^(احسنت|احسنتم|و?بارك الله|ما ?شاء الله|تبارك الله|جيد|ممتاز|رائع)/;
+const isPraise = (norm: string) => PRAISE_HEAD.test(norm) && norm.split(' ').filter(Boolean).every((w) => PRAISE_WORDS.has(w));
 
 /** `heard` is `said` coming back: three words or more (fewer tell nothing), nearly all of them the teacher's. */
 export function isOwnEcho(heard: string, said: string): boolean {
@@ -1696,6 +1702,7 @@ export class RecitationSession {
     // ...nor an invitation in answer to a mere «طيب» / «نعم» / «خلاص»: he asked for nothing and is about to go on
     // (11-09 22:52 and its replay: «تفضّل، أسمعك» over the first words of his recitation; user: no invitation unasked)
     if (!redo && isInvite(norm) && onlyNod(this.heardText)) return 'unasked invite';
+    if (!redo && isPraise(norm) && this.praiseOverRecitation()) return 'unasked praise';
     if (this.praying) return redo ? (this.stretchWasRight() ? 'breath' : this.earMute()) : this.noFath || !this.tracker.isNear(first) ? 'not a fath' : '';
     // (the second ear last: what the first transcript can vouch for needs no second reading)
     if (redo)
@@ -1735,6 +1742,22 @@ export class RecitationSession {
     if (!(this.recitingNow() || this.lesson?.waiting || this.pageNoFath()) || this.fathPending || this.afterTool || this.exam || this.praying) return false;
     const ws = norm.split(' ').filter((w) => w.length >= 2);
     return ws.length > 0 && ws.length < upTo && ws.every((w) => this.tracker.isNear(w));
+  }
+
+  /** On the mushaf page: praise said while he recites on, with nothing to praise him for. 2026-11-19 21:08: «أحسنت، بارك
+   *  الله فيك» at 607 s, 660 s and 705 s, in the middle of al-Shuʿarāʾ's last page; twice his voice cut it («stopped by
+   *  voice after «…أحسنت،»»), and after the first he lost his line and got «أعد» (612 s). The prompt asks for «أحسنت» only
+   *  when he stumbled, read it again right and waits; the README promises no «أحسنت» at every ayah end. Praise stays:
+   *  within half a minute of a played «أعد», after a stretch that left the text or went back over it (the stumble put
+   *  right), at a surah's last words, after his own words of talk or a tool's answer, and out of recitation. */
+  private praiseOverRecitation(): boolean {
+    if (!this.onPage || this.praying || this.exam || this.lesson || this.afterTool || Date.now() - this.toolAt < ASKED_MS || !this.recitingNow()) return false;
+    if (isTalk(plain(this.you || this.lastAsked)) || Date.now() - this.redoPlayedAt < PRAISE_AFTER_REDO_MS) return false;
+    const t = this.tracker, g = this.guardFrom();
+    const r = g ? t.since(g) : null;
+    if (r && (r.broke || r.pass < r.words)) return false;
+    const next = t.ayahAt(t.at() + 1), last = t.ayahAt(t.at() - 1);
+    return !!next && !!last && next.s === last.s; // (two words or fewer left of the surah: its end is praised)
   }
 
   /** On the mushaf page there is no fath at all, so the mushaf's words near his place are one whatever his last stretch
