@@ -54,6 +54,47 @@ function reply(said: string, stretch: string, opts: { open: [number, number]; at
   return { played: teacher.length > 0, muted: events.find((e) => e.startsWith('muted')) ?? '', teacher };
 }
 
+/** A session on the mushaf page with his place known (words followed), its events, the notes sent to the teacher and
+ *  what the page was told. hear(): a transcript chunk as Google sends it; cut(): the app's cut. */
+function page(open: [number, number], at: [number, number, number], mode: 'mushaf' | undefined = 'mushaf') {
+  const events: string[] = [], teacher: string[] = [], sent: string[] = [], places: string[] = [], expected: (string | null)[] = [];
+  const ev: any = new Proxy({}, {
+    get: (_t, k) =>
+      k === 'onEvent' ? (e: string) => events.push(e)
+      : k === 'onTeacher' ? (t: string) => teacher.push(t)
+      : k === 'onPlace' ? (w: { id: number; k: number }) => places.push(`${quran.find((x) => x.id === w.id).s}:${quran.find((x) => x.id === w.id).a}`)
+      : k === 'onExpected' ? (w: { id: number; k: number } | null) => expected.push(w && `${quran.find((x) => x.id === w.id).s}:${quran.find((x) => x.id === w.id).a}:${w.k}`)
+      : () => {},
+  });
+  const s: any = new RecitationSession({ mushaf: { key: 'warsh', quran, surahs: load('warsh', 'surahs.json'), diffs, toHafs: {} }, mode } as any, ev);
+  s.ws = { readyState: 1, send: (x: string) => { const o = JSON.parse(x); if (o.realtimeInput?.text) sent.push(o.realtimeInput.text); if (o.toolResponse) sent.push(JSON.stringify(o.toolResponse)); } };
+  s.ready = true;
+  s.everFollowed = true;
+  s.startTurnAudio = () => {};
+  s.reopen = () => {};
+  s.tracker = tracker(open, at);
+  s.current = { s: at[0], a: at[1] };
+  const hear = (text: string) => s.handle({ serverContent: { inputTranscription: { text: text + ' ' } } });
+  const cut = () => {
+    s.stretchMark = { ...s.tracker.mark(), reached: s.tracker.reached };
+    s.stretchFrom = s.lastCut;
+    s.lastCut = s.tracker.mark();
+    s.tracker.cut();
+    s.cuts = [...s.cuts.slice(-9), { m: s.lastCut, at: Date.now(), began: Date.now(), of: s.tracker.ayat, said: '' }];
+    s.finishYou();
+  };
+  const say = (text: string) => {
+    s.handle({ serverContent: { outputTranscription: { text } } });
+    s.handle({ serverContent: { generationComplete: true } });
+  };
+  const pos = () => {
+    const p = s.tracker.position();
+    return p ? `${p.ayah.s}:${p.ayah.a}:${p.word}` : '';
+  };
+  const idOf = (su: number, a: number) => ayah(su, a).id;
+  return { s, events, teacher, sent, places, expected, hear, cut, say, pos, idOf };
+}
+
 // ── 1. The vocative «يا», one word with the word it calls ─────────────────────────────────────────────────────────
 // 11-19 21:08, 969 s and 999 s: 27:10 read right twice after a «أعد»; both times «second ear: … not right (not read:
 // «يَٰمُوس۪ىٰ»)» and the «أعد» played. The ear had written «يا موسى لا تخف إني لا يخاف لدي».
@@ -208,6 +249,41 @@ function reply(said: string, stretch: string, opts: { open: [number, number]; at
   check('«طه» for «طس» (other letters): played', rep.played && !rep.muted, rep);
   rep = reply('أعِد', 'ألم تر أنهم في كل واد يهيمون', { open: [26, 220], at: [26, 224, 0], mode: 'mushaf' });
   check('«ألم تر…» far from any opening letters: followed as itself', !rep.played, rep);
+}
+
+// ── 5. A page he looks at is not a new start ──────────────────────────────────────────────────────────────────────
+// 11-19 21:08: «page 372 (26:112)» at 191 s, right after the «أعد» at 26:135 (the last ayat of page 372), and «page 377
+// (27:1)» at 1108 s with his place at 27:13: each opened the page from its first ayah, his place forgotten, and the
+// words he read next at his place were in doubt («فلما جاءتهم آياتنا مبصرة…», 27:13). 21:53, 93 s and 96 s: pages 381
+// and 382 while he put «بل أنتم قوم تجهلون» (27:57, the last ayah of 381) right: «(تلاوة لم أتابعها)».
+{
+  let p = page([27, 1], [27, 13, 0]);
+  p.s.openAt(p.idOf(27, 1), 377);
+  check('page 377 turned to with his place at 27:13 (on it): kept', p.pos() === '27:13:0' && p.events.some((e) => /^page 377 .*kept/.test(e)), { pos: p.pos(), ev: p.events });
+  p.hear('فلما جاءتهم آياتنا مبصرة قالوا هذا سحر مبين');
+  check('…and 27:13 read next is followed there', p.pos() === '27:14:0', p.pos());
+  p = page([27, 49], [27, 57, 8]);
+  p.s.openAt(p.idOf(27, 58), 382);
+  check('the next page (382) turned to while he ends 27:57 on 381: kept', p.pos() === '27:57:8', p.pos());
+  p.hear('بل أنتم قوم تجهلون');
+  check('…«بل أنتم قوم تجهلون» followed at 27:57', p.pos() === '27:58:0', p.pos());
+  // he turns the page before the end of this one and reads on from the new page: a move, no «ayat left out»
+  p = page([26, 112], [26, 120, 3]);
+  p.s.tracker.feed('إن في ذلك لآية ');
+  p.s.openAt(p.idOf(26, 137), 373);
+  p.hear('إن هذا إلا خلق الأولين وما نحن بمعذبين فكذبوه فأهلكناهم');
+  check('reading on from the page turned to (373): followed as a move', p.pos().startsWith('26:139') && p.events.some((e) => /^moved 26:\d+→26:137 \(he turned to page 373\)/.test(e)) && !p.sent.some((x) => /ترك ما بينهما/.test(x)), { pos: p.pos(), ev: p.events, sent: p.sent.map((x) => x.slice(0, 60)) });
+  // a page further off is opened as before, with the ayat just behind its first in the range
+  p = page([26, 112], [26, 135, 3]);
+  p.s.openAt(p.idOf(26, 184), 375);
+  check('a page two pages on (375): opened from its first ayah', p.pos() === '26:184:0' && p.events.some((e) => e === 'page 375 (26:184)'), { pos: p.pos(), ev: p.events });
+  p.hear('ولا تعثوا في الأرض مفسدين');
+  check('…with the ayah behind it in the range (26:183 followed)', p.pos() === '26:184:0' && p.s.tracker.matched >= 4, { pos: p.pos(), matched: p.s.tracker.matched });
+  // nothing of his followed yet (a resume's guess): a turn is a new start, as before
+  p = page([27, 1], [27, 13, 0]);
+  p.s.tracker.matched = 0;
+  p.s.openAt(p.idOf(27, 1), 377);
+  check('no word followed yet: the page turned to is opened', p.pos() === '27:1:0', p.pos());
 }
 
 console.log(fails ? `${fails} failing` : 'all ok');

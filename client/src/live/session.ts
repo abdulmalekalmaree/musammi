@@ -260,6 +260,7 @@ const REDO_HOLD_MS = 20000; // after «أعد» he repeats from his place: an un
 // a later stretch brought this many more words with none followed at his place.
 const HELD_WORDS = 3;
 const READ_ON_WORDS = 4;
+const TURNED_MS = 120_000; // a page he turned to this long ago at most, with his place kept: reading on from it is a move
 // In salat the voice is low. A gain stage for it (SALAT_GAIN in quiet.ts) is off since N5's live re-check (11-10):
 // Gemini heard his quiet prayer better as recorded than raised.
 // His own voice, played back when he disputes a correction: the last two minutes of what the teacher hears stay on the
@@ -615,6 +616,8 @@ export class RecitationSession {
   private lastAskedAt = 0;
   private nudged = ''; // the last unanswered request the model was reminded of (once)
   private shownPage = 0; // the mushaf page he turned to last (mushaf mode): «من أول الصفحة»
+  // …and when he turned to it with his place kept (openAt): reading on from that page is a move, not ayat left out
+  private turned: { page: number; at: number } | null = null;
   private lastPlayed: Played | null = null; // the last ayat of the recorded mushaf played for him («التالية» goes on from there)
   // A lesson under way («حفّظني ثلاث آيات ثلاث آيات»): the app holds it, not the model's memory. Each step plays, he repeats
   // it, and when he has read it to its end with no «أعد» the app plays the next step itself (campaign 2026-11-09: the
@@ -2680,9 +2683,28 @@ export class RecitationSession {
     const m = this.deps.mushaf;
     const at = m.quran.find((x) => x.id === ayahId);
     if (!at || this.exam || this.mushafAudio) return;
-    const range = rangeFrom(m.quran, at.s, at.a);
+    // The page he is being followed on, or the one before or after it: he is looking, not starting anew. Every such
+    // turn opened the page from its first ayah with his place forgotten, and the page is turned (or slid half-way and
+    // let go) just when he stops to look at a word: 2026-11-19 21:08, 191 s and 1108 s, right after a «أعد», and 21:53,
+    // 93 s, after his own slip; the words he then read right at his place were «(تلاوة لم أتابعها)» or in doubt, and no
+    // guard could vouch for them. His place stays; if he does read on from the page he turned to, that is a move
+    // (reportSkip), and a place further off is opened as before.
+    const cur = this.tracker.current();
+    if (how === 'turned' && cur && this.everFollowed && this.tracker.matched >= HELD_WORDS && this.tracker.ayat.includes(at) && Math.abs(page - cur.p) <= 1) {
+      this.ev.onEvent(`page ${page} (${at.s}:${at.a}): his place ${cur.s}:${cur.a} kept`);
+      this.shownPage = page;
+      this.turned = { page, at: Date.now() };
+      return;
+    }
+    this.turned = null;
+    // (the ayat just behind the page's first are in the range too, as after a resume: the ayah that runs onto the page
+    // from the one before, and the words he takes up again a little before it)
+    const back = this.behind(at);
+    const i = m.quran.indexOf(at);
+    const range = [...m.quran.slice(i - back, i), ...rangeFrom(m.quran, at.s, at.a)];
     this.anchor = null;
     this.tracker.setRange(range, false, m.diffs);
+    if (back) this.tracker.startAt(at, 0);
     this.unplaced = [];
     this.reciting = true;
     this.deps.ear?.warm?.();
@@ -2921,6 +2943,13 @@ export class RecitationSession {
 
   private reportSkip({ from, to, moved }: { from: Ayah; to: Ayah; moved: boolean }) {
     this.tracker.skipped = null;
+    // he turned the page himself a moment ago and reads on from it: he went there (openAt kept his place meanwhile)
+    const turned = this.turned;
+    this.turned = null;
+    if (turned && Date.now() - turned.at < TURNED_MS && to.p === turned.page && from.p !== turned.page) {
+      this.ev.onEvent(`moved ${from.s}:${from.a}→${to.s}:${to.a} (he turned to page ${turned.page})`);
+      return;
+    }
     const left = this.deps.mushaf.quran.filter((x) => x.id > from.id && x.id < to.id);
     const leftWords = left.reduce((n, x) => n + normalizeTranscript(x.c || x.t).split(' ').filter(Boolean).length, 0);
     const { spare, need } = this.spareTime(leftWords);
