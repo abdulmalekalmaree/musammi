@@ -24,7 +24,7 @@ import { DEFAULT_PAUSES, PauseSegmenter } from './pauses';
 import { joinLetters, readRunAfter, type ReadRun, type FarshHeard, formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, sim, skeletonAr, skeletonLatin, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
 import { normalizeTranscript } from '../utils/arabic';
 import { libraryNote, riwayaBrief } from './prompt';
-import { translationTool, foreignReply, readingTranslation } from '../translations/tool'; // the translation tool (client/src/translations/)
+import { translationTool, foreignReply, readingTranslation, readingSpoke, readingGenerationEnd, endReading } from '../translations/tool'; // the translation tool (client/src/translations/)
 import { marksOf, namesAnEnd, phraseSpan, printedWords, recitationSpan, reciterOf, RECITERS, recitersText, surahWords, type AyahWords, type Span } from './audio';
 import { FathPlayer } from './fath';
 import { riwayaOf, type RiwayaKey } from './riwayat';
@@ -911,6 +911,7 @@ export class RecitationSession {
   private setPraying(on: boolean, note?: string) {
     if (this.praying === on) return;
     this.praying = on;
+    if (on) endReading();
     this.ev.onPrayer(on);
     this.ev.onEvent(on ? 'prayer-on' : 'prayer-off');
     // leaving salat starts the 3 min idle clock afresh: the quiet recitation of a prayer often brings no transcript, so
@@ -927,6 +928,7 @@ export class RecitationSession {
    *  no longer knows the resumption handle baked into the token. */
   private async connect(handover = false): Promise<boolean> {
     const seq = ++this.connectSeq;
+    endReading(); // a reconnect or a handover: a reading under way is cut
     let ws: WebSocket | null = null;
     let up = false;
     let gotToken = false;
@@ -1988,6 +1990,7 @@ export class RecitationSession {
     this.fathPending = false;
     this.closing = false;
     this.judged();
+    endReading(); // his next stretch: whatever the teacher says now is no translation's reading
     this.send({ realtimeInput: { activityStart: {} } });
     for (const data of this.held) this.send({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data } } });
     this.held = [];
@@ -2296,6 +2299,7 @@ export class RecitationSession {
     }
     if (sc.outputTranscription?.text) {
       this.teacher += sc.outputTranscription.text;
+      readingSpoke(); // (a translation's reading window: its answering generation has begun)
       // a reply that turns out longer than a remark goes back to the normal level
       if (this.voiced && this.turnGain && this.outCtx && cleanSpoken(this.teacher).split(/\s+/).length > 3)
         this.turnGain.gain.setTargetAtTime(VOICE_GAIN, this.outCtx.currentTime, 0.3);
@@ -2389,6 +2393,7 @@ export class RecitationSession {
       this.wordPlayed = '';
       this.muted = false;
       this.teacher = '';
+      readingGenerationEnd(); // the reading of a translation, if this was it, is over
       this.voiced = false;
       this.pending = [];
       const spoke = this.genHadAudio;
@@ -3805,6 +3810,7 @@ export class RecitationSession {
   }
 
   private stopPlayback() {
+    endReading(); // cut (his voice over it, the riwaya sheet, the stop): what follows is no reading
     for (const s of this.playing) {
       try {
         s.stop();

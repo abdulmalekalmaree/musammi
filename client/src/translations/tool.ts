@@ -23,10 +23,23 @@ export interface ToolContext {
   show?: (ayahId: number, key: string) => void; // opens the sheet (default: the store)
 }
 
-let readUntil = 0;
-/** A translation was given to be read aloud a moment ago: the teacher's speech in that language is the reading. Held
- *  for about as long as the reading lasts (11-01: 433 French words in 139 s, ~3 words a second), and a margin. */
-export const readingTranslation = (now = Date.now()): boolean => now < readUntil;
+/**
+ * The reading window: a translation was given to be read aloud, and the teacher's speech in that language is the
+ * reading. It holds for the one generation that answers the tool's result: from the `read` result to that
+ * generation's end, and no longer than the reading could last (11-01: 433 French words in 139 s, ~3 words a second,
+ * and a margin). His next stretch, an interruption, a stop, a reconnect or a handover, salat, and the next translation
+ * call end it before (session.ts calls endReading at each). Review M3, 2026-11-21: a bare timestamp of up to 4.7 min
+ * let the model's English plan play over his recitation after he cut a reading, and a reply invented in Latin letters
+ * after a refusal. One session runs at a time; its stop() ends it, so nothing of it reaches the next.
+ */
+let reading: { until: number; began: boolean } | null = null;
+export const readingTranslation = (now = Date.now()): boolean => !!reading && now < reading.until;
+/** The teacher's words came (its output transcript) while the window is open: the answering generation has begun. */
+export const readingSpoke = (): void => void (reading && (reading.began = true));
+/** A generation ended: when it was the reading (it had begun), the window closes. */
+export const readingGenerationEnd = (): void => void (reading?.began && (reading = null));
+/** His next stretch, an interruption, a stop, a reconnect, salat: the reading is over, whatever comes next is not it. */
+export const endReading = (): void => void (reading = null);
 // ~19 letters a second in French (2,600 in 139 s): 70 ms each with the margin; a CJK character is a syllable or two
 const holdFor = (t: string) => 15000 + 70 * t.length + 180 * (t.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g)?.length ?? 0);
 
@@ -34,6 +47,7 @@ const holdFor = (t: string) => 15000 + 70 * t.length + 180 * (t.match(/[\u3040-\
 const available = (es: TranslationEntry[]) => es.map((e) => e.ar).join('، ');
 
 export async function translationTool(args: Record<string, unknown>, ctx: ToolContext, lang: string | null = trState().lang): Promise<Record<string, unknown>> {
+  endReading(); // a new call, whatever it answers: the reading before it is over (a refusal must not inherit its window)
   if (ctx.praying) return { error: 'لا ترجمة في الصلاة. اسكت.' };
   const action = String(args.action ?? 'show') === 'read' ? 'read' : 'show';
   const cat = await loadCatalog();
@@ -80,7 +94,7 @@ export async function translationTool(args: Record<string, unknown>, ctx: ToolCo
   const parts = await translationOfAyat(entry.key, ctx.riwaya, ids, { entry });
   const groups = hafsGroups(ctx.riwaya, ids);
   const text = parts.map((p) => voiceText(p.text)).filter(Boolean).join(' ');
-  readUntil = Date.now() + holdFor(text);
+  reading = { until: Date.now() + holdFor(text), began: false };
   const farsh = parts.some((p) => p.farsh);
   return {
     result: `${notes.join(' ')}اقرأ النص الذي في text كما هو كلمةً كلمة ب${entry.ar} (${entry.native})، بلا مقدّمة ولا عنوان ولا أرقام ولا شرح ولا اختصار، ولا تزد عليه شيئاً من عندك، ثم اسكت. هذه ترجمة ${where} (${citation(entry)}).`,

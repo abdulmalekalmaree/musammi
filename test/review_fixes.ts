@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from '../client/node_modules/react-dom/server';
 import { RecitationSession, type MushafData } from '../client/src/live/session.ts';
 import { buildPlaylist, setTranslationAudio, sourceFor, type TrManifest } from '../client/src/live/translationAudio.ts';
 import { registerRiwaya } from '../client/src/translations/hafs.ts';
+import { setFetcher } from '../client/src/translations/catalog.ts';
 import { closeTranslation, openTranslation } from '../client/src/translations/store.ts';
 import { TranslationRoot } from '../client/src/translations/TranslationSheet.tsx';
 import { AyahMenu } from '../client/src/mushaf/AyahMenu.tsx';
@@ -25,6 +26,7 @@ const mushaf: MushafData = { key: 'warsh', quran: j('quran.json'), surahs: j('su
 const man: TrManifest = JSON.parse(readFileSync('client/public/translations/audio.json', 'utf8'));
 setTranslationAudio(man);
 registerRiwaya('warsh', mushaf.toHafs, mushaf.diffs);
+setFetcher(async (p) => new Uint8Array(readFileSync('client/public/' + p.replace(/^\//, ''))));
 const idOf = (s: number, a: number) => mushaf.quran.find((x) => x.s === s && x.a === a)!.id;
 const ayatOf = (s: number, from = 1, to = 999) => mushaf.quran.filter((x) => x.s === s && x.a >= from && x.a <= to);
 
@@ -243,6 +245,71 @@ const html = (el: React.ReactElement) => renderToStaticMarkup(el);
     /const stopPlaying = \(\) => \(session\.current \? session\.current\.stopMushaf\(true\) : idle\.current\?\.stop\(\)\)/.test(app) &&
     /idle\.current\?\.stop\(\)/.test(body('async function start(')) && /idle\.current\?\.stop\(\)/.test(body('function switchScreen(')) &&
     /session\.current\?\.stop\(\);\s*idle\.current\?\.stop\(\);/.test(app));
+}
+
+// ── M3. the «reading a translation» window: the one generation answering the read, no longer ──
+{
+  const { readingTranslation, foreignReply } = await import('../client/src/translations/tool.ts');
+  const { cleanSpoken } = await import('../client/src/live/session.ts');
+  const S = newSession();
+  S.ws.close = () => {};
+  const ENGLISH = 'The user stopped at "ويقيمون". I will remain silent and wait.';
+  const read = async () => {
+    const r = await call(S, 'translation', { surah: 67, ayah: 1, language: 'fr', action: 'read' });
+    clearTimeout(S.idleTimer);
+    return !!r.text && readingTranslation();
+  };
+  check('M3 a read opens the window (the reading itself is played: not «no word», not muted)', (await read()) && cleanSpoken('Béni soit Celui') !== '' && foreignReply('Béni soit Celui', true, '') === '');
+  // the answering generation: the reading, then its end
+  S.handle({ serverContent: { outputTranscription: { text: 'Béni soit Celui dans la main de qui est la royauté' } } });
+  check('M3 …the reading as it comes is not muted', !S.muted, S.mutedWhy);
+  S.handle({ serverContent: { generationComplete: true } });
+  clearTimeout(S.idleTimer);
+  check('M3 …its generation over, the window is closed: the English plan while he recites is «narration» again', !readingTranslation() && foreignReply(ENGLISH, true, '') === 'narration' && cleanSpoken('Béni soit Celui') === '');
+  // through the session's own guard: he recites, the model narrates in English → muted
+  S.recitingNow = () => true;
+  S.teacher = ENGLISH;
+  check('M3 …and the session mutes it (whyMute)', S.whyMute('the user stopped at', 'the', '') === 'narration');
+  S.teacher = '';
+  // cut: he speaks over the reading (barge-in) — the reading never reached its generation's end
+  await read();
+  S.handle({ serverContent: { outputTranscription: { text: 'Béni soit Celui' } } });
+  S.bargeIn();
+  check('M3 he cuts the reading (his voice over it): closed at once', !readingTranslation());
+  S.handle({ serverContent: { generationComplete: true } });
+  clearTimeout(S.idleTimer);
+  // his next stretch (the turn reopened) before the reading began
+  await read();
+  S.closing = true;
+  S.toolPending = false;
+  S.fathClip = null;
+  S.reopen();
+  clearTimeout(S.idleTimer);
+  check('M3 his next stretch (activityStart): closed', !readingTranslation());
+  // a refusal after a read: «وبالأمازيغية؟» refused, the reply invented in Latin letters is not let through
+  await read();
+  const ref = await call(S, 'translation', { surah: 67, ayah: 1, language: 'الأمازيغية', action: 'read' });
+  clearTimeout(S.idleTimer);
+  check('M3 the next translation call (here refused) ends the window before it', /غير متوفرة/.test(String(ref.result)) && !readingTranslation() && foreignReply('Ameggaz win…', false, 'وبالأمازيغية؟ ترجمها') === 'translation from memory');
+  // salat
+  await read();
+  S.setPraying(true);
+  check('M3 salat: closed', !readingTranslation());
+  S.setPraying(false);
+  // a reconnect / a handover (connect)
+  await read();
+  S.connect().catch(() => {});
+  check('M3 a reconnect or a handover: closed', !readingTranslation());
+  await sleep(20);
+  // the session stopped: nothing carried into the next one
+  const S2 = newSession();
+  S2.ws.close = () => {};
+  S2.outCtx = { ...ctx, close() {} };
+  const r2 = await call(S2, 'translation', { surah: 67, ayah: 1, language: 'en', action: 'read' });
+  clearTimeout(S2.idleTimer);
+  S2.stop();
+  check('M3 stop(): closed, nothing reaches the next session', !!r2.text && !readingTranslation());
+  try { S.stop(); } catch {}
 }
 
 console.log(fails ? `${fails} FAILED` : 'all passed');
