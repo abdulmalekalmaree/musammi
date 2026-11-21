@@ -627,5 +627,39 @@ await run('10. the first connection on a network that fails it', async () => {
   check('a refusal (Google answered: the quota): said once with its own words, not tried again', r === 'failed: You exceeded your current quota.' && tokens.length === 1 && m.events(/start try/).length === 0, { r, tokens: tokens.length });
 });
 
+// ── 11. a phone that slept for hours in the middle of a reconnect ────────
+// 2026-11-20 21:33: lost at 52 s (3G), four tries failed, the page hidden at 82 s and frozen; shown again 3 h 6 min
+// later, the loop went on, reconnected into a new context and the mic was live again.
+await run('11. a reconnect frozen for hours with the page', async () => {
+  let m = make();
+  await begin(m);
+  net.down = true;
+  last().drop(1006);
+  await mic(m.s, 20_000, tone);
+  page('hidden');
+  await mic(m.s, 60_000);
+  let n = tokens.length;
+  now += 3 * 3600_000; // frozen: no frame, no timer
+  net.down = false;
+  page('visible');
+  await mic(m.s, 5000);
+  check('shown again three hours later: the session is over (said in Arabic, since when), not reconnected', m.s.stopped === true && tokens.length === n && m.states.some((x) => /^closed: انقطع الاتصال منذ 3 ساعات ولم يعد/.test(x)) && m.events(/gave up .*asleep past the limit/).length === 1,
+    { stopped: m.s.stopped, tokens: tokens.length - n, states: m.states.slice(-2), ev: m.events(/^reconnect/).slice(-3) });
+
+  m = make();
+  await begin(m);
+  net.down = true;
+  last().drop(1006);
+  await mic(m.s, 10_000, tone);
+  page('hidden');
+  await mic(m.s, 20_000);
+  n = tokens.length;
+  now += 4 * 60_000; // asleep four minutes: within what a hidden page is given
+  net.down = false;
+  page('visible');
+  await mic(m.s, 5000);
+  check('shown again after four minutes: reconnected, as before', up(m.s) && tokens.length > n && m.events(/^reconnected/).length === 1, { up: up(m.s), tokens: tokens.length - n, ev: m.events(/^reconnect/).slice(-3) });
+});
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

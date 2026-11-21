@@ -212,6 +212,8 @@ const SLEPT_MS = 15_000;
 const ORPHAN_MS = 5000; // not connected, and neither a reconnect nor a handover under way, this long: reconnect
 const minutesAr = (ms: number) => {
   const n = Math.max(1, Math.round(ms / 60000));
+  const h = Math.round(n / 60); // (a phone that slept on a lost connection: hours)
+  if (n >= 90) return h === 2 ? 'ساعتين' : h <= 10 ? `${h} ساعات` : `${h} ساعة`;
   return n === 1 ? 'دقيقة' : n === 2 ? 'دقيقتين' : n <= 10 ? `${n} دقائق` : `${n} دقيقة`;
 };
 // A session that cannot recover says so and lets the mic go: since when the teacher has not heard him, and what to do.
@@ -1185,12 +1187,21 @@ export class RecitationSession {
         slow = false;
         return true;
       };
+      let tried = began;
       for (;;) {
         if (wait) await this.nap(wait);
         if (this.stopped || this.ready) return; // (ready: another attempt brought it up; none is known to)
+        // The page slept through its tries (a phone's frozen page: no timer runs) for longer than a hidden page is given
+        // at all: the session is over, as it would have been had the timers run. It is not picked up hours later with
+        // the mic open again unasked (2026-11-20 21:33: lost at 52 s on 3G, hidden at 82 s, frozen at 122 s; shown again
+        // 3 h 6 min later, it reconnected into a new context and listened, his voice of the outage's first seconds
+        // counting as recitation for the idle rule).
+        const since = Date.now() - began;
+        if (Date.now() - tried > wait + SLEPT_MS && since >= HIDDEN_MAX_MS) return end(LOST_MSG(since), `after ${Math.round(since / 1000)}s, ${tries} tries, the page asleep past the limit`);
         anew();
         i++;
         tries++;
+        tried = Date.now();
         const handle = this.resumeHandle;
         const hid = pageHidden();
         try {
