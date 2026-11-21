@@ -630,6 +630,11 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
     const bad = small.filter((w: any) => { const c = cOf.get(w.t); const marks = (w.t.match(/[\u06E7\u06E8]/g) ?? []).length; return !c || w.w.length !== c.length + marks || !sub(c, w.w); });
     check(`${k}: the ${small.length} words printed with a small ya or nun hold it as a letter`, small.length >= 20 && bad.length === 0, bad.slice(0, 5).map((w: any) => `${w.t} → ${w.w} (c ${cOf.get(w.t)})`));
   }
+  // …and the madd after a hamza carried to the word before (Warsh): `c` has two alifs, the transcript one
+  const t23 = tracker([23, 65], [23, 65, 0]);
+  const m23 = t23.mark();
+  t23.feed('حتى إذا أخذنا مترفيهم بالعذاب إذا هم يجأرون لا تجأروا اليوم إنكم منا لا تنصرون قد كانت آياتي تتلى عليكم فكنتم على أعقابكم تنكصون ');
+  check('23:65–67 as a transcript writes them («يجأرون», «حتى», «آياتي» after «كانتَ»): every word the mushaf\'s own (HANDOFF: 6 of 8)', t23.exactSince(m23) === 24 && t23.seen - m23.seen === 24, { exact: t23.exactSince(m23), seen: t23.seen - m23.seen });
   const hafs: any[] = load('hafs', 'quran.json');
   const th: any = new PositionTracker();
   th.setRange(rangeFrom(hafs, 2, 124), false, {});

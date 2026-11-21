@@ -266,6 +266,15 @@ export function joinLetters(text: string): string {
 // The surahs' opening letters as normalizeTranscript writes them (the one-letter ones are not matched at all).
 const OPENINGS = new Set(['الم', 'المص', 'الر', 'المر', 'كهيعص', 'طه', 'طسم', 'طس', 'يس', 'حم', 'عسق']);
 
+/** How close heard `w` is to a word as this riwaya's mushaf has it, in the spellings a transcript gives it: `c`'s «ءا» is
+ *  its «ا» («ءامنوا» / «امنوا»); `c`'s «اا», the madd after a hamza carried to the word before in Warsh («قَدْ كَانَتَ اٰيَٰتِے»,
+ *  c «ااياتي»; «اٰيَٰتِنَا», «اَ۬لَاٰيَٰتِ»: where the word has another dagger alif the spoken form drops both), its one alif; the
+ *  spoken form; the hamza on any seat. */
+function ownSim(w: string, W: { w: string; v?: string }): number {
+  const a = W.w.replace(/ءا/g, 'ا');
+  return Math.max(sim(w, a), a.includes('اا') ? sim(w, a.replace(/اا/g, 'ا')) : 0, W.v ? sim(w, W.v) : 0, sim(seatFold(w), seatFold(W.w)));
+}
+
 export function noiseLike(heard: string, own: string): boolean {
   const a = heard, b = own;
   const m = a.length, n = b.length;
@@ -529,7 +538,7 @@ export class PositionTracker {
    *  Hafs's form of it. */
   private strays(w: string, k: number): boolean {
     const W = this.words[k];
-    const own = Math.max(sim(w, W.w.replace(/ءا/g, 'ا')), W.v ? sim(w, W.v) : 0, sim(seatFold(w), seatFold(W.w)));
+    const own = ownSim(w, W);
     const noise = own >= 0.88 || noiseLike(w, W.w) || (!!W.v && noiseLike(w, W.v));
     return !noise || (!!W.h && sim(w, W.h) > own);
   }
@@ -935,7 +944,7 @@ export class PositionTracker {
       if (best >= 0) {
         // exact only in this riwaya's own form: a Hafs form reaches the word but may be a real slip
         const W = this.words[best]; // «ءامنوا» is transcribed «امنوا»; the spoken form is this riwaya's own word too
-        const own = Math.max(sim(w, W.w.replace(/ءا/g, 'ا')), W.v ? sim(w, W.v) : 0, sim(seatFold(w), seatFold(W.w)));
+        const own = ownSim(w, W);
         const changed = !noiseLike(w, W.w) && !(W.v && noiseLike(w, W.v));
         if (short) [this.shortAt, this.shortOdd] = [this.trail.length - 1, changed];
         else if (headless) this.shortKept.add(this.trail.length - 1); // (counted as the mushaf's own through shortSince)
@@ -1089,7 +1098,7 @@ export class PositionTracker {
   /** Heard `w` is word k as this riwaya's mushaf has it. */
   private exactly(w: string, k: number): boolean {
     const W = this.words[k];
-    return !!W && Math.max(sim(w, W.w.replace(/ءا/g, 'ا')), W.v ? sim(w, W.v) : 0, sim(seatFold(w), seatFold(W.w))) >= 0.88;
+    return !!W && ownSim(w, W) >= 0.88;
   }
 
   /** His last one or two words: each the mushaf's own at its place, one after the other up to his place, stopped
