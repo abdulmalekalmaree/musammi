@@ -2708,8 +2708,8 @@ export class RecitationSession {
     }
     this.turned = null;
     // (the ayat just behind the page's first are in the range too, as after a resume: the ayah that runs onto the page
-    // from the one before, and the words he takes up again a little before it)
-    const back = this.behind(at);
+    // from the one before, and the words he takes up again a little before it; not behind an ayah he chose to read from)
+    const back = how === 'chosen' ? 0 : this.behind(at);
     const i = m.quran.indexOf(at);
     const range = [...m.quran.slice(i - back, i), ...rangeFrom(m.quran, at.s, at.a)];
     this.anchor = null;
