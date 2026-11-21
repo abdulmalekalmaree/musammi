@@ -34,7 +34,7 @@ import { QUIET, QuietGain, SALAT_GAIN } from './quiet';
 import { similarAyah, twinSlip, twinWording, warmTwins } from './similar';
 import { bestHits, findPhrase } from './phrase';
 import { secondOpinion, type Ear, type FirstHearing, type Heard, type Opinion } from './ear';
-import { translationTool, type Clip } from './translationAudio';
+import { translationTool as playTranslationTool, type Clip } from './translationAudio';
 
 /** The mushaf of one riwaya, as the session needs it. */
 export interface MushafData {
@@ -3140,7 +3140,7 @@ export class RecitationSession {
             response = { result: `${twin?.note ?? ''}${missing}${partNote}${r.note}يُتلى الآن ${what}بصوت ${r.span.reciter} برواية ${riwayaOf(m.key).short}${times}. اسكت حتى ينتهي.${step}` };
           }
         } else if (c.name === 'play_translation') {
-          response = await translationTool({ mushaf: m, praying: this.praying, current: this.current, reciter: this.prefReciter || undefined, said: this.you, play: (clips) => this.playClips(clips), onEvent: (e) => this.ev.onEvent(e) }, args);
+          response = await playTranslationTool({ mushaf: m, praying: this.praying, current: this.current, reciter: this.prefReciter || undefined, said: this.you, play: (clips) => this.playClips(clips), onEvent: (e) => this.ev.onEvent(e) }, args);
         } else if (c.name === 'set_option') {
           response = await this.setOption(String(args.name), String(args.value ?? ''), args.save === true || String(args.save) === 'true');
         } else if (c.name === 'translation') {
