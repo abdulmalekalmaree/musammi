@@ -447,5 +447,25 @@ const html = (el: React.ReactElement) => renderToStaticMarkup(el);
   check('S6 (N3) every clip failed: the page says so (onError), nothing plays', errs.length === 1 && !idle2.playing, errs);
 }
 
+// ── S7. the idle playlist: a missing clip is passed over once, the one after it plays ──
+{
+  const { playClipsAlone } = await import('../client/src/live/translationAudio.ts');
+  const clips = (await buildPlaylist({ mushaf, ayat: ayatOf(67, 1, 3), src: sourceFor(man, 'fr')!, withArabic: false })).clips;
+  const seen: string[] = [];
+  let el: FakeAudio | null = null;
+  FakeAudio.fail = clips[1].url;
+  const h = playClipsAlone(clips, (c) => seen.push(c ? c.url.split('/').pop()! : 'end'), () => (el = new FakeAudio()) as any);
+  let third = -1;
+  const t0 = Date.now();
+  while (Date.now() - t0 < 3000) {
+    if (el && (el as FakeAudio).src.includes(clips[2].url.split('/').pop()!)) third = Math.max(third, (el as FakeAudio).currentTime);
+    if (seen.includes('end')) break;
+    await sleep(5);
+  }
+  const why = await h.done;
+  FakeAudio.fail = '';
+  check('S7 the clip after a missing one plays to its end (not cut by a second next())', seen.join(' ') === '5242.mp3 5243.mp3 5244.mp3 end' && third === 60 && why === 'end', { seen, third, why });
+}
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);

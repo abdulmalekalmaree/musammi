@@ -356,30 +356,42 @@ export function playClipsAlone(clips: Clip[], onClip?: (c: Clip | null) => void,
     onClip?.(null);
     finish(why);
   };
-  const next = () => {
-    if (over) return;
-    if (++i >= clips.length) return end('end');
-    const c = clips[i];
-    el.src = c.url + (c.end < Infinity ? `#t=${c.start},${c.end}` : c.start ? `#t=${c.start}` : '');
-    onClip?.(c);
-    el.play().catch(() => (i + 1 < clips.length ? setTimeout(next, CLIP_GAP_MS) : end('error')));
-  };
-  const clipDone = () => {
-    if (over) return;
+  // Each clip ends once: a missing file both rejects play() and fires `error`, and a fragment's end comes by the timer
+  // and by timeupdate; a callback for a clip already left (`left`) or no longer playing (k !== i) is stale. Before,
+  // the second one ran next() again and skipped the clip after a missing one (review S7).
+  let left = -1;
+  let heard = false; // a clip played: a failure at the end is not «nothing could be played»
+  const clipEnd = (k: number, failed: boolean) => {
+    if (over || k !== i || left === k) return;
+    left = k;
     clearTimeout(endTimer);
     endTimer = undefined;
+    if (failed && k + 1 >= clips.length) return end(heard ? 'end' : 'error');
     el.pause();
     setTimeout(next, CLIP_GAP_MS);
   };
+  const next = () => {
+    if (over) return;
+    if (++i >= clips.length) return end('end');
+    const k = i;
+    const c = clips[k];
+    el.src = c.url + (c.end < Infinity ? `#t=${c.start},${c.end}` : c.start ? `#t=${c.start}` : '');
+    onClip?.(c);
+    el.play().then(
+      () => void (heard = true),
+      () => clipEnd(k, true),
+    );
+  };
   el.addEventListener('timeupdate', () => {
     const c = clips[i];
-    if (!c || c.end === Infinity || endTimer !== undefined) return;
+    const k = i;
+    if (!c || c.end === Infinity || endTimer !== undefined || left === k) return;
     const ms = (c.end - el.currentTime) * 1000;
-    if (ms <= 0) clipDone();
-    else if (ms < 400) endTimer = setTimeout(clipDone, ms);
+    if (ms <= 0) clipEnd(k, false);
+    else if (ms < 400) endTimer = setTimeout(() => clipEnd(k, false), ms);
   });
-  el.addEventListener('ended', clipDone);
-  el.addEventListener('error', () => (i + 1 < clips.length ? clipDone() : end('error')));
+  el.addEventListener('ended', () => clipEnd(i, false));
+  el.addEventListener('error', () => clipEnd(i, true));
   next();
   return { stop: () => end('stopped'), done };
 }
