@@ -313,5 +313,38 @@ function page(open: [number, number], at: [number, number, number], mode: 'musha
   }
 }
 
+// ── 7. The dagger alif on a ya inside a word, and the short interrogatives ────────────────────────────────────────
+// The 11-21 live runs of his 21:47 audio (27:32–48, all read right but one ayah): «أعد» at 45 s on «مرسلة إليه بهدية
+// فناظرة بما» (27:36 «بِمَ يَرْجِعُ») and at 61 s on «قال أتمدونن بمال فما آتاني» (27:37 «ءَات۪يٰنِۦَ»).
+{
+  const forms: [string, string][] = [['أَدْر۪يٰكَ', 'ادراك'], ['ءَات۪يٰنِۦَ', 'اتاني'], ['هَد۪يٰنَا', 'هدانا'], ['مَوْل۪يٰكُمْۖ', 'مولاكم'], ['اَ۬لتَّوْر۪يٰةِ', 'التوراه'], ['أَدۡرَىٰكَ', 'ادراك'],
+    ['مُوس۪ىٰ', 'موسي'], ['يُحْيِۦ', 'يحيي'], ['اَ۬لدَّاعِۦٓ', 'الداعي'], ['أَتُمِدُّونَنِۦ', 'اتمدونني'], ['بِمَ', 'بما'], ['لِمَ', 'لما'], ['عَمَّۖ', 'عما'], ['فِيمَ', 'فيما'], ['مِمَّ', 'مما']];
+  for (const [p, want] of forms) check(`spokenForm «${p}» = «${want}»`, spokenForm(p) === want, spokenForm(p));
+  check('«لَمْ», «القِيَٰمَةِ», «بِهِۦ», «كُلِّهِۖۦ» keep their forms', spokenForm('لَمْ') === undefined && spokenForm('اَ۬لْقِيَٰمَةِ') === 'القيمه' && spokenForm('بِهِۦ') === undefined && spokenForm('كُلِّهِۖۦ') === undefined,
+    [spokenForm('لَمْ'), spokenForm('اَ۬لْقِيَٰمَةِ'), spokenForm('بِهِۦ'), spokenForm('كُلِّهِۖۦ')]);
+  let t = tracker([27, 32], [27, 36, 0]);
+  let m = t.mark();
+  t.feed('وإني مرسلة إليهم بهدية فناظرة بما يرجع المرسلون فلما جاء سليمان قال أتمدونن بمال فما آتاني الله خير مما آتاكم بل أنتم بهديتكم تفرحون ');
+  check('27:36–37 as Google writes them («بما», «آتاني», «آتاكم»): every word as the mushaf has it', t.exact - m.exact === t.seen - m.seen && t.seen - m.seen === 24 && t.since(m).brk < 0, { seen: t.seen - m.seen, exact: t.exact - m.exact, r: t.since(m) });
+  // the second ear's reading of 45 s and of 61 s (cut inside «آتاني»), each from his place when its audio began
+  t = tracker([27, 32], [27, 36, 1]);
+  m = t.mark();
+  t.feed('مرسلة إليه ');
+  t.cut();
+  t.feed('بهدية فناظرة بما ');
+  let o = secondOpinion(t.ayat, diffs, m.at, 'مرسلة اليهم بهدية فناظرة بما يرجع', t.heardSince(m));
+  check('the second ear on «مرسلة إليهم بهدية فناظرة بما يرجع» (45 s): right', o.right, o);
+  t = tracker([27, 32], [27, 37, 3]);
+  m = t.mark();
+  t.feed('قال أتمدونن بمال فما آتاني ');
+  o = secondOpinion(t.ayat, diffs, m.at, 'قال اتمدونن بمال فما اتان', t.heardSince(m));
+  check('the second ear on «قال أتمدونن بمال فما آتان» (61 s, cut inside «آتاني»): right', o.right, o);
+  // a word of that kind really changed is still seen
+  t = tracker([27, 32], [27, 37, 3]);
+  m = t.mark();
+  t.feed('قال أتمدونن بمال فما آتاهم الله خير ');
+  check('«آتاهم» for «آتاني»: not as the mushaf has it', t.exact - m.exact < t.seen - m.seen, { seen: t.seen - m.seen, exact: t.exact - m.exact });
+}
+
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);

@@ -44,7 +44,7 @@ export interface RiwayaData {
   key: RiwayaKey;
   quran: CompactAyah[];
   surahs: SurahMeta[];
-  diffs: Record<string, [string, string][]>; // words read differently from Hafs, by "surah:ayah"
+  diffs: Record<string, [string, string, number?][]>; // words read differently from Hafs, by "surah:ayah" (and which word, where it is said twice)
   toHafs: Record<string, number>; // "surah:ayah" → Hafs global ayah id
   athman: [number, number, number][]; // the hizb's eighths [surah, ayah, word] (scripts/build_athman.py); [] if not built
 }

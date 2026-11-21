@@ -160,8 +160,17 @@ export const isNumberWord = (w: string) => NUMBER_WORDS.has(w) || (/^[وفبل]/
 /** The vocative «يا» as the mushaf writes it, joined to the word it calls («يَٰمُوس۪ىٰ», «يَٰٓأَيُّهَا», «وَيَٰقَوْمِ»: 349 words
  *  in 347 ayat of every riwaya): a ya, its fatha, the dagger alif. $1: the ya (with «و» / «ف» before it). */
 const VOCATIVE = /^((?:[\u0648\u0641][\u064B-\u0652]*)?\u064A)\u064E?\u0670\u0653?/;
+/** The short interrogatives «بِمَ», «لِمَ», «فِيمَ», «عَمَّ», «مِمَّ» (20 words of every riwaya), whose «ما» the transcript writes
+ *  whole: «فناظرة بما يرجع المرسلون» for 27:36 «بِمَ», two letters against three: not followed at all, and the second ear's
+ *  «not read: «بِمَ»» (the 11-21 live run of his 11-19 21:47 audio, 45 s: «أعد» on the ayah read right). */
+const WHAT = /^(?:\u0628\u0650|\u0644\u0650|\u0641\u0650[\u0649\u064A\u06CC\u06D2]|\u0639\u064E|\u0645\u0650)\u0645(?:\u0651?\u064E|\u064E\u0651)[\u06D6-\u06DC]*$/;
 export function spokenForm(printed: string): string | undefined {
-  if (!/[\u0670\u0654\u0655\u06D3]|\u0621[\u064E\u06EA]*\u0627|\u0624\u064F?\u0627/.test(printed)) return undefined;
+  if (WHAT.test(printed)) return normalizeTranscript(printed) + 'ا';
+  // the small ya that is a letter said («يُحْيِۦ» → «يحيي», «ءَات۪يٰنِۦَ» → «آتاني», the ya'at Warsh adds: «اَ۬لدَّاعِۦٓ», «دَعَانِۦ»: 72
+  // words of Warsh, 22 of Hafs): c drops it, as it drops the one that only lengthens a «هِۦ», which stays dropped
+  const asPrinted = printed;
+  printed = printed.replace(/(.)([\u064B-\u0652\u06D6-\u06DC]*)\u06E6/g, (m, c: string, marks: string) => (c === 'ه' ? m : c + marks + 'ي'));
+  if (printed === asPrinted && !/[\u0670\u0654\u0655\u06D3]|\u0621[\u064E\u06EA]*\u0627|\u0624\u064F?\u0627/.test(printed)) return undefined;
   // the 2026-11-08 data audit (~1 % of the words in every riwaya never exact): «الصلوٰة» → «الصلاة», «رءا» → «رأى»,
   // the KFGQPC hamza mark on its seat («شَيْـًٔا» / «جِئتَ» → «شيئا», «جئت»), «ءال» → «آل»
   const M = '[\u064B-\u0652\u0656-\u065F\u06D6-\u06ED]';
@@ -178,6 +187,13 @@ export function spokenForm(printed: string): string | undefined {
       .replace(/\u064E\u0624\u064F?\u0627[\u06DF\u0652]?(?=[\u06D6-\u06DC]*$)/, '\u064Eأ')
       .replace(new RegExp(`\u0631(${M}*)\u0621(${M}*)\u0627(${M}*)$`), 'رأى$3')
       .replace(/\u0648\u0670\u0627?[\u06E1\u0652]?/g, 'ا')
+      // a ya that only carries the dagger alif, inside the word: an alif to every transcript («أَدْر۪يٰكَ» → «أدراك»,
+      // «ءَات۪يٰنِۦَ» → «آتاني», «هَد۪يٰنَا», «مَوْل۪يٰكُمْ», «اَ۬لتَّوْر۪يٰةِ»: 335–340 words of each riwaya, 232 different ones in
+      // Warsh). c has «يا» there and the form below a bare «ي»: «آتاني» was 0.83 and 0.8 against them, never exact, and
+      // counted as a word changed, so no guard held on a stretch with one (HANDOFF «Bugs», the dagger-alif forms; the
+      // 11-21 live run of his 21:47 audio, 61 s: «فما آتاني», «أعد»). Not a ya with a vowel of its own («القِيَٰمة»,
+      // «ءَايَٰت», the vocative), which is a letter; the word's last one stays «ى» («موسى»).
+      .replace(/[\u0649\u064A\u06CC\u06D2]\u0670(?=[\u064B-\u065F\u06D6-\u06ED]*[\u0621-\u064A\u0671-\u06D3])/g, 'ا')
       .replace(/[\u0649\u06D2]\u0670(?=[\u064B-\u0652]*\u0629)/g, 'ا')
       .replace(/\u0670/g, '')
       .replace(new RegExp(`\u0640(${M}*)\u0654(${M}*)\u0627`, 'g'), 'آ$1$2')
