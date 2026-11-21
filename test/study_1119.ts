@@ -711,5 +711,30 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   check('a surah it cannot name: left to the teacher', r.note === '' && r.asks === '', r);
 }
 
+// ── 18. The teacher opens again the ayah he is in ─────────────────────────────────────────────────────────────────
+// The 11-21 live run (after1) of his 11-19 21:08 audio, 9.7–16.3 s: «طسم» (he said «طس»: followed as 27:1's first word),
+// open_mushaf 27:1 with nothing announced, «تلك آيات القرآن وكتاب مبين» read right, «أعد» played: «طس» not read.
+{
+  const p = page([27, 1], [27, 1, 0]);
+  p.cut();
+  p.hear('طسم');
+  await p.tool('open_mushaf', { surah: 27, ayah: 1 });
+  check('«طسم» for 27:1\'s «طس», then open_mushaf 27:1 unannounced: his place stays after «طس»', p.pos() === '27:1:1' && p.events.some((e) => e.startsWith('open 27:1: he is in it')) && (p.sent.at(-1) ?? '').includes('REFERENCE TEXT'), { pos: p.pos(), ev: p.events });
+  p.cut();
+  p.hear('تلك آيات القرآن وكتاب مبين');
+  p.say('أعِد');
+  check('…«تلك آيات القرآن وكتاب مبين» read right: a «أعد» on it is not played', p.teacher.length === 0 && !!p.events.at(-1)?.startsWith('muted'), { teacher: p.teacher, ev: p.events.slice(-2) });
+  const q = page([27, 1], [27, 1, 0]);
+  q.cut();
+  q.hear('طس تلك آيات');
+  await q.tool('open_mushaf', { surah: 27, ayah: 1, announced: true });
+  check('announced («من أول السورة»): opened anew, from its first word', q.pos() === '27:1:0', q.pos());
+  const r = page([27, 1], [27, 1, 0]);
+  r.cut();
+  r.hear('طس تلك آيات');
+  await r.tool('open_mushaf', { surah: 27, ayah: 7 });
+  check('another ayah: opened as before', r.pos() === '27:7:0', r.pos());
+}
+
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);

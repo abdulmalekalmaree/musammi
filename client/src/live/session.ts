@@ -3333,6 +3333,14 @@ export class RecitationSession {
             };
           } else if (range.length && announced && (ask = await this.askBeforeOpening(range[0]))) {
             response = { result: ask };
+          } else if (range.length && !announced && cur && cur.id === range[0].id && this.tracker.ayat.includes(cur) && (this.tracker.position()?.word ?? 0) > 0) {
+            // The ayah he is being followed in, opened again by the teacher with nothing announced: his place stays.
+            // Opened anew, its words already read were forgotten: the 11-21 live run of his 11-19 21:08 audio, «طس» read
+            // (27:1, one word followed), open_mushaf 27:1, then «تلك آيات القرآن وكتاب مبين» read right, and the «أعد» on
+            // it was played, «طس» «not read».
+            this.ev.onEvent(`open ${cur.s}:${cur.a}: he is in it (word ${this.tracker.position()?.word}), his place kept`);
+            this.reciting = true;
+            response = { result: formatReference(range, m.surahs, m.diffs, riwayaOf(m.key).short) };
           } else if (range.length) {
             if (announced) this.endLesson('he recites');
             this.anchor = null;
