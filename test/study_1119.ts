@@ -684,5 +684,32 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   check('the conversation screen: as before', r.teacher === 'أحسنت، بارك الله فيك.', r);
 }
 
+// ── 17. «كم عدد آيات سورة الملك؟»: the riwaya's count, from the app ───────────────────────────────────────────────
+// Agent T's probes (11-21): the teacher answered 30, the Kufi count of Hafs's mushaf, in 2 of 3; Warsh's mushaf has 31.
+{
+  const count = (asked: string, screen: 'mushaf' | 'talk' = 'talk') => {
+    const p = page([27, 32], [27, 37, 0], screen);
+    p.cut();
+    p.hear(asked);
+    p.say('عدد آياتها ثلاثون آية.');
+    const note = p.sent.find((x) => x.includes('سأل عن عدد آيات')) ?? '';
+    p.say('إحدى وثلاثون آية.');
+    return { teacher: p.teacher.join(' | '), muted: p.events.filter((e) => e.startsWith('muted')).join(' | '), note: note.slice(0, 160), asks: p.events.filter((e) => e.startsWith('asks')).join() };
+  };
+  let r = count('كم عدد آيات سورة الملك');
+  check('«كم عدد آيات سورة الملك»: the answer from memory is held, the app gives Warsh\'s count (31), the answer to that is played',
+    r.muted.startsWith('muted (no data: ayah_count)') && /سورة المُلك: هي 31 آية في مصحف ورش/.test(r.note) && r.teacher === 'إحدى وثلاثون آية.', r);
+  r = count('كم آية في هذه السورة', 'mushaf');
+  check('«كم آية في هذه السورة» at 27:37: an-Naml\'s count in Warsh (95)', n(r.note).includes('سوره النمل') && r.note.includes('هي 95 آية') && r.muted.startsWith('muted (no data: ayah_count)'), r);
+  r = count('ما عدد آيات يس');
+  check('«ما عدد آيات يس»: 82', n(r.note).includes('سوره يس') && r.note.includes('هي 82 آية'), r);
+  r = count('كم عدد آيات الجزء الثلاثين');
+  check('a count it does not hold (a juz\'): left to the teacher, never the surah he is in', r.note === '' && r.asks === '', r);
+  r = count('كم مرة قرأت هذه الآية');
+  check('«كم مرة قرأت هذه الآية» is no such question', r.note === '' && r.asks === '' && r.teacher.startsWith('عدد آياتها'), r);
+  r = count('كم عدد آيات سورة الفلانية');
+  check('a surah it cannot name: left to the teacher', r.note === '' && r.asks === '', r);
+}
+
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);

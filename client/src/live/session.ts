@@ -360,6 +360,10 @@ const SILENT_NOTE = /لا تقل شيئاً/;
 // - The mushaf text the model judges by is the riwaya's, sent in this context (REFERENCE TEXT…): without it a «أعد» is a guess.
 // - A question the app has the data for («أين بقيت؟» → past_sessions, «راجع الجلسة» → session_review) is answered from the
 //   tool or from the app's note, never from memory (11-06: «في أي آية بقيت» answered without past_sessions).
+type DataTool = 'past_sessions' | 'session_review' | 'ayah_count';
+// «كم عدد آيات سورة الملك؟»: the count is the riwaya's mushaf's (31 in Warsh), and the model answers from memory with the
+// Kufi count Hafs's mushaf has (30: agent T's probes of 11-21, 2 of 3). No tool holds it: the app's note does (sendAskData).
+const AYAH_COUNT_ASK = /(^| )(كم|ما عدد|عدد) ((هي|هو|عدد|من|في) )*(ايه|ايات|اياتها|ايها)( |$)|(^| )كم (فيها|في (هذه )?السوره|في سوره \S+) (من )?(ايه|ايات)( |$)/;
 const DATA_ASKS: { rx: RegExp; tool: 'past_sessions' | 'session_review' }[] = [
   { rx: /(^| )(اين|فين|وين|في اي (ايه|سوره|موضع|صفحه)) ?(بقيت|وقفت|وصلت|توقفت|انتهيت|كنت)( |$).*(اخر مره|المره (الماضيه|السابقه|الفايته)|الجلسه (الماضيه|السابقه)|البارح|امس)|(^| )(فين|وين) (بقيت|وقفت|وصلت)( |$)|(^| )في اي ايه بقيت( |$)/, tool: 'past_sessions' },
   { rx: /(^| )(راجع الجلسه|ما (هي )?اخطائي|اين وصلنا|فين وصلنا)( |$)/, tool: 'session_review' },
@@ -674,7 +678,7 @@ export class RecitationSession {
   private promptStale = '';
   private everUp = false;
   private genAt = 0; // when the generation now streaming began
-  private dataAsk: { tool: 'past_sessions' | 'session_review'; at: number; called: boolean } | null = null;
+  private dataAsk: { tool: DataTool; at: number; called: boolean; s?: number } | null = null;
   private toolFailed: { name: string; error: string; at: number } | null = null;
   private lastCall = { key: '', at: 0 };
   private dupToolAt = 0;
@@ -3071,14 +3075,18 @@ export class RecitationSession {
     const ask = this.dataAsk;
     if (ask && !ask.called && this.muted && this.mutedWhy.startsWith('no data')) {
       this.dataAsk = null;
-      this.sendAskData(ask.tool);
+      this.sendAskData(ask.tool, ask.s);
     }
   }
 
-  private sendAskData(tool: 'past_sessions' | 'session_review') {
+  private sendAskData(tool: DataTool, s?: number) {
     this.ev.onEvent(`data note: ${tool}`);
+    const m = this.deps.mushaf;
+    const x = tool === 'ayah_count' ? m.surahs.find((y) => y.no === s) : undefined;
     const text =
-      tool === 'past_sessions'
+      tool === 'ayah_count'
+        ? `(ملاحظة آلية من التطبيق: سأل عن عدد آيات سورة ${x?.name_ar}: هي ${x?.ayah_count} آية في مصحف ${riwayaOf(m.key).short} (${riwayaOf(m.key).count}). أجبه بهذا العدد في جملة قصيرة، لا بما تحفظه من عدّ آخر.)`
+        : tool === 'past_sessions'
         ? `(ملاحظة آلية من التطبيق: سأل عن موضعه أو أخطائه في الجلسات السابقة، وهذا سجلّها على هذا الجهاز، الأحدث أولاً: ${this.deps.pastSessions() || 'لا توجد جلسات سابقة على هذا الجهاز.'} أجبه منه وحده في جملة قصيرة، ولا تذكر موضعاً ليس فيه.)`
         : `(ملاحظة آلية من التطبيق: طلب مراجعة الجلسة، وهذه وقائعها من سجلّ التطبيق: ${this.sessionReview()} أجبه منها وحدها باختصار.)`;
     this.send({ realtimeInput: { text } });
@@ -3096,6 +3104,27 @@ export class RecitationSession {
       this.dataAsk = { tool: ask.tool, at: Date.now(), called: false };
       this.ev.onEvent(`asks ${ask.tool}: «${said.slice(0, 40)}»`);
     }
+    // how many ayat a surah has: the one he names, else the one he is in
+    if (!ask && AYAH_COUNT_ASK.test(said) && !(this.dataAsk?.tool === 'ayah_count' && Date.now() - this.dataAsk.at < DATA_ASK_MS)) {
+      const s = this.surahNamed(said) ?? (/(^| )(هذه|هاته|هاذي|هاد) السوره( |$)|(^| )(فيها|اياتها)( |$)/.test(said) ? this.current?.s : undefined);
+      if (s) {
+        this.dataAsk = { tool: 'ayah_count', at: Date.now(), called: false, s };
+        this.ev.onEvent(`asks ayah_count ${s}: «${said.slice(0, 40)}»`);
+      }
+    }
+  }
+
+  /** The surah his words name («سورة الملك», «يس»): the longest name of this mushaf's surahs they hold, after «سورة»
+   *  when the name is a short one. */
+  private surahNamed(said: string): number | undefined {
+    const text = ` ${said} `;
+    let best: { no: number; len: number } | undefined;
+    for (const x of this.deps.mushaf.surahs) {
+      const name = normalizeTranscript(x.name_ar);
+      if (!name || (best && name.length <= best.len)) continue;
+      if (text.includes(` سوره ${name} `) || text.includes(` ايات ${name} `) || (name.length >= 4 && text.includes(` ${name} `))) best = { no: x.no, len: name.length };
+    }
+    return best?.no;
   }
 
   /** He asks why the last «أعد»: the model answers from what was written and the mushaf, or admits it may have misheard. */
