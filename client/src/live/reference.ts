@@ -982,7 +982,7 @@ export class PositionTracker {
    *  mushaf passed over between two words heard one after the other, each as the mushaf has it, one to three words apart
    *  (-1: none): this transcript's own witness that he left it out. Not across a cut (`cuts`: the trail at the cuts since
    *  the mark): a word is lost there by the transcription itself. */
-  heardSince(m: { trail?: number }, cuts: number[] = []): { words: number; reach: number; passed: number } {
+  heardSince(m: { trail?: number }, cuts: number[] = []): { words: number; reach: number; passed: number; head: string } {
     const from = m.trail ?? this.trail.length;
     let reach = 0, passed = -1;
     for (let i = from; i < this.trail.length; i++) {
@@ -993,7 +993,12 @@ export class PositionTracker {
       const p = i > from ? this.trail[i - 1] : -1;
       if (passed < 0 && p >= 0 && !off(i - 1) && k > p + 1 && k <= p + 4 && !cuts.includes(i)) passed = p + 1;
     }
-    return { words: this.trail.length - from, reach, passed };
+    return { words: this.trail.length - from, reach, passed, head: this.said[from] ?? '' };
+  }
+
+  /** The mushaf's word k as the transcript is matched against it (letters only), '' past the range. */
+  plainAt(k: number): string {
+    return this.words[k]?.w ?? '';
   }
 
   /** Since the mark: the words he said that were followed nowhere, each with the word of the mushaf due when it was said

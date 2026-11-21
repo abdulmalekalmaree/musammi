@@ -159,5 +159,37 @@ function reply(said: string, stretch: string, opts: { open: [number, number]; at
   check('the second ear on «وجنات وعيون إني أخاف عليك»: right', o.right, o);
 }
 
+// ── 3. The second ear's window opens inside a word ────────────────────────────────────────────────────────────────
+// 11-19 21:08, 410 s: «…مما | يعملون | فنجيناه وأهله» read right (Muaalem: «مِممممَاايَعمَلُۥۥنَفَنَججَينَااهُوَءَهلَهُۥۥ»); the
+// first hearing wrote «يعملون», «آتيناه وأهله»; the ear «ما يعملون فنجيناه واهله»: «not read: «يَعْمَلُونَ»», «أعد» played.
+{
+  const first = (at: [number, number, number], stretches: string[]) => {
+    const t = tracker([26, 160], at);
+    const m = t.mark();
+    for (const x of stretches) {
+      t.feed(x + ' ');
+      t.cut();
+    }
+    return { t, m, first: t.heardSince(m) };
+  };
+  let x = first([26, 169, 4], ['يعملون', 'آتيناه وأهله']);
+  let o = secondOpinion(x.t.ayat, diffs, x.m.at, 'ما يعملون فنجيناه واهله', x.first);
+  check('«ما يعملون فنجيناه واهله», the «ما» of «مما» before his place (410 s): right', o.right, o);
+  // a first word both hearings wrote was said: not left out
+  x = first([26, 169, 4], ['ما يعملون', 'آتيناه وأهله']);
+  o = secondOpinion(x.t.ayat, diffs, x.m.at, 'ما يعملون فنجيناه واهله', x.first);
+  check('…not when the first hearing wrote that word too', !o.right, o);
+  // a long first word that fits nowhere is no fragment (969 s: both hearings wrote «واللام» for «وَلّ۪ىٰ»)
+  const y = tracker([27, 7], [27, 10, 7]);
+  const my = y.mark();
+  y.feed('مدبرا ولم يعقب يا موسى لا تخف ');
+  o = secondOpinion(y.ayat, diffs, my.at, 'واللام مدبرا ولم يعقب يا موسى لا تخف', y.heardSince(my));
+  check('«واللام مدبرا ولم يعقب…» (a whole word that fits nowhere): not vouched for', !o.right, o);
+  // a real word left out after the fragment is still seen
+  x = first([26, 169, 4], ['يعملون', 'وأهله أجمعين']);
+  o = secondOpinion(x.t.ayat, diffs, x.m.at, 'ما يعملون واهله اجمعين', x.first);
+  check('«ما يعملون وأهله أجمعين» («فنجيناه» left out): not right', !o.right, o);
+}
+
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);
