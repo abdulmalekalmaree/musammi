@@ -3504,6 +3504,13 @@ export class RecitationSession {
           response = { result: `صارت الرواية المختارة: ${riwayaOf(next.key).name}. احكم بها من الآن، واستدعِ open_mushaf للموضع.\n${riwayaBrief(riwayaOf(next.key))}` };
         } else if (c.name === 'prayer_mode') {
           this.setPraying(Boolean(args.on));
+        } else if (c.name === 'play_recitation' && this.mushafAudio) {
+          // A recording is playing: nothing he says reaches the teacher meanwhile (the mic goes to the stop word alone,
+          // a typed request stops the recording first), so this call answers no request of his. The model chaining by
+          // itself: the 11-21 live run (a2) of his 11-08 23:04 audio, one «اقرأ», then 19 calls in 8 s, an ayah each,
+          // every one cutting the recording before it.
+          this.ev.onEvent('tool play_recitation while a recording plays: not run');
+          response = { result: 'لم يُنفَّذ: التلاوة ما زالت تُتلى، ولا يصلك من القارئ شيء حتى تنتهي. اسكت، ولا تستدعِ play_recitation مرة أخرى حتى يطلب بعد انتهائها.' };
         } else if ((c.name === 'play_recitation' || (c.name === 'set_option' && String(args.name) === 'screen')) && (await this.madeUp(c.name))) {
           response = { result: 'لم يُنفَّذ: ما كُتب من طلبه كلمة أو كلمتان، والسمع الثاني لم يسمع طلباً بل تلاوةً أو كلاماً آخر، فالأرجح أن التفريغ أخطأ. لا تقل شيئاً وتابع الاستماع؛ وإن أعاد الطلب فنفّذه.' };
         } else if (c.name === 'play_recitation') {

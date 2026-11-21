@@ -811,6 +811,21 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   check('the conversation screen: as before', r.notRun === 0, r);
 }
 
+// ── 21. The teacher chaining recordings by itself ─────────────────────────────────────────────────────────────────
+// The 11-21 live run (a2) of his 11-08 23:04 audio: «اقرأ» → play_recitation 26:6–8, then 19 calls in 8 s (ayah 7, 8, 9,
+// 11, 12 … 25), each cutting the recording before it. While a recording plays nothing he says reaches the teacher.
+{
+  const p = page([26, 1], [26, 6, 0]);
+  p.s.outCtx = {};
+  p.s.mushafAudio = { pause() {} }; // a recording is playing
+  await p.tool('play_recitation', { surah: 26, from_ayah: 7, to_ayah: 7 });
+  const answer = p.sent.at(-1) ?? '';
+  check('play_recitation while a recording plays: not run, the teacher told to wait', answer.includes('التلاوة ما زالت تُتلى') && p.events.includes('tool play_recitation while a recording plays: not run') && !p.events.some((e) => e.startsWith('mushaf ')), { answer: answer.slice(0, 160), ev: p.events });
+  p.s.mushafAudio = null;
+  await p.tool('play_recitation', { surah: 26, from_ayah: 7, to_ayah: 7 });
+  check('…once it has ended: run', !(p.sent.at(-1) ?? '').includes('ما زالت تُتلى'), (p.sent.at(-1) ?? '').slice(0, 120));
+}
+
 // ── 20. The teacher naming its silence ─────────────────────────────────────────────────────────────────────────────
 // The 11-21 live run (a2) of his 11-08 23:02 audio: «(صمت)» played at 6.4, 39.2 and 45.6 s.
 {
