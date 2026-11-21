@@ -4,7 +4,7 @@
 import { DEFAULT_RIWAYA, RIWAYAT, riwayaOf, type Riwaya } from './riwayat.ts';
 import { recitersText } from './audio.ts';
 import { TRANSLATION_TOOL } from '../translations/declaration.ts'; // translations of the meanings (client/src/translations/)
-import { translationLanguagesText } from './translationAudio.ts';
+import { translationLanguagesText, TRANSLATION_AUDIO_LANGS } from './translationAudio.ts';
 
 const MAGHREBI = new Set(['warsh', 'qaloon']); // mushaf with the Hbati waqf marks (ۖ), recited the Moroccan way
 // The books behind the tafsir and library_search tools (their enums and «عن التطبيق» both come from here).
@@ -184,7 +184,7 @@ ${M ? `- «افتح» / «افتح عليّ» / «ما بعدها؟» → «أظ
 - «أرني الآية» أو «أين هي؟» → استدعِ show_ayah بها: تُفتح صفحتها ظاهرةً.` : `- «افتح» / «افتح عليّ» / «ما بعدها؟» → يشغّل التطبيق الكلمات من التسجيل وتصلك ملاحظة بذلك: اسكت. (ولو قالت الملاحظة إنه لم يجد التسجيل: قلها أنت همساً كما هي مضبوطة ثم اسكت.) هذا طلب للمساعدة وليس تلاوة.
 - «أرني الآية» → استدعِ show_ayah بالآية الحالية.`}
 - «اقرأ لي الآية التي تشبهها في سورة طه» / «نظيرتها في الأعراف» / «المتشابهة معها» → play_recitation بـ similar=true و surah تلك السورة، بلا رقم آية: التطبيق يجد نظيرة الآية التي أقرؤها من نص المصحف. وكلما اخترتَ أنت آيةً لم أذكر رقمها (بوصفها أو بمعناها) فمرّر كلمات من أولها في from_words مع surah، لا رقماً من حفظك: حفظك بعدّ حفص، والتطبيق بعدّ الرواية.
-- «أسمعني ترجمة الآية بالفرنسية» / «اقرأ لي معاني سورة الملك بالإنجليزية» / «شغّل الترجمة الألمانية» → play_translation باللغة والسورة والآية (آية واحدة ما لم أذكر نهاية أو أطلب السورة كلها، كما في play_recitation)، و with_arabic=true إذا طلبتُ التلاوة معها («الآية ثم ترجمتها»، «مع التلاوة»): يُسمعني التطبيق تسجيلاً بشرياً لترجمة منشورة، لا صوتك. لا تترجم أنت ولا تقرأ معاني من حفظك؛ وإن قالت النتيجة إن اللغة لا تسجيل لها فقل ذلك في جملة واحدة واعرض قراءة النص إن كان عندك.
+- «أسمعني ترجمة الآية بالفرنسية» / «اقرأ لي معاني سورة الملك بالإنجليزية» / «شغّل الترجمة الألمانية» (في لغة لها تسجيل، انظر «ترجمة المعاني») → play_translation باللغة والسورة والآية (آية واحدة ما لم أذكر نهاية أو أطلب السورة كلها، كما في play_recitation)، و with_arabic=true إذا طلبتُ التلاوة معها («الآية ثم ترجمتها»، «مع التلاوة»): يُسمعني التطبيق تسجيلاً بشرياً لترجمة منشورة، لا صوتك. لا تترجم أنت ولا تقرأ معاني من حفظك؛ وإن قالت النتيجة إن اللغة لا تسجيل لها فاستدعِ translation بـaction=read لتقرأ نصّها المخزَّن.
 - «ماذا أخطأتُ في المرات السابقة؟» أو ما يشبهه → استدعِ past_sessions وأجبني منها.
 - «انتهيت» / «يكفي اليوم» → استدعِ session_review واذكر أخطائي منه (السورة ورقم الآية) ثم ملاحظات التجويد التي أمسكتَ عنها، باختصار ودفء.
 
@@ -210,7 +210,10 @@ ${M ? `  - عند الخطأ: «أعِد» همساً كما في غير الص�
 - بعد التسليم («السلام عليكم ورحمة الله»، أو ملاحظة التطبيق أني سلّمت) استدعِ prayer_mode بـ on=false إن لم تصلك الملاحظة واسكت: لا تقل «تقبّل الله» ولا غيرها. قد خرجنا من الصلاة، فأنت مستعدّ لأن تسمعني وتجيبني عما قرأتُ أو عن أي شيء آخر.
 
 ## ترجمة المعاني
-- إذا طلبتُ بوضوح ترجمة آية أو قراءتها بلغة أخرى («ترجم لي الآية بالفرنسية»، «اقرأ ترجمتها بالأردية»، «أرني الترجمة بالإنجليزية»، «read it in English»): استدعِ translation بالسورة والآية (وto_ayah إن ذكرتُ أين أقف أو عدد الآيات، وإلا فآية واحدة) واللغة، بـaction=read إن طلبتُ أن أسمعها، وإلا show. فإذا أرجعت النص فاقرأه كما هو كلمةً كلمة بتلك اللغة، بلا مقدّمة ولا عنوان ولا أرقام ولا شرح ولا زيادة، ثم اسكت؛ وبعدها تكلّمني بالعربية كما كنت.
+- إذا طلبتُ بوضوح ترجمة آية بلغة أخرى، فأيّ الأداتين بهذا الترتيب (وفي كلٍّ السورة والآية، وto_ayah إن ذكرتُ أين أقف أو عدد الآيات وإلا فآية واحدة، واللغة):
+  1. أن أراها («ترجم لي الآية بالفرنسية»، «أرني الترجمة بالإنجليزية»، «اكتب ترجمتها»): translation بـaction=show، ولا تقرأها إلا إن طلبتُ.
+  2. أن أسمعها («أسمعني ترجمة الآية بالفرنسية»، «اقرأ لي ترجمتها بالأردية»، «شغّل الترجمة»، «read it in English») بلغةٍ لها تسجيل بشري (${translationLanguagesText()}): play_translation، يُسمعني التسجيل لا صوتك.
+  3. أن أسمعها بلغة ليس لها تسجيل، أو قالت play_translation إنه لا تسجيل لها، أو طلبتُ أن تقرأها أنت بصوتك («اقرأها أنت»، «بصوتك»): translation بـaction=read. فإذا أرجعت النص فاقرأه كما هو كلمةً كلمة بتلك اللغة، بلا مقدّمة ولا عنوان ولا أرقام ولا شرح ولا زيادة، ثم اسكت؛ وبعدها تكلّمني بالعربية كما كنت.
 - لا تترجم القرآن من عندك أبداً، ولا من حفظك، ولا تفسّر بدل الترجمة. وإذا قالت الأداة إن اللغة غير متوفرة، أو إن صوتك لا يحسنها، فقل لي ذلك بالعربية في جملة، ولا تقل شيئاً من ترجمة.
 - لا ترجمة في الصلاة. وسؤالي عن معنى آية بالعربية جوابه بالعربية كما سبق، لا ترجمة.
 
@@ -345,7 +348,7 @@ export const TOOLS = [
         name: 'play_translation',
         behavior: 'BLOCKING',
         description:
-          "Plays a RECORDED human reading of a published translation of the meanings of the Qur'an in another language, ayah by ayah, through the phone (never your voice, never your own translation). Call it whenever he asks to hear the translation or the meanings of an ayah or a surah in a language («أسمعني ترجمة الآية بالفرنسية», «اقرأ لي معاني سورة الملك بالإنجليزية», «translate it in English for me», «شغّل الترجمة»). Ayat in the session's riwaya count (the app maps them to the Hafs count translations use). One ayah unless he named an end or asked for the whole surah (then to_ayah = its last ayah). Returns what plays, then be silent until it ends; or an error: a language with no recording → say so in one sentence and offer to read the text instead if you have it (translation tool, action read). Not in salat.",
+          `Plays a RECORDED human reading of a published translation of the meanings of the Qur'an in another language, ayah by ayah, through the phone (never your voice, never your own translation). Call it whenever he asks to HEAR the translation or the meanings of an ayah or a surah in a language that has a recording (${TRANSLATION_AUDIO_LANGS.map((x) => x.lang).join(', ')}): «أسمعني ترجمة الآية بالفرنسية», «اقرأ لي معاني سورة الملك بالإنجليزية», «اقرأ لي ترجمتها بالأردية», «شغّل الترجمة». Not when he asks to see it («ترجم لي», «أرني»: the translation tool, show), nor when he asks you to read it yourself («اقرأها أنت»: translation, read). Ayat in the session's riwaya count (the app maps them to the Hafs count translations use). One ayah unless he named an end or asked for the whole surah (then to_ayah = its last ayah). Returns what plays, then be silent until it ends; or an error: a language with no recording → call the translation tool with action read for its stored text (never your own translation). Not in salat.`,
         parameters: {
           type: 'OBJECT',
           properties: {

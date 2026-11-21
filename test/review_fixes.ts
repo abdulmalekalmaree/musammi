@@ -312,5 +312,27 @@ const html = (el: React.ReactElement) => renderToStaticMarkup(el);
   try { S.stop(); } catch {}
 }
 
+// ── S1. one precedence between translation and play_translation, in both modes ──
+{
+  const { liveConfig, systemInstruction } = await import('../client/src/live/prompt.ts');
+  const { riwayaOf } = await import('../client/src/live/riwayat.ts');
+  const { TRANSLATION_AUDIO_LANGS, translationTool: playTr } = await import('../client/src/live/translationAudio.ts');
+  for (const mode of [undefined, 'mushaf'] as const) {
+    const sys = systemInstruction(riwayaOf('warsh'), mode);
+    const decl = (liveConfig('warsh', mode).tools[0].functionDeclarations as any[]);
+    const tr = decl.find((f) => f.name === 'translation');
+    const pt = decl.find((f) => f.name === 'play_translation');
+    const rule = sys.slice(sys.indexOf('## ترجمة المعاني'));
+    check(`S1 ${mode ?? 'talk'}: the prompt orders the two tools: see → translation show; hear, recorded → play_translation; hear, none recorded or «اقرأها أنت» → translation read`,
+      /1\. أن أراها[^\n]*translation بـaction=show/.test(rule) && /2\. أن أسمعها[^\n]*بلغةٍ لها تسجيل بشري[^\n]*فرنسية[^\n]*play_translation/.test(rule) && /3\. أن أسمعها بلغة ليس لها تسجيل[^\n]*اقرأها أنت[^\n]*translation بـaction=read/.test(rule));
+    check(`S1 ${mode ?? 'talk'}: translation's declaration no longer claims «أسمعني» / «اقرأ» for read; play_translation names the recorded languages and leaves «ترجم» and «اقرأها أنت» to translation`,
+      !/أسمعني/.test(JSON.stringify(tr)) && !/«اقرأ»/.test(JSON.stringify(tr)) && /NO recorded reading/.test(tr.description) &&
+      TRANSLATION_AUDIO_LANGS.every((x) => pt.description.includes(x.lang)) && /اقرأها أنت/.test(pt.description) && !/translate it in English/.test(pt.description));
+  }
+  const host = { mushaf: mushaf as any, praying: false, current: { s: 67, a: 1 }, play() {} };
+  const r = await playTr(host, { surah: 67, ayah: 1, language: 'الإندونيسية' });
+  check('S1 a language with no recording: play_translation sends the teacher on to translation read (not «offer to read»)', /استدعِ الآن أداة translation بـ action=read/.test(String(r.error)), r.error);
+}
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);

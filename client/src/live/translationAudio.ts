@@ -277,7 +277,7 @@ export async function translationTool(h: TranslationHost, args: Record<string, u
   const src = sourceFor(man, asked, String(args.reader ?? ''));
   if (!src)
     return {
-      error: `لا تسجيل بشري لترجمة معاني القرآن بـ«${asked || 'لغة لم تُذكر'}» في التطبيق. قل له ذلك في جملة واحدة، واعرض عليه أن تقرأ له نص الترجمة إن كانت عندك (أداة translation بـ action=read)؛ لا تترجم أنت من حفظك. اللغات المسجّلة: ${translationLanguagesText()}`,
+      error: `لا تسجيل بشري لترجمة معاني القرآن بـ«${asked || 'لغة لم تُذكر'}» في التطبيق. استدعِ الآن أداة translation بـ action=read وباللغة نفسها لتقرأ له نصّها المخزَّن إن كان (وإن قالت إنه غير متوفر فقل له ذلك في جملة)؛ لا تترجم أنت من حفظك. اللغات المسجّلة: ${translationLanguagesText()}`,
     };
   const m = h.mushaf;
   const s = Number(args.surah) || h.current?.s || 0;
