@@ -26,6 +26,7 @@
 - **لا فتح أبداً**، لا عند السكوت ولا عند الطلب: الصفحة بين يديك، أظهِرها بالعين، أو اضغط عليها مطوّلاً فتظهر ما دمتَ ضاغطاً.
 - **قلّب إلى صفحة** فأنت تقرأ منها. **واقرأ من موضع آخر قاصداً** فتنتقل الصفحة إليه، وتنقلب وحدها حين تتمّ آخر سطر فيها.
 - **«أسمعني…»** يتلو العيون الكوشي، فتنتقل الصفحة إلى موضعه ظاهرةً، وتُعلَّم الكلمة التي يتلوها، ثم تعود الكتابة كما كانت.
+- **الترجمة المسموعة**: «أسمعني ترجمة الآية بالفرنسية»، «اقرأ لي معاني سورة الملك بالإنجليزية»: تسجيلٌ بشري لترجمة معاني منشورة، آيةً آية، فتنتقل الصفحة إلى الآية المترجمة ظاهرةً؛ و«مع التلاوة» تُسمعك كل آية بصوت القارئ ثم ترجمتها. اثنتان وعشرون لغة، والإسبانية والسواحيلية سوراً كاملة. يوقفها اللمس أو «حسبك»، وليست في الصلاة.
 - **الصلاة** كما في المُسَمِّع: كبّر واقرأ، تُظلم الشاشة، ولا يقول شيخك إلا «أعِد».
 - **«اختبرني»**، و**«حفّظني سورة الملك»** (التلقين: تنتقل الصفحة إلى الخطوة ظاهرةً ما دام القارئ يتلوها)، و«اقرأ لي الآية التي تشبهها في سورة طه»، والقارئ بالاسم وعدد المرات، و«شغّل ما قلت»، و«راجع الجلسة»، والجلسات السابقة، و«حسبك»، والمكتبة (البدور الزاهرة، النشر، الإتقان) كما هي. **لا تفسير** في هذا الوضع، ولا رواية غير ورش.
 - **الحرف الذي تقرؤه بقراءة حفص** يُكتب في الصفحة بلون حفص الأخضر، كما في شاشة الكلام، وتمحوه إعادتُك الكلمة على ورش.
@@ -51,6 +52,7 @@ detection, exams, recordings and the stop word «حسبك». What differs:
 | «أرني الآية» | a card with the ayah | the page of that ayah, shown |
 | A recording | plays | plays, turns to its page, shows it, follows al-Kushi word by word |
 | Translations | a sheet over the conversation (the «الترجمة» link under a shown ayah, or by voice), and optionally a line under each ayah finished | the same sheet over the page (by voice; the ayah menu's entry is wired at merge) |
+| A recorded translation (`play_translation`) | plays, ayah by ayah | plays, turns to each ayah's page and shows it (no word marks: the playlist's element plays other files) |
 
 It is the same app, in a second mode: at the path `/mushaf` from the start, or switched to inside al-Musammiʿ by
 voice («افتح المصحف», the `set_option` tool with `screen=mushaf`) or the book button in the header, and back with
@@ -208,3 +210,5 @@ on a «أعِد», and wrote it again on the repetition.
 - **Words the transcript turns into Hafs** (`مالك` for `مَلِكِ`) are matched as the word, as in al-Musammiʿ: they
   are written, and only the teacher's «أعِد» takes them back.
 - **Only al-Kushi is followed word by word**; the other recordings turn to the page without marking words.
+- **A recorded translation follows Hafs's reading and count** (`client/src/live/translationAudio.ts`): the page marks
+  the Warsh ayah each Hafs ayah belongs to, and a Warsh ayah with farsh words hears a translation of Hafs's wording.
