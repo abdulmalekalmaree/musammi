@@ -1772,6 +1772,7 @@ export class RecitationSession {
 
   /** Why this reply is not played (empty: it is). Checked on its first words, before any audio plays. */
   private whyMute(norm: string, first: string, redo: Word | ''): string {
+    this.tracker.strict = this.praying; // (what the guards below read off the trail: no tolerance in salat)
     // the model's own annotations, spoken: «🧠[ar]<already ar>وجعلنا الليل لباسا✨», «🧠[ِا۬لَارْضَ]...» (11-09 campaign: 17
     // in ~350 runs, 3 played, each the mushaf's next words: an unasked fath); never meant to be heard
     if (this.teacher.includes('🧠')) return 'thinking';
@@ -1915,7 +1916,9 @@ export class RecitationSession {
   }
 
   /** Every word of the last stretch matched the mushaf and it stopped inside an ayah: a «أعد» there is a false
-   *  alarm (the model takes a stretch cut at a pause for an unfinished, wrong one). */
+   *  alarm (the model takes a stretch cut at a pause for an unfinished, wrong one). The only guard in salat, and a
+   *  plain one: each word as the transcript wrote it (the tracker is `strict` there: no word cut short, no first letter
+   *  lost, no opening letters taken for the place's, counts as read). */
   private stretchWasRight(): boolean {
     const m = this.stretchMark;
     if (!m) return false;
@@ -2023,7 +2026,7 @@ export class RecitationSession {
     // the stretch before heard as the mushaf has it, is not left out (his place is after it)
     const before = mine[from - 1]?.ear?.heard?.text;
     const lost = before ? t.heardOn(win[0].m.at, joinLetters(normalizeTranscript(before)).split(' ').filter((w) => w.length >= 2)) : 0;
-    const o = secondOpinion(t.ayat, this.deps.mushaf.diffs, win[0].m.at + lost, e.heard.text, first);
+    const o = secondOpinion(t.ayat, this.deps.mushaf.diffs, win[0].m.at + lost, e.heard.text, first, { strict: this.praying });
     return { ...o, why: lost && o.right ? `${o.why}, +${lost} at the cut` : o.why, heard: e.heard.text };
   }
 
@@ -2441,6 +2444,7 @@ export class RecitationSession {
         // 12:41 replayed: a real «أعد» whose only new words were «يا» was muted as said on nothing when it did not)
         const chunkWords = plain(t).split(/\s+/).filter((w) => w.length >= 2).length;
         const before = this.tracker.save();
+        this.tracker.strict = this.praying; // (in salat nothing is taken as read that was not written so: reference.ts)
         let moved = ayahWords.trim() ? this.tracker.feed(ayahWords + ' ') : false;
         // the words this chunk followed: its hits (a stretch the tracker placed further on, a skip or a move, adds hits
         // but no `matched`: counted as none, every such move read as «weak», cut his next stretch as talk: 20–24 s)
@@ -3147,6 +3151,7 @@ export class RecitationSession {
     this.exam = null;
     this.anchor = null;
     this.tracker.setRange(range, false, m.diffs);
+    this.tracker.strict = this.praying;
     this.tracker.feed(this.unplaced.slice(found.from).join(' ') + ' ');
     this.reveal(true);
     this.unplaced = [];

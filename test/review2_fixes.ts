@@ -1,0 +1,148 @@
+// The second review of the 2026-11-21 campaign (archive/campaign-2026-11-21/R2-review.md) found that some of the guards
+// added for the 11-17 → 11-21 sessions take a real slip as read. The owner's rule: a real mistake gets its «أعد» (in
+// salat «سبحان الله»), and salat's rules are never loosened. Each case below is a row of that review, run through the
+// real RecitationSession the way a session runs: the mic's frames make the cuts (onMic: the marks, tracker.cut(), the
+// pause measured), the words come in as Google's transcript does, then the teacher's word.
+//  M1  in salat no tolerance vouches for a stretch (a last word cut short, a first word missing its first letter, the
+//      opening letters of another surah, a short word dropped as a clipped word's tail)
+//  M2  a «أعد» taken back and said again is the same «أعد» only when every word since is the mushaf's own at its place
+//  M3  out of salat a last word cut short is read only when the cut was a dip inside continuous speech; opening letters
+//      written as another opening's do not overrule the teacher
+//  S1  a page he looked at is forgotten once he reads on at his own place
+//  S2  a short word that opens the stretch after a clipped word is that word's tail only when it holds the tail's sound
+//  S3  praise at the end of a passage he named is played on the page
+// Build: client/node_modules/.bin/esbuild test/review2_fixes.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/r2f.mjs
+// Run:   node /tmp/hw/r2f.mjs   (from the repo root; exit 1 on a failure)
+import { readFileSync } from 'node:fs';
+import { RecitationSession } from '../client/src/live/session';
+import { secondOpinion } from '../client/src/live/ear';
+import { PositionTracker, rangeFrom } from '../client/src/live/reference';
+(globalThis as any).WebSocket = { OPEN: 1 };
+const R = 'client/public/riwayat/';
+const load = (k: string, f: string) => JSON.parse(readFileSync(`${R}${k}/${f}`, 'utf8'));
+const quran: any[] = load('warsh', 'quran.json');
+const surahs: any[] = load('warsh', 'surahs.json');
+const diffs = load('warsh', 'diff.json');
+const ayah = (s: number, a: number) => quran.find((x) => x.s === s && x.a === a);
+
+let now = 1_000_000;
+Date.now = () => now;
+let fails = 0;
+const check = (label: string, ok: boolean, info: unknown) => {
+  console.log(`${ok ? 'OK  ' : 'FAIL'} ${label} ${JSON.stringify(info)}`);
+  fails += +!ok;
+};
+
+function tracker(open: [number, number], at?: [number, number, number]) {
+  const t = new PositionTracker();
+  t.setRange(rangeFrom(quran, open[0], open[1]), false, diffs);
+  t.matched = 6; // his place is known
+  if (at) t.startAt(ayah(at[0], at[1]), at[2]);
+  return t;
+}
+
+/** A session with his place known at (s, a, w). `read(words, pause)`: a stretch as the session lives it: two seconds of
+ *  his voice, the quiet that cuts it (the cut falls at its second frame), then `pause` ms more of quiet before his
+ *  voice goes on (0: at once, a dip inside continuous speech; null: he stays silent), then the stretch's transcript.
+ *  `say`: the teacher's reply. */
+function live(open: [number, number], at: [number, number, number], opts: { screen?: 'mushaf' | 'talk'; praying?: boolean } = {}) {
+  const events: string[] = [], teacher: string[] = [], sent: string[] = [], word: string[] = [];
+  const ev: any = new Proxy({}, { get: (_t, k) => (k === 'onEvent' ? (e: string) => events.push(e) : k === 'onTeacher' ? (t: string) => teacher.push(t) : () => {}) });
+  const s: any = new RecitationSession({ mushaf: { key: 'warsh', quran, surahs, diffs, toHafs: {} }, mode: opts.screen === 'mushaf' ? 'mushaf' : undefined } as any, ev);
+  s.ws = { readyState: 1, bufferedAmount: 0, close() {}, send: (x: string) => { const o = JSON.parse(x); if (o.realtimeInput?.text) sent.push(o.realtimeInput.text); } };
+  s.ready = true;
+  s.everFollowed = true;
+  s.reciting = true; // (recitation's short pauses: a stretch is cut at a dip of 200 ms)
+  s.lastActiveAt = now;
+  s.startTurnAudio = () => {};
+  s.reopen = () => {};
+  s.extendReference = () => {};
+  s.prefetchFath = () => {};
+  s.askFath = () => {};
+  s.play = () => {};
+  s.sayWord = (w: string) => (word.push(w), true); // the recorded word, as when it is loaded
+  s.tracker = tracker(open, at);
+  s.current = { s: at[0], a: at[1] };
+  s.praying = !!opts.praying;
+  const loud = new Float32Array(1600).map((_, i) => 0.2 * Math.sin(i / 3));
+  const frame = (f: Float32Array) => {
+    now += 100;
+    s.closing = false; // the turn is open again (no reopen timer in a test)
+    s.lastActiveAt = now;
+    s.onMic(f.slice());
+  };
+  const voice = (ms: number) => { for (let i = 0; i < ms / 100; i++) frame(loud); };
+  const quiet = (ms: number) => { for (let i = 0; i < ms / 100; i++) frame(new Float32Array(1600)); };
+  const hear = (text: string) => {
+    now += 60;
+    s.handle({ serverContent: { inputTranscription: { text: text + ' ' } } });
+  };
+  const read = (words: string, pause: number | null = null) => {
+    const cuts = events.filter((e) => e.startsWith('cut ')).length;
+    voice(2000);
+    quiet(200);
+    if (events.filter((e) => e.startsWith('cut ')).length !== cuts + 1) throw new Error('no cut after 200 ms of quiet');
+    if (pause !== null) {
+      quiet(pause);
+      voice(400); // his voice goes on: the next stretch has begun
+    }
+    hear(words);
+  };
+  const say = (text: string) => {
+    const before = teacher.length, m0 = events.filter((e) => e.startsWith('muted')).length;
+    s.handle({ serverContent: { outputTranscription: { text } } });
+    s.handle({ serverContent: { generationComplete: true } });
+    s.handle({ serverContent: { turnComplete: true } });
+    return { played: teacher.length > before, said: teacher.slice(before).join(' | '), muted: events.filter((e) => e.startsWith('muted'))[m0] ?? '' };
+  };
+  const pos = () => {
+    const p = s.tracker.position();
+    return p ? `${p.ayah.s}:${p.ayah.a}:${p.word}` : '';
+  };
+  return { s, events, teacher, sent, word, voice, quiet, hear, read, say, pos };
+}
+
+// ── M1. Salat: no tolerance vouches for a stretch ─────────────────────────────────────────────────────────────────
+// Every row of the review's table (probe1, probe4): the classic mutashabih slips, said in salat, the model's «سبحان
+// الله». On d257fa6 each was muted as «breath».
+{
+  const salat = (open: [number, number], at: [number, number, number], words: string, pause: number | null = null, before?: string) => {
+    const x = live(open, at, { praying: true });
+    if (before) x.read(before, 0);
+    x.read(words, pause);
+    return x.say('سبحان الله');
+  };
+  const rows: [string, [number, number], [number, number, number], string, (number | null)?][] = [
+    ['«ولم يسيروا في الأرض فينظروا كيف» for «أولم…» (30:8)', [30, 1], [30, 8, 0], 'ولم يسيروا في الأرض فينظروا كيف'],
+    ['«فمن يعلم أنما أنزل إليك من ربك» for «أفمن» (13:21)', [13, 18], [13, 21, 0], 'فمن يعلم أنما أنزل إليك من ربك'],
+    ['«فلا يتدبرون القرآن ولو كان» for «أفلا» (4:81)', [4, 78], [4, 81, 0], 'فلا يتدبرون القرآن ولو كان'],
+    ['«ذلك يبين الله لكم» for «كذلك» (2:240)', [2, 238], [2, 240, 0], 'ذلك يبين الله لكم'],
+    ['«…كتب عليك» for «عليكم», then a pause (2:182)', [2, 180], [2, 182, 0], 'يا أيها الذين آمنوا كتب عليك'],
+    ['«…كتب عليك» for «عليكم», his voice going on at once (2:182)', [2, 180], [2, 182, 0], 'يا أيها الذين آمنوا كتب عليك', 0],
+    ['«…في الأرض قال» for «قالوا», then a pause (2:10)', [2, 8], [2, 10, 0], 'وإذا قيل لهم لا تفسدوا في الأرض قال'],
+    ['«طسم تلك آيات القرآن» for «طس» (27:1)', [27, 1], [27, 1, 0], 'طسم تلك آيات القرآن'],
+    ['«الم كتاب أنزل إليك» for «المص» (7:1)', [7, 1], [7, 1, 0], 'الم كتاب أنزل إليك'],
+  ];
+  for (const [label, open, at, words, pause] of rows) {
+    const r = salat(open, at, words, pause ?? null);
+    check(`salat: ${label}: «سبحان الله» is played`, r.played && r.said === 'سبحان الله' && !r.muted, r);
+  }
+  // a short word added after a word the cut clipped is no tail of it in salat (the review's S2 case, praying)
+  let r = salat([26, 130], [26, 135, 0], 'من عذاب يوم', null, 'إني أخاف عليك');
+  check('salat: «إني أخاف عليك | من عذاب يوم» («من» added, 26:135): «سبحان الله» is played', r.played && !r.muted, r);
+  // the guard itself is as it was: a stretch the transcript wrote as the mushaf has it, up to a breath
+  r = salat([30, 1], [30, 8, 0], 'أولم يسيروا في الأرض فينظروا كيف');
+  check('salat: «أولم يسيروا في الأرض فينظروا كيف» read right up to a breath: not played, as before', !r.played && r.muted.startsWith('muted (breath)'), r);
+  r = salat([27, 1], [27, 1, 0], 'طس تلك آيات القرآن');
+  check('salat: «طس تلك آيات القرآن» read right: not played, as before', !r.played && r.muted.startsWith('muted (breath)'), r);
+  // the second ear vouches for nothing of the kind either
+  const t = tracker([2, 180], [2, 182, 0]);
+  const m = t.mark();
+  t.strict = true;
+  t.feed('يا أيها الذين آمنوا كتب عليك ');
+  const o = secondOpinion(t.ayat, diffs, m.at, 'يا أيها الذين آمنوا كتب عليك', t.heardSince(m), { strict: true, dip: true });
+  check('salat: the second ear on «…كتب عليك» for «عليكم»: not right', !o.right, o);
+}
+
+console.log(fails ? `${fails} failing` : 'all ok');
+process.exit(fails ? 1 : 0);

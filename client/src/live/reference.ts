@@ -484,6 +484,13 @@ export class PositionTracker {
    *  first word that is the mushaf's word at its place but for its first letter counts as read, as a last word cut short
    *  does (shortKept). Never a «و» or «ف» left out: that is the conjunction, a slip of his («قال» for «وقال»). */
   private opens = false;
+  /** In salat (the session says so before each chunk it feeds, and the second ear for its own reading): nothing counts
+   *  as read that the transcript did not write as the mushaf has it. A last word cut short, a first word missing its
+   *  first letter, the opening letters of another surah, a short word dropped as a clipped word's tail: each of these
+   *  rules also takes a real slip of its shape as read («ولم» for «أولم», «ذلك» for «كذلك», «عليك» for «عليكم», «طسم»
+   *  for «طس»), and salat's rules are never loosened (owner; the second review of 2026-11-21, M1: each of them had
+   *  muted the «سبحان الله» as «breath»). Then none of them is applied: the tracker reads as it did before them. */
+  strict = false;
   /** A stretch followed further back than the word loop looks (placeStretch: «a deliberate return»), whose first word
    *  was also the word due at his place: his place then, where that stretch's words begin on the trail, and the word he
    *  had to go back to then. A return to an ayah behind him and a slip into it, when it opens like the words due, read
@@ -513,12 +520,12 @@ export class PositionTracker {
 
   /** The word at trail index i was cut short by a cut (see shortAt): read, as far as anyone can tell. */
   private forgiven(i: number): boolean {
-    return this.shortKept.has(i) || (i === this.shortAt && i === this.trail.length - 1);
+    return !this.strict && (this.shortKept.has(i) || (i === this.shortAt && i === this.trail.length - 1));
   }
 
   /** How many words heard since the mark were cut short by a cut. */
   private shortSince(m: { trail?: number }): number {
-    if (m.trail === undefined) return 0;
+    if (m.trail === undefined || this.strict) return 0;
     let n = this.shortAt >= m.trail && this.shortAt === this.trail.length - 1 ? 1 : 0;
     for (const i of this.shortKept) if (i >= m.trail) n++;
     return n;
@@ -574,7 +581,7 @@ export class PositionTracker {
       const W = this.words[k];
       if (OPENINGS.has(W.w) && (k === 0 || this.words[k - 1].idx !== W.idx || OPENINGS.has(this.words[k - 1].w))) own = W.w;
     }
-    if (!own) return text;
+    if (!own || this.strict) return text;
     return text
       .split(' ')
       .map((w) => (w !== own && OPENINGS.has(w) && (w.startsWith(own) || own.startsWith(w)) ? own : w))
@@ -636,7 +643,7 @@ export class PositionTracker {
       this.trim(this.trail.length - this.placing);
       f.per.forEach((k, i) => this.walked(ws[i], k));
       const end = f.per[ws.length - 1];
-      if (end >= 0 && !this.exactly(ws[ws.length - 1], end) && this.headOf(ws[ws.length - 1], end)) [this.shortAt, this.shortOdd] = [this.trail.length - 1, false];
+      if (!this.strict && end >= 0 && !this.exactly(ws[ws.length - 1], end) && this.headOf(ws[ws.length - 1], end)) [this.shortAt, this.shortOdd] = [this.trail.length - 1, false];
       // ...and the words heard just before it that the mushaf has just before its place: a first piece cut off from the
       // stretch («فأتبعوهم مشرقين» | «فلما تراءى الجمعان…», back at 26:60 after a «أعد»: 11-09 23:14) is his reading too
       const head = this.trail.length - ws.length;
@@ -887,7 +894,7 @@ export class PositionTracker {
     const before = this.ptr;
     const heard = done.split(' ').filter((w) => w.length >= 2);
     // the stretch before ended inside a word (its head was heard): what opens this one may be that word's tail, no word
-    if (this.tailOf >= 0 && heard.length) {
+    if (this.tailOf >= 0 && heard.length && !this.strict) {
       const W = this.words[this.tailOf], due = this.words[this.ptr];
       if (W && [W.w, W.v].some((f) => !!f && f.length > heard[0].length && f.endsWith(heard[0]))) heard.shift();
       // …or what the transcript made of that tail: a word of three letters at most that is neither the word due nor the
@@ -940,13 +947,13 @@ export class PositionTracker {
       // the last word so far, only the head of the mushaf's word at its place (the due word, when it reached none):
       // the cut fell inside it (shortAt)
       let short = false;
-      if (i === ws.length - 1) {
+      if (i === ws.length - 1 && !this.strict) {
         const k = best >= 0 ? best : this.ptr;
         if (k <= this.ptr + 1 && !this.exactly(w, k) && this.headOf(w, k)) [short, best] = [true, k];
       }
       // …the stretch's first word, the mushaf's at its place (the due word, when it reached none) but for its first letter
       let headless = false;
-      if (i === 0 && opening && !short) {
+      if (i === 0 && opening && !short && !this.strict) {
         const k = best >= 0 ? best : this.ptr;
         if (k <= this.ptr + 1 && !this.exactly(w, k) && this.tailless(w, k)) [headless, best] = [true, k];
       }
@@ -1029,7 +1036,7 @@ export class PositionTracker {
     this.opens = true;
     // the last word heard is the head of its word: this cut's stretch comes next, so the one before ended inside it
     this.tailOf = -1;
-    if (this.shortAt >= 0 && this.shortAt === this.trail.length - 1) {
+    if (this.shortAt >= 0 && this.shortAt === this.trail.length - 1 && !this.strict) {
       this.shortKept.add(this.shortAt);
       this.tailOf = this.trail[this.shortAt];
     }
