@@ -30,8 +30,9 @@ export function rangeFrom(quran: Ayah[], s: number, a: number, pages = 10, maxAy
   return out;
 }
 
-/** Words a riwaya reads differently from Hafs, keyed by "surah:ayah" in its numbering (scripts/build_riwayat.py). */
-export type HafsDiffs = Record<string, [warsh: string, hafs: string][]>;
+/** Words a riwaya reads differently from Hafs, keyed by "surah:ayah" in its numbering (scripts/build_riwayat.py).
+ *  at: which of the ayah's printed words it is (0-based), given where the ayah has that word more than once. */
+export type HafsDiffs = Record<string, [warsh: string, hafs: string, at?: number][]>;
 
 export function formatReference(
   ayat: Ayah[],
@@ -309,10 +310,11 @@ export function skeletonLatin(text: string): string {
 
 /**
  * A farsh word whose Hafs form the live transcript writes only when he reads it so (campaign 2026-11-09, agent A):
- * a consonant or the word's make-up differs («يخادعون»/«يخدعون», «نغفر»/«يغفر», «تعملون»/«يعملون»). Not the hamza
+ * a consonant or the word's make-up differs («نغفر»/«يغفر», «تعملون»/«يعملون», «عباد»/«عند»). Not the hamza
  * («يومنون»/«يؤمنون»: every transcriber writes the Hafs hamza for Warsh's ibdal, 13/13 on the user's sessions), not a
  * spelling («اامن»/«ءامن», «جزاؤا»/«جزاء», «بلقاء»/«بلقاي», «كلمه»/«كلمت», «وجنا»/«وجني»), not a long vowel alone
- * («ملك»/«مالك»: Gemini wrote «مالك» for Husary's «ملك»). Both words as normalizeTranscript writes them.
+ * («ملك»/«مالك»: Gemini wrote «مالك» for Husary's «ملك»; «يخادعون»/«يخدعون» is of that kind too, agent E 11-09: it
+ * was this comment's own first example until 2026-11-21). Both words as normalizeTranscript writes them.
  */
 export function robustFarsh(own: string, hafs: string): boolean {
   const ortho = (w: string) => w.replace(/^(و|ف|ب|ل|ك|و?ل|و?ب|و?ف)?اا/, (_m, p?: string) => (p ?? '') + 'ءا');
@@ -708,10 +710,13 @@ export class PositionTracker {
         .reduce<string[]>((out, w) => (w === 'ا' && out.length ? (out[out.length - 1] += w) : out.push(w), out), []);
       const printed = x.t.split(/\s+/).filter((t) => /[\u0621-\u064A\u0671-\u06D3]/.test(t));
       const hafs = new Map<number, string>();
-      for (const [r, h] of diffs[`${x.s}:${x.a}`] ?? []) {
+      for (const [r, h, at] of diffs[`${x.s}:${x.a}`] ?? []) {
         const [nr, nh] = [normalizeTranscript(r), normalizeTranscript(h)];
         if (nr === nh || nr.includes(' ') || nh.includes(' ')) continue; // same once unvowelled, or several words
-        const k = ws.findIndex((w, i) => w === nr && !hafs.has(i));
+        // the word's own place where the ayah has it more than once: 2:8 «يخادعون الله … وما يخادعون», the second of
+        // which Hafs reads «يخدعون». Tied to the first, Hafs's form said at the second was no Hafs form at all, only
+        // an alif the transcription dropped, and the «followed» guard vouched for it (agent U, 2026-11-21)
+        const k = at !== undefined && printed.length === ws.length && ws[at] === nr && !hafs.has(at) ? at : ws.findIndex((w, i) => w === nr && !hafs.has(i));
         if (k >= 0) hafs.set(k, nh);
       }
       // pk: the printed word it is in (a printed word can normalize to two words, or to none)
@@ -722,7 +727,9 @@ export class PositionTracker {
         const t = printed.length === ws.length ? printed[k] : undefined;
         const v = t ? spokenForm(t) : undefined;
         const h = hafs.get(k);
-        this.words.push({ w, idx, t, h, r: !!h && robustFarsh(w, h), v: v !== w ? v : undefined, pk: at(k) });
+        // (the spoken form drops the dagger alif, as in «هذا»: where that is Hafs's own reading of the word, «يُخَٰدِعُونَ» /
+        // «يخدعون», it is no form of this riwaya's word, or Hafs's reading counted as the mushaf's)
+        this.words.push({ w, idx, t, h, r: !!h && robustFarsh(w, h), v: v !== w && v !== h ? v : undefined, pk: at(k) });
         if (t ? VOCATIVE.test(t) : w.length >= 5 && /^[وف]?يا/.test(w)) for (const f of [w, v]) if (f) this.vocative.add(f);
       });
     });

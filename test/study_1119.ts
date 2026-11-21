@@ -286,5 +286,32 @@ function page(open: [number, number], at: [number, number, number], mode: 'musha
   check('no word followed yet: the page turned to is opened', p.pos() === '27:1:0', p.pos());
 }
 
+// ── 6. A farsh word the ayah has twice ────────────────────────────────────────────────────────────────────────────
+// 2:8 (Warsh's count) «يُخَٰدِعُونَ اَ۬للَّهَ … وَمَا يُخَٰدِعُونَ إِلَّآ أَنفُسَهُمْ»: Hafs reads the second «يَخْدَعُونَ», and its form was tied
+// to the first (agent U, 11-21). diff.json now says which word it is where the ayah has it more than once.
+{
+  check('diff.json 2:8: the Hafs form is on the ayah\'s sixth word', JSON.stringify(diffs['2:8']) === JSON.stringify([['يُخَٰدِعُونَ', 'يَخۡدَعُونَ', 5]]), diffs['2:8']);
+  let rep = reply('أعِد', 'يخادعون الله والذين آمنوا وما يخدعون إلا أنفسهم وما يشعرون', { open: [2, 7], at: [2, 8, 0] });
+  check('«وما يخدعون» (Hafs) at Warsh\'s second «يخادعون»: played', rep.played && !rep.muted, rep);
+  rep = reply('أعِد', 'يخادعون الله والذين آمنوا وما يخادعون إلا أنفسهم وما يشعرون', { open: [2, 7], at: [2, 8, 0] });
+  check('…read Warsh\'s way: not played', !rep.played && rep.muted.startsWith('muted'), rep);
+  // every place in every riwaya names the word it says
+  for (const k of ['warsh', 'qaloon', 'shouba', 'doori', 'soosi', 'bazzi', 'qumbul']) {
+    const q: any[] = k === 'warsh' ? quran : load(k, 'quran.json');
+    const d: Record<string, [string, string, number?][]> = load(k, 'diff.json');
+    const by = new Map(q.map((x) => [`${x.s}:${x.a}`, x]));
+    let placed = 0;
+    const bad: string[] = [];
+    for (const [key, pairs] of Object.entries(d))
+      for (const [r, , at] of pairs) {
+        if (at === undefined) continue;
+        placed++;
+        const printed = by.get(key).t.split(/\s+/).filter((w: string) => /[\u0621-\u064A\u0671-\u06D3]/.test(w));
+        if (n(printed[at] ?? '') !== n(r.split(' ')[0])) bad.push(`${key} ${r}@${at}`);
+      }
+    check(`${k}: the ${placed} places in diff.json are the words they name`, placed > 20 && bad.length === 0, bad.slice(0, 4));
+  }
+}
+
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);

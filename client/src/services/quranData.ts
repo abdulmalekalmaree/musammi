@@ -68,7 +68,7 @@ export function loadRiwaya(key: RiwayaKey): Promise<RiwayaData> {
     const p = Promise.all([
       get<CompactAyah[]>(key, 'quran.json'),
       get<SurahMeta[]>(key, 'surahs.json'),
-      get<Record<string, [string, string][]>>(key, 'diff.json', {}),
+      get<Record<string, [string, string, number?][]>>(key, 'diff.json', {}),
       get<Record<string, number>>(key, 'to_hafs.json', {}),
       // only Warsh has it yet: a missing file is the app's index.html (SPA fallback), not JSON
       get<[number, number, number][]>(key, 'athman.json', []).then((x) => (Array.isArray(x) ? x : []), () => []),
