@@ -864,6 +864,19 @@ export class PositionTracker {
       this.tail = [];
       return true;
     }
+    // a short piece (with the pieces before it that fitted nowhere) that reads at the word he must go back to: followed
+    // there before the word loop takes one of its words for a like word near his place («عليهم», 27:72)
+    const kept = this.tail.length, all = kept + ws.length;
+    if (this.slipFrom >= 0 && ws.length && all >= 2 && all < 4 && this.trail.slice(this.trail.length - kept).every((k) => k < 0) && this.backToSlip([...this.tail, ...ws], kept)) {
+      this.seen += ws.length;
+      this.matched += all;
+      this.exact += all;
+      this.reached = Math.max(this.reached, this.ptr);
+      this.onTrack = true;
+      this.wentOn();
+      this.tail = [];
+      return true;
+    }
     let words = 0, inOrder = 0;
     const sure = this.matched >= 6, h0 = this.hits.length; // (placeStretch's rule: no skip before the place is confirmed)
     for (let i = 0; i < ws.length; i++) {
@@ -984,6 +997,34 @@ export class PositionTracker {
     if (a < 2 || b < 2 || a === b) return false;
     const W = this.words;
     return W[a - 1].idx === W[a - 2].idx && W[b - 1].idx === W[b - 2].idx && W[a - 1].w === W[b - 1].w && W[a - 2].w === W[b - 2].w;
+  }
+
+  /** Two or three words that follow nowhere near, and are the mushaf's own, one after the other, in the ayah he must go
+   *  back to (slipFrom) or the one before it, there alone: he went back. After a slip into a similar ayah far ahead his
+   *  place is there, out of the word loop's reach and of backToStart's 80 words, and what he reads back at his place
+   *  comes two and three words a piece (2026-11-19 22:10: «فانظر كيف كان عاقبة المجرمين» said for 27:60 «فساء مطر
+   *  المنذرين» was followed at 27:71; after the «أعد» he read «وأمطرنا عليهم مطرا | فساء مطر المنذرين» right, written
+   *  «(تلاوة لم أتابعها)»). */
+  private backToSlip(ws: string[], held: number): boolean {
+    if (this.slipFrom < 0 || this.slipFrom >= this.words.length) return false;
+    const W = this.words, at = W[this.slipFrom].idx;
+    let found = -1;
+    for (let k = 0; k + ws.length <= W.length && W[k].idx <= at; k++) {
+      if (W[k].idx < at - 1 || !ws.every((w, i) => this.exactly(w, k + i))) continue;
+      if (found >= 0) return false; // the words stand twice there
+      found = k;
+    }
+    if (found < 0 || found > this.slipFrom) return false; // (from the word he must go back to at the latest)
+    // …and not the words due at his place as well (a refrain: he may be reading on)
+    for (let k = this.ptr; k <= this.ptr + 1; k++) if (ws.every((w, i) => this.exactly(w, k + i))) return false;
+    this.trim(this.trail.length - held); // the pieces before it, which fitted nowhere, are its first words
+    ws.forEach((w, i) => {
+      this.hits.push(found + i);
+      this.walked(w, found + i);
+    });
+    this.ptr = found + ws.length;
+    if (this.ptr > this.slipFrom) this.slipFrom = -1; // read again, right, from where he left it
+    return true;
   }
 
   /** Two or three words that follow nowhere near, and are the first words of an ayah a little behind him, of that one
@@ -1176,6 +1217,12 @@ export class PositionTracker {
   /** Where a fath starts: his place, or the place he slipped from while he has not gone back there. */
   private fathAt(): number {
     return this.slipFrom >= 0 ? this.slipFrom : this.ptr;
+  }
+
+  /** The word he is to read next as the teacher has it: his place, or the word a «أعد» sent him back to (or that he
+   *  slipped from into a similar ayah) while he has neither gone back to it nor read on. The page stays with it. */
+  dueAt(): number {
+    return this.fathAt();
   }
 
   /** The ayah the reciter is in (or about to start). */

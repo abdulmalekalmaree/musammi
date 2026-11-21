@@ -243,6 +243,7 @@ export const App: React.FC = () => {
   const [hidden, setHidden] = useState(() => store.get(HIDDEN_KEY) === '1');
   const [written, setWritten] = useState<Set<string>>(() => new Set());
   const [miss, setMiss] = useState<string | null>(null);
+  const [expect, setExpect] = useState<string | null>(null); // the word a «أعد» sent him back to, until read (onExpected)
   const [missed, setMissed] = useState<Set<string>>(() => new Set());
   const [fresh, setFresh] = useState<Set<string>>(() => new Set());
   // words of the page read the Hafs way (the letters that differ), as the conversation marks them; a repeat rewrites
@@ -750,6 +751,7 @@ export const App: React.FC = () => {
     setPosition('');
     setWritten(new Set());
     setMiss(null);
+    setExpect(null);
     setMissed(new Set());
     setFresh(new Set());
     setHafsWords(new Map());
@@ -822,6 +824,7 @@ export const App: React.FC = () => {
           // the page (mushaf mode) is kept in both modes, so that a switch to it shows what was recited
           onWords,
           onMiss,
+          onExpected: (w: WordAt | null) => setExpect(w && keyOf(w)),
           onPlace: follow,
           onShow,
           onPlayWord: (w: WordAt | null) => setPlayWord(w && keyOf(w)),
@@ -942,7 +945,7 @@ export const App: React.FC = () => {
   const busy = state === 'connecting' || state === 'reconnecting' || state === 'lost';
 
   if (mushafMode) {
-    const marks: MushafMarks = { on: written, fresh, missed, miss, play: playWord, hafs: hafsWords, doubt: doubtWords };
+    const marks: MushafMarks = { on: written, fresh, missed, miss, expect, play: playWord, hafs: hafsWords, doubt: doubtWords };
     return (
       <>
       <TranslationRoot riwaya="warsh" />

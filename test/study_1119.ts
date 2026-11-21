@@ -56,8 +56,10 @@ function reply(said: string, stretch: string, opts: { open: [number, number]; at
 
 /** A session on the mushaf page with his place known (words followed), its events, the notes sent to the teacher and
  *  what the page was told. hear(): a transcript chunk as Google sends it; cut(): the app's cut. */
-function page(open: [number, number], at: [number, number, number], mode: 'mushaf' | undefined = 'mushaf') {
+function page(open: [number, number], at: [number, number, number], screen: 'mushaf' | 'talk' = 'mushaf') {
+  const mode = screen === 'mushaf' ? 'mushaf' : undefined;
   const events: string[] = [], teacher: string[] = [], sent: string[] = [], places: string[] = [], expected: (string | null)[] = [], misses: (string | null)[] = [];
+  const written = new Set<string>(); // the page's writing: «s:a:k» of each printed word written
   const word = (w: { id: number; k: number } | null) => w && `${quran.find((x) => x.id === w.id).s}:${quran.find((x) => x.id === w.id).a}:${w.k}`;
   const ev: any = new Proxy({}, {
     get: (_t, k) =>
@@ -66,6 +68,7 @@ function page(open: [number, number], at: [number, number, number], mode: 'musha
       : k === 'onPlace' ? (w: { id: number; k: number }) => places.push(`${quran.find((x) => x.id === w.id).s}:${quran.find((x) => x.id === w.id).a}`)
       : k === 'onExpected' ? (w: { id: number; k: number } | null) => expected.push(word(w))
       : k === 'onMiss' ? (w: { id: number; k: number } | null) => misses.push(word(w))
+      : k === 'onWords' ? (ws: { id: number; k: number }[], undo: boolean) => ws.forEach((w) => (undo ? written.delete(word(w)!) : written.add(word(w)!)))
       : () => {},
   });
   const s: any = new RecitationSession({ mushaf: { key: 'warsh', quran, surahs: load('warsh', 'surahs.json'), diffs, toHafs: {} }, mode } as any, ev);
@@ -95,7 +98,7 @@ function page(open: [number, number], at: [number, number, number], mode: 'musha
     return p ? `${p.ayah.s}:${p.ayah.a}:${p.word}` : '';
   };
   const idOf = (su: number, a: number) => ayah(su, a).id;
-  return { s, events, teacher, sent, places, expected, misses, hear, cut, say, pos, idOf };
+  return { s, events, teacher, sent, places, expected, misses, written, hear, cut, say, pos, idOf };
 }
 
 // ── 1. The vocative «يا», one word with the word it calls ─────────────────────────────────────────────────────────
@@ -407,6 +410,41 @@ function page(open: [number, number], at: [number, number, number], mode: 'musha
   check('«وإني مرسلة إليهم بهدية…» at 27:43: followed back at 27:36', q.pos().startsWith('27:36:') || q.pos() === '27:37:0', q.pos());
   q.say('أعِد');
   check('…a «أعد» on it leaves him there (no slip undone)', q.teacher.length === 1 && (q.pos().startsWith('27:36:') || q.pos() === '27:37:0') && !q.events.some((e) => e.startsWith('went back on a slip')), { teacher: q.teacher, pos: q.pos(), ev: q.events });
+}
+
+// ── 10. A slip into a similar ayah further on: the page, the mark, the way back ───────────────────────────────────
+// 11-19 22:10: «وأمطرنا عليهم مطرا | فانظر كيف كان عاقبة المجرمين» (7:84's ending said for 27:60 «فساء مطر المنذرين»):
+// followed at 27:71 «…فانظروا كيف كان عاقبة المجرمين», a skip; the page went with it to 383; the «أعد» was right and named
+// «فساء مطر المنذرين», but the page stayed on 383 and the mark was put on 27:71. He read «وأمطرنا عليهم مطرا» again:
+// «(تلاوة لم أتابعها)» (three words, out of the word loop's reach); he turned the page back by hand.
+{
+  const p = page([27, 56], [27, 59, 0]);
+  p.cut();
+  p.hear('فأنجيناه وأهله إلا امرأته قدرناها من الغابرين وأمطرنا عليهم مطرا');
+  p.cut();
+  p.hear('فانظر كيف كان عاقبة المجرمين');
+  check('«فانظر كيف كان عاقبة المجرمين» after 27:60\'s first words: followed at 27:71, a skip', p.pos() === '27:72:0' && p.events.some((e) => e.startsWith('skip 27:60→27:71')), { pos: p.pos(), ev: p.events });
+  check('…the page stays with the word he is due at (27:60, page 382)', p.places.at(-1) === '27:60' && !p.places.includes('27:71') && !p.places.includes('27:72'), p.places);
+  p.say('أعِد');
+  check('the «أعد» is played; the mark, the word expected and the page are «فساء» (27:60, its fourth word)',
+    p.teacher.length === 1 && p.misses.at(-1) === '27:60:3' && p.expected.at(-1) === '27:60:3' && p.places.at(-1) === '27:60', { teacher: p.teacher, misses: p.misses, expected: p.expected, places: p.places.slice(-2) });
+  check('…what he read right before it stays written, what was written at 27:71 is taken back',
+    ['27:60:0', '27:60:1', '27:60:2', '27:59:5'].every((k) => p.written.has(k)) && ![...p.written].some((k) => k.startsWith('27:71:')), [...p.written].filter((k) => !k.startsWith('27:59')));
+  p.cut();
+  p.hear('وأمطرنا عليهم مطرا');
+  check('«وأمطرنا عليهم مطرا» read again: followed at 27:60 (three words, 150 words behind the tracker)', p.pos() === '27:60:3' && p.expected.at(-1) === '27:60:3', { pos: p.pos(), expected: p.expected });
+  p.say('أعِد');
+  check('…a «أعد» on those three words is not played', p.teacher.length === 1 && !!p.events.at(-1)?.startsWith('muted'), { teacher: p.teacher, ev: p.events.slice(-2) });
+  p.cut();
+  p.hear('فساء مطر المنذرين');
+  check('«فساء مطر المنذرين»: the ayah is done, nothing is expected any more, the page is with him', p.pos() === '27:61:0' && p.expected.at(-1) === null && p.places.at(-1) === '27:61' && p.written.has('27:60:5'), { pos: p.pos(), expected: p.expected, places: p.places.slice(-2) });
+  // the same piece is not pulled back when it is also what is due at his place (a refrain: he may be reading on)
+  const t = tracker([26, 100], [26, 108, 0]);
+  t.feed('فاتقوا الله وأطيعون وما أسألكم عليه من أجر ');
+  t.slipAt(t.at() - 8); // a «أعد» sent him back to 26:108
+  const at = t.position();
+  t.feed('فاتقوا الله ');
+  check('26:110 «فاتقوا الله» after a «أعد» that sent him back to 26:108 «فاتقوا الله»: followed where he is', t.position()?.ayah.a === 110 && t.position()?.word === 2, { before: at && `${at.ayah.a}:${at.word}`, after: `${t.position()?.ayah.a}:${t.position()?.word}` });
 }
 
 console.log(fails ? `${fails} failing` : 'all ok');

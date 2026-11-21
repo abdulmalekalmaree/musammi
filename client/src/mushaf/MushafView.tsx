@@ -18,6 +18,7 @@ export interface MushafMarks {
   fresh: Set<string>; // just written: in the ink colour for a moment
   missed: Set<string>; // where a «أعد» fell this session (stays marked, faintly)
   miss: string | null; // where the last «أعد» fell
+  expect?: string | null; // the word that «أعد» sent him back to, until he reads it (session.ts onExpected)
   play: string | null; // the word the recording is at
   hafs: Map<string, HafsMark>; // read the Hafs way: those letters in Hafs's ink, as the conversation marks them
   doubt: Set<string>; // his stretch reached it and it was not followed: written dim on a hidden page, as the conversation does
@@ -206,7 +207,7 @@ const Line: React.FC<{ line: PageLine; short: boolean; kashida: Kashida; quran: 
     const sel = signs.sel === id ? ' sel' : '';
     for (let k = k0; k <= k1; k++) {
       const key = wordKey(id, k);
-      const cls = `w${marks.on.has(key) ? ' on' : ''}${marks.fresh.has(key) ? ' fresh' : ''}${marks.missed.has(key) ? ' missed' : ''}${marks.miss === key ? ' miss' : ''}${marks.play === key ? ' play' : ''}${marks.doubt.has(key) ? ' doubt' : ''}${sel}`;
+      const cls = `w${marks.on.has(key) ? ' on' : ''}${marks.fresh.has(key) ? ' fresh' : ''}${marks.missed.has(key) ? ' missed' : ''}${marks.miss === key ? ' miss' : ''}${marks.expect === key ? ' expect' : ''}${marks.play === key ? ' play' : ''}${marks.doubt.has(key) ? ' doubt' : ''}${sel}`;
       const st = kashida.get(key);
       const text = st ? words[k].slice(0, st[0]) + 'ـ'.repeat(st[1]) + words[k].slice(st[0]) : words[k];
       const h = marks.hafs.get(key);
