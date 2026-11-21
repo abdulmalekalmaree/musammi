@@ -491,7 +491,7 @@ export class PositionTracker {
    *  shortOdd: it would have counted as a word changed (odd), which is put back if it turns out not to be the last.
    *  And only when the cut was a dip inside continuous speech (`dip`): a real slip has the same shape («كتب عليك» for
    *  «عليكم», «قال» for «قالوا»), and a reciter who says the wrong word often stops right after it. A word the cut
-   *  itself clipped is followed by his voice at once (the three cases above: 100 ms); a word he stopped on is not.
+   *  itself clipped is followed by his voice at once (the cases above: 200–300 ms of quiet); a word he stopped on is not.
    *  Not forgiven, it stays followed at its place as a word changed (loose, odd), where it is the teacher's to judge. */
   private shortAt = -1;
   private shortOdd = false;
