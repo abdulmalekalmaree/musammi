@@ -393,8 +393,9 @@ export function cleanSpoken(text: string): string {
     .replace(/[_\-—–​۔…]+/g, ' ') // (۔ the Urdu full stop: «۔۔۔ تَنظُرُونَ ۖ» hid a quote from the fath check, 11-09 campaign)
     .replace(/\s+/g, ' ')
     .trim();
-  // the model naming its silence instead of keeping it («السكوت هنا», «صمت تام»)
-  if (/^(ال)?(سكوت|صمت)( التام| تام| هنا)?[.!،]?$/.test(t.replace(/[\u064B-\u0652]/g, ''))) return '';
+  // the model naming its silence instead of keeping it («السكوت هنا», «صمت تام»; in brackets too: «(صمت)» was played
+  // three times in a live run of 11-21, his 11-08 23:02 audio)
+  if (/^(ال)?(سكوت|صمت)( التام| تام| هنا)?$/.test(t.replace(/[\u064B-\u0652]/g, '').replace(/^[(\[«"'\s]+|[)\]»"'\s.!،]+$/g, ''))) return '';
   // a reply of no word at all: one letter, a tatweel («ب», «ـ» played as blips on right recitation, 11-09 campaign)
   // (a translation he asked for is read in its own letters: translations/tool.ts; the T probe of 11-21 found every
   // French, English and Russian reading dropped here as «no word»)

@@ -4,7 +4,7 @@
 // Build: client/node_modules/.bin/esbuild test/study_1119.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/s1119.mjs
 // Run:   node /tmp/hw/s1119.mjs   (from the repo root; exit 1 on a failure)
 import { readFileSync } from 'node:fs';
-import { RecitationSession } from '../client/src/live/session';
+import { RecitationSession, cleanSpoken } from '../client/src/live/session';
 import { secondOpinion } from '../client/src/live/ear';
 import { PositionTracker, rangeFrom, spokenForm } from '../client/src/live/reference';
 import { systemInstruction } from '../client/src/live/prompt';
@@ -798,6 +798,14 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   check('asked again within half a minute: the second call is run', r.notRun === 1 && r.calls === 2, r);
   r = await asked('قالوا لئن لم تنته يا لوط لتكونن من اقرأها لي.', 'قالوا لئن لم تنته يا لوط لتكونن من المخرجين', 'play_recitation', play, { screen: 'talk' });
   check('the conversation screen: as before', r.notRun === 0, r);
+}
+
+// ── 20. The teacher naming its silence ─────────────────────────────────────────────────────────────────────────────
+// The 11-21 live run (a2) of his 11-08 23:02 audio: «(صمت)» played at 6.4, 39.2 and 45.6 s.
+{
+  const kept = ['(صمت)', '(صمت).', '«صمت»', '[السكوت]', 'صمت تام.', '(صَمْت)'].filter((x) => cleanSpoken(x) !== '');
+  check('«(صمت)», «[السكوت]», «صمت تام.»: nothing to say', kept.length === 0, kept);
+  check('…a sentence that holds the word is said', cleanSpoken('الصمت هنا أفضل، تابع') !== '' && cleanSpoken('أعِد') === 'أعِد', [cleanSpoken('الصمت هنا أفضل، تابع'), cleanSpoken('أعِد')]);
 }
 
 console.log(fails ? `${fails} failing` : 'all ok');
