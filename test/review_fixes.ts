@@ -474,5 +474,28 @@ const html = (el: React.ReactElement) => renderToStaticMarkup(el);
   check('S8 «أرني ترجمتها بالأردية» → shown; the result says how a later «اقرأها لي» is answered: a tool, nothing from memory', /action=read/.test(String(r.result)) && /play_translation/.test(String(r.result)) && /لا تقرأ شيئاً منها لم تُرجعه الأداة/.test(String(r.result)) && !r.text, String(r.result));
 }
 
+// ── S9. play_translation holds to one ayah unless his words name an end ──
+{
+  const { translationTool: playTr } = await import('../client/src/live/translationAudio.ts');
+  const played: any[][] = [];
+  const host = (said: string) => ({ mushaf: mushaf as any, praying: false, current: { s: 67, a: 1 }, said, play: (c: any[]) => played.push(c) });
+  const r1 = await playTr(host('أسمعني ترجمة الآية الأولى من الملك بالإنجليزية'), { surah: 67, ayah: 1, to_ayah: 5, language: 'en' });
+  check('S9 «أسمعني ترجمة الآية…» with a to_ayah the model added: the one ayah, and the teacher is told', played[0]?.length === 1 && /وحدها/.test(String(r1.result)), { n: played[0]?.length, r: r1.result });
+  await playTr(host('أسمعني ترجمة الآيات من 1 إلى 5 من الملك بالإنجليزية'), { surah: 67, ayah: 1, to_ayah: 5, language: 'en' });
+  await playTr(host('اقرأ لي معاني سورة الملك بالإنجليزية'), { surah: 67, ayah: 1, to_ayah: 31, language: 'en' });
+  check('S9 …an end named («من 1 إلى 5»), or the whole surah: as asked', played[1]?.length === 5 && played[2]?.length === 30, played.map((p) => p.length));
+  // through the session: his words of the request reach the tool (this.you, or the last request a moment ago)
+  const S = newSession();
+  S.lastAsked = 'أسمعني ترجمة الآية بالإنجليزية';
+  S.lastAskedAt = Date.now();
+  S.you = '';
+  await call(S, 'play_translation', { surah: 67, ayah: 1, to_ayah: 4, language: 'en' });
+  const el = els[els.length - 1];
+  await sleep(50);
+  S.stopMushaf();
+  clearTimeout(S.idleTimer);
+  check('S9 in a session, his request just before (lastAsked) counts as his words: one ayah', el.srcs.length === 1 && !events.some((e) => / 67:1–4/.test(e)), el.srcs);
+}
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);
