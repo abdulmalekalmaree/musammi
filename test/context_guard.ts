@@ -259,6 +259,10 @@ const tick = (ms: number) => (now += ms);
     // (the note is a turn of its own: a new activity opened behind it would take its answer away, 11-21 live)
     const opened = () => sent.filter((x: any) => x.realtimeInput?.activityStart).length;
     check('…and keeps the mic\'s turn closed for its answer', opened() === 0, opened());
+    // (the muted reply's own turn ends right after the note, as the server sends it: «interrupted», «turnComplete»)
+    s.handle({ serverContent: { interrupted: true } });
+    s.handle({ serverContent: { turnComplete: true } });
+    check('…also when the muted reply\'s turn ends behind the note', opened() === 0, opened());
     tick(1200);
     reply('بقيت في سورة الملك عند الآية الثانية عشرة.');
     check('…the answer from it plays', teacher.length === 1, teacher);

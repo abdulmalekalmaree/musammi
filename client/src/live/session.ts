@@ -504,6 +504,7 @@ export class RecitationSession {
   private stretchFrom: ReturnType<PositionTracker['mark']> | null = null; // where the stretch just closed began
   private judgedTo: ReturnType<PositionTracker['mark']> | null = null; // the tracker when the model's last «أعد» ended
   private expected: { k: number; of: Ayah[] } | null = null; // the word a played «أعد» sent him back to (onExpected), until read
+  private noteTurnUntil = 0; // a data note was just sent: the mic's turn stays closed until its answer ends, or until then
   // the last cuts: the tracker at each (the stretch's words come back after it), when it fell, when its stretch began
   // and what came back of it (for the why-answer); of: the range the mark was taken in
   // ear: what the second ear heard when the stretch ended (undefined: not in yet; null: it cannot tell)
@@ -1065,6 +1066,7 @@ export class RecitationSession {
               this.ev.onState('listening');
               // Open the first stretch (or resume after a reconnect, flushing what was held).
               this.closing = true;
+              this.noteTurnUntil = 0; // (a note's turn, if one was waiting, went with the old connection)
               this.reopen();
               // after a drop (the context may lack the last moments), or a handover into a new context: where we are
               if (!first && (!handover || fresh)) this.afterReconnect(handover && fresh);
@@ -2116,6 +2118,7 @@ export class RecitationSession {
 
   private reopen() {
     if (!this.closing || !this.ready || this.toolPending || this.switching || this.fathClip) return;
+    if (Date.now() < this.noteTurnUntil) return; // a data note is being answered: its turn first (see noteTurnUntil)
     if (this.handoverDue()) {
       clearTimeout(this.idleTimer);
       clearTimeout(this.hardTimer);
@@ -2543,14 +2546,21 @@ export class RecitationSession {
       this.genHadAudio = false;
       if (noted) {
         // The app's data note is a turn of its own, which the model answers now (N4, 11-10): the mic's turn stays closed
-        // until that answer ends (its generation's end reopens it, or NOTE_TURN_MS). Opened at once, as it was, the new
-        // activity took the note's turn with it: the answer came only after his next stretch, if at all (11-21 live,
-        // «كم عدد آيات سورة الملك؟»: the note sent at 12.9 s, nothing said in the 35 s of silence after it).
+        // until that answer ends (the end of a generation that says something, or NOTE_TURN_MS). Opened at once, as it
+        // was, the new activity took the note's turn with it: the answer came only after his next stretch, if at all
+        // (11-21 live, «كم عدد آيات سورة الملك؟»: the note sent at 12.9 s, nothing said in the 35 s of silence after it).
+        // The muted reply's own turnComplete comes right after the note («interrupted», then «turnComplete»): reopen()
+        // itself waits, whoever calls it.
+        this.noteTurnUntil = Date.now() + NOTE_TURN_MS;
         clearTimeout(this.idleTimer);
         clearTimeout(this.hardTimer);
-        this.hardTimer = setTimeout(() => this.reopen(), NOTE_TURN_MS);
+        this.hardTimer = setTimeout(() => {
+          this.noteTurnUntil = 0;
+          this.reopen();
+        }, NOTE_TURN_MS);
         return;
       }
+      if (said) this.noteTurnUntil = 0; // (the note's answer, played or not: the turn opens as after any reply)
       if (unheardFath) {
         this.ev.onEvent('fath asked: his word was not written, the teacher began the words');
         this.lapseSent = false;
