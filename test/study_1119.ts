@@ -1,0 +1,125 @@
+// The owner's mushaf-mode sessions of 2026-11-17 → 11-21 (archive/campaign-2026-11-21/F-known-issues.md): what went wrong
+// in them, each case as the session's own transcript wrote it, against the mushaf of the place (Warsh). The verdict on
+// each «أعد» was made on the audio (Whisper with word times and the Muaalem phoneme model beside Gemini's transcripts).
+// Build: client/node_modules/.bin/esbuild test/study_1119.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/s1119.mjs
+// Run:   node /tmp/hw/s1119.mjs   (from the repo root; exit 1 on a failure)
+import { readFileSync } from 'node:fs';
+import { RecitationSession } from '../client/src/live/session';
+import { secondOpinion } from '../client/src/live/ear';
+import { PositionTracker, rangeFrom, spokenForm } from '../client/src/live/reference';
+import { normalizeTranscript as n } from '../client/src/utils/arabic';
+(globalThis as any).WebSocket = { OPEN: 1 };
+const R = 'client/public/riwayat/';
+const load = (k: string, f: string) => JSON.parse(readFileSync(`${R}${k}/${f}`, 'utf8'));
+const quran: any[] = load('warsh', 'quran.json');
+const diffs = load('warsh', 'diff.json');
+const ayah = (s: number, a: number) => quran.find((x) => x.s === s && x.a === a);
+
+let fails = 0;
+const check = (label: string, ok: boolean, info: unknown) => {
+  console.log(`${ok ? 'OK  ' : 'FAIL'} ${label} ${JSON.stringify(info)}`);
+  fails += +!ok;
+};
+
+/** A tracker on the range from `open`, his place at (s, a, word). */
+function tracker(open: [number, number], at?: [number, number, number]) {
+  const t = new PositionTracker();
+  t.setRange(rangeFrom(quran, open[0], open[1]), false, diffs);
+  t.matched = 6; // his place is known
+  if (at) t.startAt(ayah(at[0], at[1]), at[2]);
+  return t;
+}
+
+/** The session as a reply comes: the tracker opened at `open`, placed at (s, a, w), the stretch before fed and cut, then
+ *  the stretch heard; the teacher says `said`. */
+function reply(said: string, stretch: string, opts: { open: [number, number]; at?: [number, number, number]; before?: string; praying?: boolean; mode?: 'mushaf' }) {
+  const events: string[] = [], teacher: string[] = [];
+  const ev: any = new Proxy({}, { get: (_t, k) => (k === 'onEvent' ? (e: string) => events.push(e) : k === 'onTeacher' ? (t: string) => teacher.push(t) : () => {}) });
+  const s: any = new RecitationSession({ mushaf: { key: 'warsh', quran, surahs: [], diffs }, mode: opts.mode } as any, ev);
+  s.ws = { readyState: 1, send: () => {} };
+  s.ready = true;
+  s.heardWords = 4;
+  s.everFollowed = true;
+  s.praying = !!opts.praying;
+  s.startTurnAudio = () => {};
+  s.reopen = () => {};
+  const t = tracker(opts.open, opts.at);
+  s.tracker = t;
+  if (opts.before) t.feed(opts.before + ' ');
+  s.stretchFrom = t.mark();
+  s.stretchMark = { reached: t.reached, matched: t.matched, seen: t.seen, exact: t.exact };
+  t.feed(stretch + ' ');
+  s.handle({ serverContent: { outputTranscription: { text: said } } });
+  s.handle({ serverContent: { generationComplete: true } });
+  return { played: teacher.length > 0, muted: events.find((e) => e.startsWith('muted')) ?? '', teacher };
+}
+
+// ── 1. The vocative «يا», one word with the word it calls ─────────────────────────────────────────────────────────
+// 11-19 21:08, 969 s and 999 s: 27:10 read right twice after a «أعد»; both times «second ear: … not right (not read:
+// «يَٰمُوس۪ىٰ»)» and the «أعد» played. The ear had written «يا موسى لا تخف إني لا يخاف لدي».
+{
+  check('spokenForm «يَٰمُوس۪ىٰ» = «ياموسي»', spokenForm('يَٰمُوس۪ىٰ') === 'ياموسي', spokenForm('يَٰمُوس۪ىٰ'));
+  check('spokenForm «وَيَٰقَوْمِ» = «وياقوم»', spokenForm('وَيَٰقَوْمِ') === 'وياقوم', spokenForm('وَيَٰقَوْمِ'));
+  check('spokenForm «هَٰذَا» still «هذا»', spokenForm('هَٰذَا') === 'هذا', spokenForm('هَٰذَا'));
+  let t = tracker([27, 7], [27, 10, 7]);
+  let m = t.mark();
+  t.feed('ولى مدبرا ولم يعقب يا موسى لا تخف إني لا يخاف لدي المرسلون ');
+  let r = t.since(m);
+  check('27:10 «…يا موسى لا تخف…»: every word followed, each as the mushaf has it', t.matched - m.matched === t.seen - m.seen && t.exact - m.exact === t.seen - m.seen && r.brk < 0 && !r.broke, { seen: t.seen - m.seen, exact: t.exact - m.exact, r });
+  check('…and counted as 12 words («يا موسى» one)', t.seen - m.seen === 12, t.seen - m.seen);
+  t = tracker([27, 7], [27, 10, 11]);
+  m = t.mark();
+  t.feed('ولم يعقب يا ');
+  t.feed('موسى لا تخف ');
+  check('«يا» ending a chunk waits for its word in the next one', t.since(m).brk < 0 && t.position()?.word === 14, { pos: t.position()?.word, r: t.since(m) });
+  // the second ear's own reading of 999 s, from his place when that audio began (27:10, «يَٰمُوس۪ىٰ»)
+  t = tracker([27, 7], [27, 10, 11]);
+  m = t.mark();
+  t.feed('يا موسى لا تخف إني لا يخاف لدي ');
+  const o = secondOpinion(t.ayat, diffs, m.at, 'يا موسى لا تخف إني لا يخاف لدي', t.heardSince(m));
+  check('the second ear on «يا موسى لا تخف إني لا يخاف لدي» (999 s): right', o.right, o);
+  let rep = reply('أعِد', 'يا موسى لا تخف إني لا يخاف لدي', { open: [27, 7], at: [27, 10, 11], mode: 'mushaf' });
+  check('«أعد» on it: not played', !rep.played && rep.muted.startsWith('muted'), rep);
+  // his real slip of 931 s, al-Qasas's wording for 27:10: still corrected
+  rep = reply('أعِد', 'يا موسى لا تخف إنك من الآمنين', { open: [27, 7], at: [27, 10, 11], mode: 'mushaf' });
+  check('«يا موسى لا تخف إنك من الآمنين» (28:31 said for 27:10): played', rep.played && !rep.muted, rep);
+  t = tracker([27, 27], [27, 29, 0]);
+  m = t.mark();
+  t.feed('قالت يا أيها الملأ إني ألقي إلي كتاب كريم ');
+  check('27:29 «قالت يا أيها الملأ…»: all followed as printed', t.exact - m.exact === t.seen - m.seen && t.seen - m.seen === 8, { seen: t.seen - m.seen, exact: t.exact - m.exact });
+  // talk is not joined: no word of the range is «ياشيخ»
+  t = tracker([27, 7], [27, 10, 11]);
+  m = t.mark();
+  t.feed('يا شيخ ما الخطأ ');
+  check('«يا شيخ» stays two words (no such word in the range)', t.seen - m.seen === 4, t.seen - m.seen);
+  // every vocative word of every riwaya, as a transcript writes it («يا» apart), is followed as the mushaf has it
+  for (const k of ['warsh', 'qaloon', 'hafs', 'shouba', 'doori', 'soosi', 'bazzi', 'qumbul']) {
+    const q: any[] = k === 'warsh' ? quran : load(k, 'quran.json');
+    let words = 0;
+    const bad: string[] = [];
+    for (const x of q) {
+      if (!/(^|\s)[وف]?[ً-ْ]*يَ?ٰ/.test(x.t)) continue;
+      const tr = new PositionTracker();
+      tr.setRange([x]);
+      // the transcript: each word as Google writes it (the spoken form, else c), the vocative's «يا» apart
+      const printed = x.t.split(/\s+/).filter((w: string) => /[ء-يٱ-ۓ]/.test(w));
+      const cs = n(x.c).split(' ').filter((w: string) => /[ء-ي]/.test(w));
+      if (printed.length !== cs.length) continue; // (a word that normalizes to two: not what is tested here)
+      let voc = 0;
+      const said = printed.map((p: string, i: number) => {
+        const w = spokenForm(p) ?? cs[i];
+        const mm = /^([وف][ً-ْ]*)?يَ?ٰ/.test(p) ? w.match(/^([وف]?يا)(.+)$/) : null;
+        if (mm) voc++;
+        return mm ? `${mm[1]} ${mm[2]}` : w;
+      });
+      words += voc;
+      const m0 = tr.mark();
+      tr.feed(said.join(' ') + ' ');
+      if (tr.exact - m0.exact !== tr.seen - m0.seen || tr.progress() !== 1) bad.push(`${x.s}:${x.a}`);
+    }
+    check(`${k}: the ${words} words with «يا» joined, heard with «يا» apart: their ayat followed exact`, words >= 340 && bad.length === 0, { words, bad: bad.slice(0, 5), n: bad.length });
+  }
+}
+
+console.log(fails ? `${fails} failing` : 'all ok');
+process.exit(fails ? 1 : 0);

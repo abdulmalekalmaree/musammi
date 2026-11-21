@@ -156,6 +156,9 @@ export const isNumberWord = (w: string) => NUMBER_WORDS.has(w) || (/^[وفبل]/
  *  («هَٰذَا», «ذَٰلِكَ», «حَتَّيٰ»: c has «هاذا», «حتيا»; Google writes «هذا», «حتى») and the seatless hamza written as alif
  *  («يَجْـَٔرُونَ»: c has «يجرون»; Google writes «يجأرون»). The HANDOFF bug of 2026-11-01: `exact` failed on these words,
  *  so the breath guard could not save a stretch holding one (23:65: 6 of 8). */
+/** The vocative «يا» as the mushaf writes it, joined to the word it calls («يَٰمُوس۪ىٰ», «يَٰٓأَيُّهَا», «وَيَٰقَوْمِ»: 349 words
+ *  in 347 ayat of every riwaya): a ya, its fatha, the dagger alif. $1: the ya (with «و» / «ف» before it). */
+const VOCATIVE = /^((?:[\u0648\u0641][\u064B-\u0652]*)?\u064A)\u064E?\u0670\u0653?/;
 export function spokenForm(printed: string): string | undefined {
   if (!/[\u0670\u0654\u0655\u06D3]|\u0621[\u064E\u06EA]*\u0627|\u0624\u064F?\u0627/.test(printed)) return undefined;
   // the 2026-11-08 data audit (~1 % of the words in every riwaya never exact): «الصلوٰة» → «الصلاة», «رءا» → «رأى»,
@@ -164,6 +167,9 @@ export function spokenForm(printed: string): string | undefined {
   const rank = (m: string) => (/[\u064D\u0650]/.test(m) ? 3 : /[\u064C\u064F]/.test(m) ? 2 : /[\u064B\u064E]/.test(m) ? 1 : 0);
   const v = normalizeTranscript(
     printed
+      // the vocative «يَٰ» joined to its word: its alif is written by every transcript («يا موسى», joined by the tracker:
+      // «ياموسي»), where c has the word's last dagger alif as a letter too («ياموسيا»: never exact, 21 words of Warsh)
+      .replace(VOCATIVE, '$1َا')
       // the rasm's «ـَٰٓؤُاْ» / «ـَؤُاْ» at a word's end, said and written «ـاء» / «ـأ»: «أَنۢبَٰٓؤُاْ» → «أنباء», «جَزَٰٓؤُاْ» →
       // «جزاء», «يَبْدَؤُاْ» → «يبدأ», «نَبَؤُاْ» → «نبأ» (37 words in each riwaya; 26:5 «فسيأتيهم أنباء…» read right was not
       // followed there, nor by the second ear: a false «أعد» of his 11-09 22:52 audio)
@@ -447,6 +453,34 @@ export class PositionTracker {
    *  differing letters (wordAt). Read again in this riwaya's form, the mark goes. */
   private hafsAt = new Set<number>();
 
+  /** The range's words that hold the vocative «يا» joined to them (VOCATIVE), in every form a transcript may write once
+   *  its «يا» and the word after it are put together (joinVocative). */
+  private vocative = new Set<string>();
+
+  /** «يا موسى», «يا أيها», «ويا قوم»: two words in every transcript, one in the mushaf. Followed word by word, «يا»
+   *  fitted nowhere and the word after it reached its place only by its tail («موسي» against «ياموسيا», never exact): no
+   *  guard could vouch for a stretch that holds one, nor could the second ear (2026-11-19 21:08, 969 s and 999 s: 27:10
+   *  read right twice after a «أعد», «second ear: … not right (not read: «يَٰمُوس۪ىٰ»)», «أعد» played both times). A «يا»
+   *  (or «ويا», «فيا») is put together with the word after it when the two make a word of the range. */
+  private joinVocative(text: string): string {
+    if (!this.vocative.size || !/(^| )[وف]?يا /.test(text)) return text;
+    const ws = text.split(' ');
+    const out: string[] = [];
+    for (let i = 0; i < ws.length; i++) {
+      const w = ws[i], next = ws[i + 1];
+      if (next && next.length >= 2 && /^[وف]?يا$/.test(w)) {
+        const both = w + next;
+        if (this.vocative.has(both) || [...this.vocative].some((v) => sim(both, v) >= 0.85)) {
+          out.push(both);
+          i++;
+          continue;
+        }
+      }
+      out.push(w);
+    }
+    return out.join(' ');
+  }
+
   /**
    * A whole stretch (the transcript arrives per stretch): where in the range does it fit best? If clearly
    * further on than the current place, the reciter jumped (often to a similar ayah) and left ayat out.
@@ -596,6 +630,7 @@ export class PositionTracker {
     const curId = keepPosition ? this.current()?.id : undefined;
     this.ayat = ayat;
     this.words = [];
+    this.vocative = new Set();
     ayat.forEach((x, idx) => {
       // letters only: the sajda sign «۩» is a token of its own in `c` (13 ayat), which put every printed word out of line
       // and a waqf mark printed inside a word before its last alif («مَفْعُولۖاً» 4:46, «حِوَلۖاٗ» 18:103) split it in two
@@ -620,6 +655,7 @@ export class PositionTracker {
         const v = t ? spokenForm(t) : undefined;
         const h = hafs.get(k);
         this.words.push({ w, idx, t, h, r: !!h && robustFarsh(w, h), v: v !== w ? v : undefined, pk: at(k) });
+        if (t ? VOCATIVE.test(t) : w.length >= 5 && /^[وف]?يا/.test(w)) for (const f of [w, v]) if (f) this.vocative.add(f);
       });
     });
     this.ptr = 0;
@@ -696,9 +732,13 @@ export class PositionTracker {
   feed(chunk: string): boolean {
     this.pending += chunk;
     // Only consume complete words (a chunk may end mid-word).
-    const lastSpace = this.pending.lastIndexOf(' ');
+    let lastSpace = this.pending.lastIndexOf(' ');
     if (lastSpace < 0) return false;
-    const done = joinLetters(normalizeTranscript(this.numbersAsWords(this.pending.slice(0, lastSpace))));
+    // ...and a «يا» with the word it calls: one that ends the text so far waits for it (the next chunk's first word)
+    const held = this.vocative.size ? this.pending.slice(0, lastSpace).match(/(^|\s)[وف]?يا\s*$/) : null;
+    if (held) lastSpace = held.index! + held[1].length - 1;
+    if (lastSpace < 0) return false;
+    const done = this.joinVocative(joinLetters(normalizeTranscript(this.numbersAsWords(this.pending.slice(0, lastSpace)))));
     this.pending = this.pending.slice(lastSpace + 1);
     const before = this.ptr;
     const ws = done.split(' ').filter((w) => w.length >= 2);
@@ -1087,7 +1127,13 @@ export class PositionTracker {
   /** The word of his not yet complete (feed keeps it until the next one comes) fits the next word of the mushaf. */
   pendingFits(): boolean {
     const last = normalizeTranscript(this.pending).trim();
-    return !last || this.ptr >= this.words.length || simWord(last, this.words[this.ptr]) >= 0.72;
+    return !last || this.ptr >= this.words.length || this.callsNext(last) || simWord(last, this.words[this.ptr]) >= 0.72;
+  }
+
+  /** The word of his not yet complete is a «يا» waiting for the word it calls (feed), and the mushaf's next word holds
+   *  one: it fits. */
+  private callsNext(last: string): boolean {
+    return /^[وف]?يا$/.test(last) && this.vocative.has(this.words[this.ptr]?.w);
   }
 
   /** After a «أعد»: word k is where he must go back to. A fath starts there, and a stretch that reads there is
@@ -1121,7 +1167,7 @@ export class PositionTracker {
         this.odd !== (m.odd ?? 0) || !this.onTrack)
       return false;
     const last = normalizeTranscript(this.pending).trim(); // a word not yet complete: it must fit too
-    return !last || this.ptr >= this.words.length || simWord(last, this.words[this.ptr]) >= 0.72;
+    return !last || this.ptr >= this.words.length || this.callsNext(last) || simWord(last, this.words[this.ptr]) >= 0.72;
   }
 
   /** Since the mark: 3+ words, each as printed, in order with nothing left out (going back over them is a restart), up
@@ -1148,7 +1194,7 @@ export class PositionTracker {
     const seen = this.seen - m.seen;
     if (!(seen >= 3 && this.exact - m.exact === seen && this.jumps === m.jumps && this.onTrack && this.midAyah())) return false;
     const last = normalizeTranscript(this.pending).trim(); // feed keeps a word until it is complete: the stretch's last one
-    return !last || sim(last, this.words[this.ptr].w.replace(/ءا/g, 'ا')) >= 0.88;
+    return !last || this.callsNext(last) || sim(last, this.words[this.ptr].w.replace(/ءا/g, 'ا')) >= 0.88;
   }
 
   /** Is this word in the text around the reciter's place? In salat the teacher may only say those (a fath). */

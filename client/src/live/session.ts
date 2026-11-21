@@ -158,6 +158,9 @@ const REQUEST = /(^| )(اقرا|اتل|اتلو|شغل|شغلي|اسمعني|س�
 // with REQUEST, a chunk holding one of these and hardly followed is taken back from the tracker (handle()).
 const ASKING = /(^| )(ساقرا|سنقرا|نقرا|اقرئني|سوره|مرات|التاليه|المواليه|فضلك)( |$)/;
 const isTalk = (said: string) => TALK.test(said) || REQUEST.test(said) || ASKING.test(said);
+// A word of his, as the tracker counts them: two letters or more, and not the «يا» that the mushaf writes joined to the
+// word it calls (the tracker follows «يا موسى» as one word: counted as two, a stretch of them read right was «in doubt»)
+const isWord = (w: string) => w.length >= 2 && !/^[وف]?يا$/.test(w);
 // A lesson (talqin in steps): the gap between two playbacks of «خمس مرات», and how long after his last words the next
 // step may start (he may still be finishing the step; the teacher's «أعد» may still come).
 const REPEAT_GAP_MS = 1500;
@@ -2023,7 +2026,7 @@ export class RecitationSession {
 
   /** Words heard in a stretch, the isti'adha and basmala he opened it with left out (they are not the mushaf's). */
   private heardOf(text: string): number {
-    const n = plain(text).split(/\s+/).filter((w) => w.length >= 2).length;
+    const n = plain(text).split(/\s+/).filter(isWord).length;
     return Math.max(0, n - this.youOpening.split(' ').filter((w) => w.length >= 2).length);
   }
 
@@ -2171,7 +2174,7 @@ export class RecitationSession {
         // the words that find his place (11-10 19:01, 129 s and 199 s: «سمع الله لمن حمده، الله أكبر», «الله أكبر» and
         // al-Fatiha's head placed as 2:215, «…منه اكبر عند الله والفتنه اكبر…»)
         if (this.salatWords(ayahWords)) ayahWords = '';
-        const chunkWords = plain(t).split(/\s+/).filter((w) => w.length >= 2).length;
+        const chunkWords = plain(t).split(/\s+/).filter(isWord).length;
         const before = this.tracker.save();
         let moved = ayahWords.trim() ? this.tracker.feed(ayahWords + ' ') : false;
         // the words this chunk followed: its hits (a stretch the tracker placed further on, a skip or a move, adds hits
