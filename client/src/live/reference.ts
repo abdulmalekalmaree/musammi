@@ -499,6 +499,7 @@ export class PositionTracker {
   dip = false;
   private shortKept = new Set<number>();
   private tailOf = -1; // the range's word whose head ended the stretch last cut: its tail may open the next one
+  private tailRest = ''; // …and the letters of it the head left unsaid («كم» of «ربكم» after «رب»)
   /** The next word heard opens a stretch (the transcript of the stretch just cut comes after its cut). The cut can fall
    *  on a word's first sound as it can inside its last word: «نحيي» for «لنحيي» at 25:49 (HANDOFF «Bugs»). A stretch's
    *  first word that is the mushaf's word at its place but for its first letter counts as read, as a last word cut short
@@ -867,6 +868,7 @@ export class PositionTracker {
     this.trim(0);
     this.tail = [];
     this.tailOf = -1;
+    this.tailRest = '';
     this.opens = false;
     this.backFrom = null;
     this.hafsAt.clear();
@@ -949,8 +951,11 @@ export class PositionTracker {
       const W = this.words[this.tailOf], due = this.words[this.ptr];
       if (W && [W.w, W.v].some((f) => !!f && f.length > heard[0].length && f.endsWith(heard[0]))) heard.shift();
       // …or what the transcript made of that tail: a word of three letters at most that is neither the word due nor the
-      // clipped word said again, with the word due right after it («وكن من أزواجكم» for «ـكم من أزواجكم», the same runs)
-      else if (W && due && heard.length >= 2 && heard[0].length <= 3 && simWord(heard[0], due) < 0.72 && simWord(heard[0], W) < 0.72 && simWord(heard[1], due) >= 0.88) heard.shift();
+      // clipped word said again, with the word due right after it («وكن من أزواجكم» for «ـكم من أزواجكم», the same runs).
+      // It must hold the sound the tail begins with, and the tail be a syllable (two letters or more): any short word
+      // was dropped, a real one he added too («إني أخاف عليك | من عذاب يوم عظيم», 26:135, «من» gone and the «أعد» on it
+      // muted as «followed»: the second review of 11-21, S2)
+      else if (W && due && heard.length >= 2 && heard[0].length <= 3 && this.tailRest.length >= 2 && heard[0].includes(this.tailRest[0]) && simWord(heard[0], due) < 0.72 && simWord(heard[0], W) < 0.72 && simWord(heard[1], due) >= 0.88) heard.shift();
       this.tailOf = -1;
     }
     const ws = heard;
@@ -1092,10 +1097,14 @@ export class PositionTracker {
     // the last word heard is the head of its word: this cut's stretch comes next, so the one before ended inside it
     // …when that cut was a dip in his voice (`dip`). After a real pause the word stands as he said it: a word changed
     this.tailOf = -1;
+    this.tailRest = '';
     const short = this.pendingShort();
     if (short >= 0 && this.dip && !this.strict) {
       this.shortKept.add(short);
       this.tailOf = this.trail[short];
+      const W = this.words[this.tailOf], head = this.said[short];
+      const form = W && [W.w.replace(/ءا/g, 'ا'), W.v].find((f) => !!f && f.length > head.length && (f.startsWith(head) || seatFold(f).startsWith(seatFold(head))));
+      this.tailRest = form ? form.slice(head.length) : '';
     } else if (short >= 0 && this.shortOdd) this.odd++;
     this.shortAt = -1;
     this.dip = false; // (this cut's own: not known until his voice is back)

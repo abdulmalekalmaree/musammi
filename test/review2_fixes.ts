@@ -276,5 +276,33 @@ function live(open: [number, number], at: [number, number, number], opts: { scre
   check('26:1 written «طس…» by the first hearing and «طسم…» by the second ear: the ear reads it right', o.right, o);
 }
 
+// ── S2. A short word after a clipped word is that word's tail only when it holds the tail's sound ─────────────────
+// The review's probe5, 26:135: «إني أخاف عليـ|ـكم» cut in one breath (read, M3a), then «من عذاب يوم عظيم» with a «من» he
+// added. Any word of three letters at most was dropped as «what the transcript made of the tail»: «من» was gone, the
+// stretch read right, and the «أعد» was muted as «followed».
+{
+  for (const screen of ['talk', 'mushaf'] as const) {
+    const after = (open: [number, number], at: [number, number, number], head: string, next: string) => {
+      const x = live(open, at, { screen });
+      x.read(head, 0);
+      x.read(next, null);
+      return x.say('أعِد');
+    };
+    let r = after([26, 130], [26, 135, 0], 'إني أخاف عليك', 'من عذاب يوم عظيم');
+    check(`${screen}: «إني أخاف عليـ|ـكم» then «من عذاب يوم عظيم» («من» added): «أعد» is played`, r.played && !r.muted, r);
+    r = after([26, 130], [26, 135, 0], 'إني أخاف عليك', 'لا عذاب يوم');
+    check(`${screen}: …then «لا عذاب يوم» («لا» added): played`, r.played && !r.muted, r);
+    r = after([26, 130], [26, 135, 0], 'إني أخاف عليك', 'عذاب يوم عظيم');
+    check(`${screen}: …then «عذاب يوم عظيم», as he read it in the session: not played`, !r.played && r.muted.startsWith('muted'), r);
+    // the tail as the transcript wrote it in the 11-21 live runs: still the word's own
+    r = after([26, 160], [26, 165, 0], 'أتأتون الذكران من العالمين وتذرون ما خلق لكم رب', 'وكن من أزواجكم بل أنتم قوم');
+    check(`${screen}: «…لكم ربـ|ـكم» then «وكن من أزواجكم بل أنتم قوم» («وكن» for the tail «كم»): not played`, !r.played && r.muted.startsWith('muted'), r);
+    r = after([26, 160], [26, 165, 0], 'أتأتون الذكران من العالمين وتذرون ما خلق لكم رب', 'كم من أزواجكم بل أنتم قوم');
+    check(`${screen}: …then «كم من أزواجكم…» (the tail itself): not played`, !r.played && r.muted.startsWith('muted'), r);
+    r = after([26, 160], [26, 165, 0], 'أتأتون الذكران من العالمين وتذرون ما خلق لكم رب', 'له من أزواجكم بل أنتم قوم');
+    check(`${screen}: …then «له من أزواجكم…» (a word with nothing of «كم»): played`, r.played && !r.muted, r);
+  }
+}
+
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);
