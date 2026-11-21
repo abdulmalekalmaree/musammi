@@ -240,6 +240,7 @@ const sameSeat = (x: string, y: string) =>
   (SEATS.has(x) && SEATS.has(y)) || (/[وؤ]/.test(x) && /[وؤ]/.test(y)) || (/[يئ]/.test(x) && /[يئ]/.test(y)) ||
   TWINS.some((t) => t.includes(x) && t.includes(y));
 const PREFIX = new Set('يتناأ'); // a first letter it swaps («ينزل» for «ننزل»)
+const STOPS = new Set('كتطقبدضج'); // the letters said with a closure: silence inside a word
 const FADED = new Set('نهاوي'); // a last letter it loses at a stop («يجأرو»)
 /** The heard word differs from the mushaf's only the way the transcription errs (11-09 campaign, the recorded reciters):
  *  a hamza or its seat, an alif written or dropped, the first letter dropped or swapped for a prefix letter, «ال»
@@ -489,12 +490,17 @@ export class PositionTracker {
    *  the same; what tells them apart is the teacher's «أعد» (undoBack). */
   private backFrom: { ptr: number; trail: number; slip: number } | null = null;
 
-  /** `w` is the head of the mushaf's word k, three letters at least and most of the word, one to three letters short. */
+  /** `w` is the head of the mushaf's word k, three letters at least and most of the word, one to three letters short.
+   *  Or two letters, half the word at least, when what is missing begins with a stop: the cut is made at a dip of 200 ms,
+   *  which the closure of a «ك» or a «ط» is in a slow recitation («عليـ|ـكم», «ويجعلـ|ـكم», «المضـ|ـطر», «أحـ|ـطت» in his 11-19
+   *  audio). «…ما خلق لكم رب | كم من أزواجكم» (21:08, 386 s) came as «…لكم رب» from both hearings in every live run of
+   *  11-21, and the teacher's «أعد» at that cut was played in three of six. Not «له» for «لهم», «من» for «منهم». */
   private headOf(w: string, k: number): boolean {
     const W = this.words[k];
-    if (!W || w.length < 3) return false;
+    if (!W || w.length < 2) return false;
     return [W.w.replace(/ءا/g, 'ا'), W.v].some(
-      (f) => !!f && f.length > w.length && f.length - w.length <= 3 && w.length >= f.length * 0.55 && (f.startsWith(w) || seatFold(f).startsWith(seatFold(w))),
+      (f) => !!f && f.length > w.length && f.length - w.length <= 3 && (f.startsWith(w) || seatFold(f).startsWith(seatFold(w))) &&
+        (w.length >= 3 ? w.length >= f.length * 0.55 : w.length >= f.length * 0.5 && STOPS.has(f[w.length])),
     );
   }
 
@@ -882,8 +888,11 @@ export class PositionTracker {
     const heard = done.split(' ').filter((w) => w.length >= 2);
     // the stretch before ended inside a word (its head was heard): what opens this one may be that word's tail, no word
     if (this.tailOf >= 0 && heard.length) {
-      const W = this.words[this.tailOf];
+      const W = this.words[this.tailOf], due = this.words[this.ptr];
       if (W && [W.w, W.v].some((f) => !!f && f.length > heard[0].length && f.endsWith(heard[0]))) heard.shift();
+      // …or what the transcript made of that tail: a word of three letters at most that is neither the word due nor the
+      // clipped word said again, with the word due right after it («وكن من أزواجكم» for «ـكم من أزواجكم», the same runs)
+      else if (W && due && heard.length >= 2 && heard[0].length <= 3 && simWord(heard[0], due) < 0.72 && simWord(heard[0], W) < 0.72 && simWord(heard[1], due) >= 0.88) heard.shift();
       this.tailOf = -1;
     }
     const ws = heard;

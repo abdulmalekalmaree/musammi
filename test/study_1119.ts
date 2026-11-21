@@ -194,6 +194,35 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   t.feed('طر إذا دعاه ويكشف السوء ');
   let r = t.since(m);
   check('…and «طر» opening the next one is its tail, not a word: nothing broke', r.brk < 0 && !r.broke && t.position()?.word === 7, { r, pos: t.position()?.word });
+  // two letters of four, the cut at a stop's closure: «…ما خلق لكم رب | كم من أزواجكم» (the 11-21 live runs of his 21:08
+  // audio, 386 s: «…لكم رب» from both hearings in all six, the teacher's «أعد» at that cut in three, played)
+  const lut = 'أتأتون الذكران من العالمين وتذرون ما خلق لكم رب';
+  rep = reply('أعِد', lut, { open: [26, 160], at: [26, 165, 0], mode: 'mushaf' });
+  check('«…ما خلق لكم رب» ending a stretch at «ربكم» (386 s): not played', !rep.played && rep.muted.startsWith('muted'), rep);
+  rep = reply('أعِد', lut + ' من أزواجكم', { open: [26, 160], at: [26, 165, 0], mode: 'mushaf' });
+  check('«رب» for «ربكم» inside a stretch (words after it): played', rep.played && !rep.muted, rep);
+  rep = reply('أعِد', 'ارجع إليهم فلنأتينهم بجنود لا قبل له', { open: [27, 32], at: [27, 38, 0], mode: 'mushaf' });
+  check('«له» for «لهم» ending a stretch (what is missing begins with no stop): played', rep.played && !rep.muted, rep);
+  for (const next of ['كم من أزواجكم بل أنتم قوم عادون', 'وكن من أزواجكم بل أنتم قوم عادون']) {
+    t = tracker([26, 160], [26, 165, 0]);
+    m = t.mark();
+    t.feed(lut + ' ');
+    t.cut();
+    t.feed(next + ' ');
+    r = t.since(m);
+    check(`…then «${next.split(' ')[0]} من أزواجكم…» opening the next stretch: the word's tail, nothing broke`, r.brk < 0 && !r.broke && t.position()?.ayah.a === 167, { r, pos: t.position()?.ayah.a });
+  }
+  t = tracker([26, 160], [26, 165, 0]);
+  m = t.mark();
+  t.feed(lut + ' ');
+  t.cut();
+  t.feed('في أزواجكم بل أنتم قوم عادون ');
+  check('…a word said for the next one («في» for «من») is not that tail', t.since(m).brk >= 0, t.since(m));
+  t = tracker([26, 160], [26, 165, 0]);
+  m = t.mark();
+  t.feed(lut + ' ');
+  const o2 = secondOpinion(t.ayat, diffs, m.at, lut, t.heardSince(m));
+  check('the second ear on «…ما خلق لكم رب»: right', o2.right, o2);
   // a word after it in the same stretch (no cut between): it was not the cut's doing
   t = tracker([27, 32], [27, 33, 0]);
   m = t.mark();
