@@ -30,6 +30,7 @@
 - **«اختبرني»**، و**«حفّظني سورة الملك»** (التلقين: تنتقل الصفحة إلى الخطوة ظاهرةً ما دام القارئ يتلوها)، و«اقرأ لي الآية التي تشبهها في سورة طه»، والقارئ بالاسم وعدد المرات، و«شغّل ما قلت»، و«راجع الجلسة»، والجلسات السابقة، و«حسبك»، والمكتبة (البدور الزاهرة، النشر، الإتقان) كما هي. **لا تفسير** في هذا الوضع، ولا رواية غير ورش.
 - **الحرف الذي تقرؤه بقراءة حفص** يُكتب في الصفحة بلون حفص الأخضر، كما في شاشة الكلام، وتمحوه إعادتُك الكلمة على ورش.
 - **«المحادثة»** في قائمة «المزيد»: الجلسة مكتوبةً كما في شاشة الكلام (ما قرأتَه، والكلمة التي لم يتابعها التطبيق باهتة، وكلام شيخك كله)، وموضعك. ويبقى كلام الشيخ فوق الصفحة أطول إذا طال، ولمسُه يفتح المحادثة. وفي القائمة أيضاً «إنهاء الجلسة».
+- **ترجمة المعاني** بست وثلاثين لغة من QuranEnc.com: «ترجم لي الآية بالفرنسية» تظهر الآية وترجمتها ومصدرها، و«اقرأ ترجمتها بالأردية» يقرؤها شيخك من النص المخزَّن كما هو. الترجمات بعدّ حفص وعلى قراءته، فتُعلَّم آيات الفرش بـ«الترجمة على قراءة حفص». ولا ترجمة في الصلاة.
 - **الفهرس**: السور بصفحاتها، أو رقم صفحة. والرابط `?p=50` يفتح الصفحة 50.
 
 </div>
@@ -49,6 +50,7 @@ detection, exams, recordings and the stop word «حسبك». What differs:
 | Tafsir | Ibn Juzay, and the owner's Shamela tafsirs | none (the tool is not declared) |
 | «أرني الآية» | a card with the ayah | the page of that ayah, shown |
 | A recording | plays | plays, turns to its page, shows it, follows al-Kushi word by word |
+| Translations | a sheet over the conversation (the «الترجمة» link under a shown ayah, or by voice), and optionally a line under each ayah finished | the same sheet over the page (by voice; the ayah menu's entry is wired at merge) |
 
 It is the same app, in a second mode: at the path `/mushaf` from the start, or switched to inside al-Musammiʿ by
 voice («افتح المصحف», the `set_option` tool with `screen=mushaf`) or the book button in the header, and back with
