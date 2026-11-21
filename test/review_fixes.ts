@@ -382,5 +382,19 @@ const html = (el: React.ReactElement) => renderToStaticMarkup(el);
   check('S4 Abdul Basit (a whole file), «استمع» ×3 with no session: it plays three times', why === '' && el?.srcs.length === 3 && said.some((l) => !!l && l.includes('(3/3)')), { why, plays: el?.srcs.length, said });
 }
 
+// ── S5. the arrow keys with the translation sheet over the page: the sheet's, not the page's ──
+{
+  // (MushafScreen.tsx is read, not imported: its CSS pulls the mushaf's fonts into the bundle)
+  const src = readFileSync('client/src/mushaf/MushafScreen.tsx', 'utf8');
+  const ms = { KEYS_HELD_BY: src.match(/export const KEYS_HELD_BY = '([^']+)'/)?.[1] ?? (src.match(/document\.querySelector\('([^']+)'\)\) return;/)?.[1] ?? '') };
+  const used = /document\.querySelector\(KEYS_HELD_BY\)\) return;/.test(src);
+  openTranslation(idOf(36, 1), { riwaya: 'warsh' });
+  const sheet = html(React.createElement(TranslationRoot, { riwaya: 'warsh' }));
+  closeTranslation();
+  const rootClass = sheet.match(/^<div class="([^"]+)"/)?.[1] ?? '';
+  const held = String(ms.KEYS_HELD_BY ?? '').split(',').map((x: string) => x.trim());
+  check('S5 the page\'s arrow keys stand still while the translation sheet is open (its root class is in the page\'s list)', used && rootClass.split(' ').some((c) => held.includes('.' + c)), { rootClass, held });
+}
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);
