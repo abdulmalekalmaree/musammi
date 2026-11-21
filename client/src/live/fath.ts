@@ -13,6 +13,7 @@ import type { Span } from './audio';
 
 const LEAD_S = 1.0;
 const TAIL_S = 0.3;
+const FADE_S = 0.04;
 const KEEP = 4; // decoded ayat kept (a long ayah is ~3 MB of samples)
 
 interface Piece {
@@ -144,6 +145,11 @@ export class FathPlayer {
       src.buffer = piece!.buffer;
       const g = ctx.createGain();
       g.gain.value = gain;
+      // the clip ends in the reciter's pause (audio.ts restAfter); its last 40 ms fade out, so that what is left of
+      // the word's echo there does not end in a click
+      const now = ctx.currentTime;
+      g.gain.setValueAtTime?.(gain, now + Math.max(0, duration - FADE_S));
+      g.gain.linearRampToValueAtTime?.(0, now + duration);
       src.connect(g).connect(ctx.destination);
       const done = () => {
         if (this.current?.src !== src) return;

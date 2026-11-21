@@ -56,7 +56,7 @@ Warsh by default, and seven other riwayat of the King Fahd Complex mushafs.**
 | | |
 |---|---|
 | **Listens, mostly in silence** | Correct recitation gets no reply at all: no «أحسنت» at every ayah end. A mistake gets one soft word, «أعِد», played over your recitation so you can correct on the spot. |
-| **Fath when you ask** | Say «افتح» and the app plays the next words in the riwaya's default reciter's own recording, cut by its word timings, up to the next waqf mark or the ayah's end. Where no word timings exist, the teacher whispers the exact printed words the app supplies, so it never prompts from memory. Outside prayer the fath comes only when asked. |
+| **Fath when you ask** | Say «افتح» and the app plays the next words in the riwaya's default reciter's own recording, cut by its word timings, on to the reciter's next stop at a waqf mark or an ayah's end, never the middle of a phrase (a long one says so on the screen and a tap ends it). Where no word timings exist, the teacher whispers the exact printed words the app supplies, so it never prompts from memory. Outside prayer the fath comes only when asked. |
 | **Eight riwayat** | Warsh (default), Qalun, Hafs, Shuʿba, al-Duri, al-Susi, al-Bazzi and Qunbul: each with its own KFGQPC text, font, ayah count and list of differences from Hafs. Pick one from the badge, or ask for it by voice (the teacher confirms first). |
 | **Prayer mode** | Say «الله أكبر» and the app knows you are praying: the screen goes dark but stays on, a mistake gets «سبحان الله» instead of «أعِد», and the fath comes by itself when you stop mid-ayah for 3.5 s or repeat where you stopped. «السلام عليكم» ends it. The app finds your place in the whole mushaf by itself. |
 | **Exams** | «اختبرني»: questions drawn from the mushaf of your riwaya. Continue from an ayah's start, recite the previous ayah, start of a juz, mutashabihat, and "where is this?". An answer recited from a different place is caught and named. |
@@ -85,7 +85,7 @@ The mushaf page instead of the conversation, Warsh only: the Madina mushaf (King
 word you recite right in its place; «أعِد» takes the stretch back. There is never a fath, since the page can be
 shown at any time (the eye, or press and hold). The page follows you: turn to one and recite from it, recite from
 elsewhere and it moves there, ask for al-Kushi and it turns to the page and follows him word by word. Prayer mode,
-exams and recordings work as above; there is no tafsir. Reach it from the app by voice («افتح المصحف», also «أرني صفحة
+exams, recordings, memorising by repeating, the review and the session written out (the menu's «المحادثة») work as above, and a letter read the Hafs way is marked on the page; there is no tafsir. Reach it from the app by voice («افتح المصحف», also «أرني صفحة
 المصحف») or the book button in the header, before or during a session: the session goes on, the page opens where you
 are with what you have recited written, and the teacher follows the page's rules from that moment; «ارجع إلى الكلام»
 or the menu's «شاشة الكلام» brings the conversation back. Or open it directly at

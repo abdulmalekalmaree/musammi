@@ -7,6 +7,7 @@
                                             [--w MS,MS,…] [--note TEXT] [--by NAME]
   python3 scripts/timings/overrides.py show RIWAYA SLUG S:A         the ayah: words, times, jumlas, why it is doubted
   python3 scripts/timings/overrides.py unmark RIWAYA SLUG S:A       drop the ayah's marks (the aligner's entry returns)
+  python3 scripts/timings/overrides.py hold RIWAYA SLUG S:A --why TEXT   doubt an ayah: no word times until an "ok" mark
 
 Three files per recording, all small and in the repo:
   client/public/riwayat/RIWAYA/words/SLUG/NNN.json   what the app plays (scripts/build_word_timings.py's format)
@@ -23,6 +24,9 @@ Marks (ms in the surah's file; word K = the K-th printed word of the ayah, 0-bas
   {"s":2,"a":255,"word":3,"end":126100}     word 3 ends here: the free time before word 4 (a clip that stops after
                                             word 3 stops at most 100 ms before word 4); on the last word: the ayah end
   {"s":2,"a":255,"word":3,"jumla":true}     a jumla (a breath of the reciter) starts at word 3; false: it does not
+  {"s":2,"a":45,"word":0,"jumla":false}     the reciter joins this ayah to the one before, with no pause between them
+                                            (its j then has no 0): no clip ends or starts between the two ayat, the app
+                                            plays on to his next stop (audio.ts stopsAfter). true: he does stop there
   {"s":2,"a":255,"w":[…]}                   every word onset at once
 Every mark may carry "by", "at", "note". Marks are checked when applied: onsets must increase inside the ayah.
 """
@@ -88,9 +92,10 @@ def gone(x: dict) -> bool:
 
 
 def blank(x: dict) -> dict:
-    """An entry without word times: the ayah plays from its start."""
+    """An entry without word times: the ayah plays from its start. (No 0 in j stays so: the reciter joins the ayah to
+    the one before, and no clip is cut between them.)"""
     n = len(x['w'])
-    return {'a': x['a'], 'e': x['e'], 'w': [x['w'][0]] + [None] * (n - 1), 'g': [0] + [None] * (n - 1), 'j': [0]}
+    return {'a': x['a'], 'e': x['e'], 'w': [x['w'][0]] + [None] * (n - 1), 'g': [0] + [None] * (n - 1), 'j': [0] if 0 in x['j'] else []}
 
 
 def apply_mark(x: dict, m: dict) -> None:
@@ -102,7 +107,7 @@ def apply_mark(x: dict, m: dict) -> None:
         g = x['g'] + [None] * n
         x['g'] = [None if v is None else (g[k] if g[k] is not None else 0) for k, v in enumerate(m['w'])]
         x['w'] = list(m['w'])
-        x['j'] = [k for k in x['j'] if x['w'][k] is not None] or [0]
+        x['j'] = [k for k in x['j'] if x['w'][k] is not None]
     if 'word' not in m:
         if 'start' in m:
             x['w'][0] = m['start']
@@ -121,10 +126,10 @@ def apply_mark(x: dict, m: dict) -> None:
             x['e'] = m['end']
         elif x['w'][k + 1] is not None:
             x['g'][k + 1] = max(0, x['w'][k + 1] - m['end'])
-    if 'jumla' in m and k:
+    if 'jumla' in m:  # word 0: whether the reciter stops before the ayah (false: joined to the one before)
         j = set(x['j'])
         (j.add if m['jumla'] else j.discard)(k)
-        x['j'] = sorted(j | {0})
+        x['j'] = sorted(j)
 
 
 def problems(x: dict) -> list[str]:
@@ -197,6 +202,8 @@ def apply(riwaya: str, slug: str, quiet: bool = False) -> dict:
         stats['errors'] += errors
         for i, row in enumerate(rows):
             if gone(row):
+                if i:  # its end is the end of the ayah before it (publish.py), wherever a mark has moved that
+                    row['e'] = rows[i - 1]['e']
                 continue
             a = row['a']
             key = f'{s}:{a}'
@@ -235,6 +242,21 @@ def keep_base(riwaya: str, slug: str, s: int, ayat: list[int], review: dict | No
         save(path, review)
 
 
+def hold(riwaya: str, slug: str, s: int, a: int, why: str, review: dict | None = None) -> None:
+    """An ayah a check found wrong after it was published (clipstops.py: its clips do not hold its words): it goes to
+    the review file as doubted, with the reason and its entry, and apply() then publishes it without word times (the
+    app plays it whole, and the teacher whispers a fath in it) until a listener's "ok" mark. `why` is added once."""
+    path = review_file(riwaya, slug)
+    given = review is not None
+    review = review if given else load(path, {'reciter': slug, 'riwaya': riwaya, 'ayat': {}})
+    keep_base(riwaya, slug, s, [a], review)
+    v = review['ayat'].get(f'{s}:{a}')
+    if v is not None and why not in v['why']:
+        v['why'].append(why)
+    if not given:
+        save(path, review)
+
+
 def add_marks(riwaya: str, slug: str, new: list[dict]) -> dict:
     path = marks_file(riwaya, slug)
     data = load(path, {'reciter': slug, 'riwaya': riwaya, 'marks': []})
@@ -266,7 +288,7 @@ def show(riwaya: str, slug: str, s: int, a: int) -> None:
 
 def main():
     args = sys.argv[1:]
-    if len(args) < 3 or args[0] not in ('apply', 'mark', 'show', 'unmark'):
+    if len(args) < 3 or args[0] not in ('apply', 'mark', 'show', 'unmark', 'hold'):
         print(__doc__)
         sys.exit(2)
     cmd, riwaya, slug = args[:3]
@@ -276,6 +298,10 @@ def main():
     s, a = (int(v) for v in args[3].split(':'))
     if cmd == 'show':
         return show(riwaya, slug, s, a)
+    if cmd == 'hold':
+        why = args[args.index('--why') + 1] if '--why' in args else 'held by hand'
+        hold(riwaya, slug, s, a, why)
+        return apply(riwaya, slug)
     if cmd == 'unmark':
         path = marks_file(riwaya, slug)
         data = load(path, {'marks': []})

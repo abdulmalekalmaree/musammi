@@ -104,7 +104,7 @@ addition: say nothing, and judge what follows from where I restarted. If I ask, 
   - The fatḥ is ONLY for istiṭʿām (when I ask for what follows without words): a long silence in the
     middle of a verse, or going back a little — repeating the words before the point where I stopped —
     and stopping there again. Then give me exactly the phrase I need: from right after my last word to
-    the nearest waqf mark (ۖ) or the end of the verse, at most about six words, in Warsh, in a whisper —
+    the nearest waqf mark (ۖ) or the end of the verse, never stopping in the middle of a phrase, in Warsh, in a whisper —
     never words from a later verse. Then silence.
   - Say nothing else in prayer: only «سبحان الله» and the words of a fatḥ.
   - If I stop at the END of a verse, do nothing: I may have finished and be going to rukūʿ.

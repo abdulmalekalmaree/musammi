@@ -60,5 +60,35 @@
     "folder": "https://cdn.mp3quran.net/audio/laayoun-kouchi/r1/",
     "source": "the same recording as laayoun-kouchi, timed again by scripts/timings for comparison (11-10: the second model flags 39 of 230 ayat of the files in the app, surahs 25 36 67 78). Published to words/laayoun-kouchi-v2, which the app does not read",
     "tareeq": "الأزرق"
+  },
+  "mahmoud-husary": {
+    "riwaya": "warsh",
+    "name": "محمود خليل الحصري",
+    "audio": "https://cdn.mp3quran.net/audio/mahmoud-husary/r3/{s:03d}.mp3",
+    "folder": "https://cdn.mp3quran.net/audio/mahmoud-husary/r3/",
+    "read": 120,
+    "source": "mp3quran.net read 120 (with ayah timings); word timings made 2026-11 by scripts/align_timings.py + build_word_timings.py. Listed here only so that the audits (stops.py, crosscheck.py --repo) and the listening page can be used on them",
+    "tareeq": "الأزرق",
+    "words": "mahmoud-husary"
+  },
+  "omar-kazabri": {
+    "riwaya": "warsh",
+    "name": "عمر القزابري",
+    "audio": "https://cdn.mp3quran.net/audio/omar-kazabri/r1/{s:03d}.mp3",
+    "folder": "https://cdn.mp3quran.net/audio/omar-kazabri/r1/",
+    "read": 80,
+    "source": "mp3quran.net read 80 (with ayah timings); word timings made 2026-11 by scripts/align_timings.py + build_word_timings.py. Listed here only so that the audits (stops.py, crosscheck.py --repo) and the listening page can be used on them",
+    "tareeq": "الأزرق",
+    "words": "omar-kazabri"
+  },
+  "yassen-jazairi": {
+    "riwaya": "warsh",
+    "name": "ياسين الجزائري",
+    "audio": "https://cdn.mp3quran.net/audio/yassen-jazairi/r1/{s:03d}.mp3",
+    "folder": "https://cdn.mp3quran.net/audio/yassen-jazairi/r1/",
+    "read": 14,
+    "source": "mp3quran.net read 14 (with ayah timings); word timings made 2026-11 by scripts/align_timings.py + build_word_timings.py. Listed here only so that the audits (stops.py, crosscheck.py --repo) and the listening page can be used on them",
+    "tareeq": "الأزرق",
+    "words": "yassen-jazairi"
   }
 }

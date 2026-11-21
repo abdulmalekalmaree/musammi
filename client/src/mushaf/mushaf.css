@@ -205,6 +205,12 @@
   color: #8fd19e;
 }
 
+/* letters of a word recited the Hafs way, in Hafs's ink (index.css .line.you .riwaya-diff); only on a word written */
+.w.on .riwaya-diff,
+.is-hidden .w.on .riwaya-diff {
+  color: var(--hafs-ink);
+}
+
 /* where a «أعد» fell earlier in the session: a faint patch, hidden or not */
 .w.missed {
   background: color-mix(in srgb, #e0675f 14%, transparent);
@@ -286,6 +292,10 @@
 }
 
 .msaid {
+  display: block;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
   bottom: 10px;
   margin-inline: auto;
   width: fit-content;
@@ -377,6 +387,16 @@
 .mmenu-body p {
   color: var(--parchment-dim);
   line-height: 1.9;
+}
+
+/* where he is (the conversation screen's line under the status) and «إنهاء الجلسة» (its button under the writing) */
+.mmenu-body .mwhere {
+  color: var(--ink);
+}
+
+.mmenu-body .mend {
+  align-self: flex-start;
+  margin-top: 8px;
 }
 
 .mmenu-body .link {

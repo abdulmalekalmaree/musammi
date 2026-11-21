@@ -1,0 +1,8 @@
+{
+ "reciter": "omar-kazabri",
+ "made": "2026-11-13 12:20 UTC",
+ "by": "scripts/timings/stops.py --review",
+ "words": "a08a59665d534724",
+ "counts": {"ayah ends joined to the next (no cut there)": 761, "end ayah": 5453, "end ayah: ok": 5453, "end waqf": 4342, "end waqf: ok": 4342, "marks inside ayat": 4914, "marks inside ayat: read through": 572, "marks inside ayat: the reciter stops": 4342, "start ayah": 5339, "start ayah: ok": 5285, "start ayah: soft": 54, "start waqf": 4342, "start waqf: ok": 4338, "start waqf: soft": 4},
+ "faults": []
+}
