@@ -14,6 +14,7 @@ export interface Ayah {
 export interface SurahInfo {
   no: number;
   name_ar: string;
+  name_en?: string;
   ayah_count: number;
 }
 

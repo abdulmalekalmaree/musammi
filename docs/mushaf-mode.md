@@ -54,6 +54,7 @@ detection, exams, recordings and the stop word «حسبك». What differs:
 | In prayer | «سبحان الله» on a mistake, and the fath | «سبحان الله» on a mistake, **no fath** (any other reply is muted by the app, not only by the prompt; a «أعِد» the teacher says there is played as the recorded «سبحان الله») |
 | The teacher's own voice | words of the mushaf near the place are muted while he recites (an unasked fath) | the same whatever his last stretch looked like, unless he asked in words; praise («أحسنت») over a recitation that goes on is muted too (it stays after a correction, at a surah's end, when he asks) |
 | Another surah asked for by voice | opened | opened and shown at once; asked for in one or two words: the teacher asks first |
+| `open_mushaf` on talk in another language that names no place (both transcriptions) | opened | not opened (`otherTongue`), his place stays; a number, «surah», «verse», «page», «sourate» or the surah's name in it, a second call within 30 s, a typed or tapped request, or no second reading: opened |
 | A bare command of one or two words («اقرأ», «شغّل», «افتح الآن») that the second ear did not hear | run | not run (`madeUp`): the transcription writes these words for the end of an ayah or a guest's other language; said again within 30 s, typed or tapped, or with no second reading: run |
 | Tafsir | Ibn Juzay, and the owner's Shamela tafsirs | none (the tool is not declared) |
 | «أرني الآية» | a card with the ayah | the page of that ayah, shown |
@@ -156,7 +157,11 @@ marked on the page.
   for in a word or two as the transcript has them («سورة يونس») is not opened: the tool tells the teacher to ask
   «أتريد الانتقال إلى سورة يونس؟», and his «نعم» opens it. The transcription writes such words for unclear sound (a
   friend's English, 21:37 that evening); three words or more, a typed or tapped request and the surah he is in open
-  at once.
+  at once. Talk in another language is not a request either: when both transcriptions wrote the stretch with no
+  Arabic letter and it names no place (no number, no «surah», «ayah», «verse», «page», not the surah's name), an
+  `open_mushaf` that answers it is not run (`otherTongue`; the 11-21 live runs of his 11-19 audio: 27:1 opened on «So
+  I will go with Prophet Solomon for a while.», 27:22 on «…and they are address to», his place at 27:27 both times).
+  A request in English or French that names the place opens at once; any other opens when said again within 30 s.
 - **He starts the session**: from the page shown. The last session's place (within 15 minutes) is only kept if it
   is on that page.
 - **He recites from elsewhere on purpose**: the tracker's existing move detection, or the whole-mushaf locator,

@@ -1,7 +1,7 @@
 // The owner's mushaf-mode sessions of 2026-11-17 → 11-21 (archive/campaign-2026-11-21/F-known-issues.md): what went wrong
 // in them, each case as the session's own transcript wrote it, against the mushaf of the place (Warsh). The verdict on
 // each «أعد» was made on the audio (Whisper with word times and the Muaalem phoneme model beside Gemini's transcripts).
-// Also here: what the 11-21 live runs of that audio showed (§7, §8, §17–21), HANDOFF's open bugs (§6, §15), and the
+// Also here: what the 11-21 live runs of that audio showed (§7, §8, §17–22), HANDOFF's open bugs (§6, §15), and the
 // salat word on the page (§12).
 // Build: client/node_modules/.bin/esbuild test/study_1119.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/s1119.mjs
 // Run:   node /tmp/hw/s1119.mjs   (from the repo root; exit 1 on a failure)
@@ -824,6 +824,73 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   p.s.mushafAudio = null;
   await p.tool('play_recitation', { surah: 26, from_ayah: 7, to_ayah: 7 });
   check('…once it has ended: run', !(p.sent.at(-1) ?? '').includes('ما زالت تُتلى'), (p.sent.at(-1) ?? '').slice(0, 120));
+}
+
+// ── 22. Talk in another language is no request to open a place ────────────────────────────────────────────────────
+// The 11-21 live runs of his 11-19 audio with a friend in the room: open_mushaf 27:1 on «So I will go with Prophet
+// Solomon for a while.» (b2 f12, 25 s; he then read on from 27:27) and 27:22 with announced=true on «…and they are
+// address to» (a3 f13, 153 s; the session ended with his place at 27:22). Both transcriptions wrote English.
+{
+  const open = async (said: string, ear: string | null | undefined, args: Record<string, unknown>, opts: { screen?: 'mushaf' | 'talk'; typed?: boolean; again?: boolean; before?: string } = {}) => {
+    const p = page([27, 1], [27, 27, 0], opts.screen ?? 'mushaf');
+    p.s.deps.ear = { feed() {}, warm() {}, rest() {}, close() {}, cut: async () => null };
+    p.s.outCtx = {};
+    if (opts.before) {
+      p.hear(opts.before);
+      p.cut();
+    }
+    p.hear(said);
+    p.cut();
+    if (ear !== undefined) p.s.cuts.at(-1).ear = { heard: ear === null ? null : { text: ear, stretches: 1 } };
+    if (opts.typed) p.s.say('خذني إلى أول سورة النمل');
+    await p.tool('open_mushaf', args);
+    if (opts.again) {
+      p.hear(said);
+      p.cut();
+      p.s.cuts.at(-1).ear = { heard: { text: ear, stretches: 1 } };
+      await p.tool('open_mushaf', args);
+    }
+    const answers = p.sent.filter((x) => x.includes('functionResponses'));
+    return { pos: p.pos(), notOpened: answers.filter((x) => x.includes('لم يُفتح')).length, calls: answers.length, ev: p.events.filter((e) => e.startsWith('open ')).map((e) => e.slice(0, 120)) };
+  };
+  const solomon = 'So I will go with Prophet Solomon for a while.';
+  let r = await open(solomon, 'So I will go with with Prophet Solomon for a while.', { surah: 27, ayah: 1 });
+  check('«So I will go with Prophet Solomon for a while.» → open_mushaf 27:1: not opened, his place stays 27:27', r.pos === '27:27:0' && r.notOpened === 1 && r.ev.length === 1, r);
+  r = await open('among them some people who are not, and they are address to', 'address to', { surah: 27, ayah: 22, announced: true });
+  check('«…and they are address to» → open_mushaf 27:22 announced: not opened', r.pos === '27:27:0' && r.notOpened === 1, r);
+  r = await open('Go to verse 22', 'Go to verse 22.', { surah: 27, ayah: 22, announced: true });
+  check('a request in English that names the place («Go to verse 22»): opened', r.pos === '27:22:0' && r.notOpened === 0, r);
+  r = await open('Ouvre la sourate depuis le début', 'Ouvre la sourate depuis le début.', { surah: 27, ayah: 1, announced: true });
+  check('…in French («la sourate»): opened', r.pos === '27:1:0', r);
+  r = await open('Open An-Naml again please', 'Open An-Naml again, please.', { surah: 27, ayah: 1, announced: true });
+  check('…that names the surah («An-Naml»): opened', r.pos === '27:1:0', r);
+  r = await open('posible bilişim troisième', 'وإني مرسلة إليهم بهدية فناظرة', { surah: 27, ayah: 36 });
+  check('his recitation written in Latin letters, the second ear reading Arabic: opened as before', r.pos === '27:36:0', r);
+  r = await open(solomon, null, { surah: 27, ayah: 1 });
+  check('no second reading of that stretch: opened as before', r.pos === '27:1:0', r);
+  r = await open(solomon, undefined, { surah: 27, ayah: 1 });
+  check('…nor any yet asked for: opened as before', r.pos === '27:1:0', r);
+  r = await open(solomon, solomon, { surah: 27, ayah: 1 }, { before: 'خذني إلى أول سورة النمل' });
+  check('an Arabic request in the seconds before it: opened', r.pos === '27:1:0', r);
+  r = await open(solomon, solomon, { surah: 27, ayah: 1 }, { again: true });
+  check('asked again within half a minute: the second call opens', r.pos === '27:1:0' && r.notOpened === 1 && r.calls === 2, r);
+  r = await open(solomon, solomon, { surah: 27, ayah: 1, announced: true }, { typed: true });
+  check('a request typed or tapped after it: opened', r.pos === '27:1:0', r);
+  r = await open(solomon, solomon, { surah: 27, ayah: 1 }, { screen: 'talk' });
+  check('the conversation screen: as before', r.pos === '27:1:0' && r.notOpened === 0, r);
+  // the teacher's «أتريد الانتقال إلى سورة يونس؟» (§11) answered in another language: his answer, not talk
+  const p = page([27, 1], [27, 27, 0]);
+  p.s.deps.ear = { feed() {}, warm() {}, rest() {}, close() {}, cut: async () => null };
+  p.cut();
+  p.hear('سورة يونس');
+  await p.tool('open_mushaf', { surah: 10, ayah: 1, announced: true });
+  const asked = p.pos();
+  p.say('أتريد الانتقال إلى سورة يونس؟');
+  p.cut();
+  p.hear('Oui.');
+  p.s.cuts.at(-1).ear = { heard: { text: 'Oui.', stretches: 1 } };
+  await p.tool('open_mushaf', { surah: 10, ayah: 1, announced: true });
+  check('«سورة يونس» asked about first, then «Oui.»: opened', asked === '27:27:0' && p.pos() === '10:1:0', { asked, pos: p.pos(), ev: p.events.filter((e) => e.startsWith('open ') || e.includes('repeated')) });
 }
 
 // ── 20. The teacher naming its silence ─────────────────────────────────────────────────────────────────────────────
