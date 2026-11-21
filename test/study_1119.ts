@@ -191,5 +191,24 @@ function reply(said: string, stretch: string, opts: { open: [number, number]; at
   check('«ما يعملون وأهله أجمعين» («فنجيناه» left out): not right', !o.right, o);
 }
 
+// ── 4. The opening letters ────────────────────────────────────────────────────────────────────────────────────────
+// 11-19 21:08, 733 s: al-Naml's «طس» said right, written «طسم ، تلك آيات القرآن وكتاب مبين.» and by the second ear
+// «ط س م تلك آيات القرآن وكتاب مبين»: «أعد» played.
+{
+  let rep = reply('أعِد', 'طسم ، تلك آيات القرآن وكتاب مبين.', { open: [27, 1], at: [27, 1, 0], mode: 'mushaf' });
+  check('27:1 heard as «طسم ، تلك آيات القرآن وكتاب مبين»: not played', !rep.played && rep.muted.startsWith('muted'), rep);
+  const t = tracker([27, 1], [27, 1, 0]);
+  const m = t.mark();
+  t.feed('ط س م تلك آيات القرآن وكتاب مبين ');
+  const o = secondOpinion(t.ayat, diffs, m.at, 'ط س م تلك آيات القرآن وكتاب مبين', t.heardSince(m));
+  check('the second ear on «ط س م تلك آيات القرآن وكتاب مبين» at 27:1: right', o.right, o);
+  rep = reply('أعِد', 'طس تلك آيات الكتاب المبين', { open: [27, 1], at: [27, 1, 0], mode: 'mushaf' });
+  check('«طس تلك آيات الكتاب المبين» (al-Shuʿarāʾ\'s wording, his 743 s): played', rep.played && !rep.muted, rep);
+  rep = reply('أعِد', 'طه تلك آيات القرآن وكتاب مبين', { open: [27, 1], at: [27, 1, 0], mode: 'mushaf' });
+  check('«طه» for «طس» (other letters): played', rep.played && !rep.muted, rep);
+  rep = reply('أعِد', 'ألم تر أنهم في كل واد يهيمون', { open: [26, 220], at: [26, 224, 0], mode: 'mushaf' });
+  check('«ألم تر…» far from any opening letters: followed as itself', !rep.played, rep);
+}
+
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);

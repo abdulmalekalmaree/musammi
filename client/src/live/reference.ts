@@ -236,6 +236,9 @@ export function joinLetters(text: string): string {
   return out.join(' ');
 }
 
+// The surahs' opening letters as normalizeTranscript writes them (the one-letter ones are not matched at all).
+const OPENINGS = new Set(['الم', 'المص', 'الر', 'المر', 'كهيعص', 'طه', 'طسم', 'طس', 'يس', 'حم', 'عسق']);
+
 export function noiseLike(heard: string, own: string): boolean {
   const a = heard, b = own;
   const m = a.length, n = b.length;
@@ -497,6 +500,24 @@ export class PositionTracker {
   /** The words (index into the range's words) last heard in Hafs's form at a robust farsh: his line marks their
    *  differing letters (wordAt). Read again in this riwaya's form, the mark goes. */
   private hafsAt = new Set<number>();
+
+  /** The opening letters at his place, as the mushaf has them, when the transcript wrote the letters of another opening
+   *  that begins like it or that it begins («طسم» for «طس», «الم» for «المص»). The transcription cannot tell them apart:
+   *  al-Naml's «طس» said right (2026-11-19 21:08, 733 s; Whisper «طاسين», Muaalem «طَااسِۦۦۦۦن», no mim) was written «طسم»
+   *  by the live transcript and «ط س م» by the second ear, and «أعد» played; he then tried al-Shuʿarāʾ's wording. Only
+   *  where the mushaf has opening letters within two words of his place. */
+  private openingLetters(text: string): string {
+    let own = '';
+    for (let k = Math.max(0, this.ptr - 2); k <= this.ptr + 2 && k < this.words.length && !own; k++) {
+      const W = this.words[k];
+      if (OPENINGS.has(W.w) && (k === 0 || this.words[k - 1].idx !== W.idx || OPENINGS.has(this.words[k - 1].w))) own = W.w;
+    }
+    if (!own) return text;
+    return text
+      .split(' ')
+      .map((w) => (w !== own && OPENINGS.has(w) && (w.startsWith(own) || own.startsWith(w)) ? own : w))
+      .join(' ');
+  }
 
   /** The range's words that hold the vocative «يا» joined to them (VOCATIVE), in every form a transcript may write once
    *  its «يا» and the word after it are put together (joinVocative). */
@@ -786,7 +807,7 @@ export class PositionTracker {
     const held = this.vocative.size ? this.pending.slice(0, lastSpace).match(/(^|\s)[وف]?يا\s*$/) : null;
     if (held) lastSpace = held.index! + held[1].length - 1;
     if (lastSpace < 0) return false;
-    const done = this.joinVocative(joinLetters(normalizeTranscript(this.numbersAsWords(this.pending.slice(0, lastSpace)))));
+    const done = this.openingLetters(this.joinVocative(joinLetters(normalizeTranscript(this.numbersAsWords(this.pending.slice(0, lastSpace))))));
     this.pending = this.pending.slice(lastSpace + 1);
     const before = this.ptr;
     const heard = done.split(' ').filter((w) => w.length >= 2);
