@@ -120,6 +120,20 @@ export function languageOf(asked: string): string | null {
   return null;
 }
 
+/**
+ * «ترجمة مسموعة» in the ayah menu: the language to play. The translation he chose in the sheet (a QuranEnc key, its
+ * language), else the first of the phone's languages that has a recording; neither → null (the sheet's picker opens,
+ * and he is told why). A chosen language with no recording stays his choice: the caller says there is none (review S6).
+ */
+export function menuLanguage(m: TrManifest, chosenKey: string | null, device: readonly string[]): string | null {
+  if (chosenKey) return languageOf(chosenKey.split('_')[0]) ?? chosenKey.split('_')[0];
+  for (const d of device) {
+    const code = languageOf(String(d).split('-')[0]);
+    if (code && m.sources.some((x) => x.lang === code)) return code;
+  }
+  return null;
+}
+
 /** The recording to play: the language's default (its first source), or the reader/translation named («Hamidullah»,
  *  «رشيد معاش», «kuliev 2», a source id). */
 export function sourceFor(m: TrManifest, asked: string, reader = ''): TrSource | null {
@@ -397,14 +411,25 @@ export async function playTranslationAudio(o: {
     return { error: 'تعذّر تحميل قائمة الترجمات المسموعة' };
   }
   const src = sourceFor(man, o.lang, o.reader);
-  if (!src) return { error: `لا تسجيل لترجمة بهذه اللغة. المسجَّل: ${translationLanguagesText()}` };
-  const m: MushafLike = o.mushaf ?? { key: o.riwaya, quran: await fetch(`${base}/riwayat/${o.riwaya}/quran.json`).then((r) => r.json()) };
+  if (!src) return { error: `لا تسجيل بشري لترجمة المعاني بهذه اللغة (${o.lang}). المسجَّل: ${translationLanguagesText()}.` };
+  let m: MushafLike;
+  try {
+    // (the app holds the mushaf already and passes it: this fetch is the fallback, 2.6 MB)
+    m = o.mushaf ?? { key: o.riwaya, quran: await fetch(`${base}/riwayat/${o.riwaya}/quran.json`).then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))) };
+  } catch {
+    return { error: 'تعذّر تحميل نص المصحف. تحقّق من الاتصال.' };
+  }
   const first = m.quran.find((x) => x.id === o.ayahId);
   if (!first) return { error: 'لا توجد هذه الآية' };
   const last = m.quran.find((x) => x.id === (o.toAyahId ?? o.ayahId));
   const to = last && last.s === first.s && last.a >= first.a ? last.a : first.a;
   const ayat = m.quran.filter((x) => x.s === first.s && x.a >= first.a && x.a <= to);
-  const { clips } = await buildPlaylist({ mushaf: m, ayat, src, withArabic: !!o.withArabic, reciter: o.reciter, base });
+  let clips: Clip[];
+  try {
+    clips = (await buildPlaylist({ mushaf: m, ayat, src, withArabic: !!o.withArabic, reciter: o.reciter, base })).clips;
+  } catch {
+    return { error: 'تعذّر تحميل جدول الآيات بعدّ حفص. تحقّق من الاتصال.' };
+  }
   if (!clips.length) return { error: 'لا شيء يُشغَّل' };
   if (o.play) {
     o.play(clips);

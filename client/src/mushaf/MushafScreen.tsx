@@ -55,7 +55,10 @@ export interface PageControls {
   startFrom?: CompactAyah;
   // «الترجمة» and «الترجمة المسموعة» of an ayah: the menu shows each entry once its handler is given
   onTranslate?: (ayahId: number) => void;
-  onTranslationAudio?: (ayahId: number) => void;
+  /** resolves to '' when it plays, else why not (shown) */
+  onTranslationAudio?: (ayahId: number) => Promise<string>;
+  /** something the page should say for a moment (a playlist that failed after it started) */
+  notice?: { id: number; text: string } | null;
 }
 
 interface Props {
@@ -143,6 +146,9 @@ export const MushafScreen: React.FC<Props> = (p) => {
     return () => clearTimeout(t);
   }, [toast]);
   const tell = useCallback((text: string) => setToast({ id: Date.now(), text }), []);
+  useEffect(() => {
+    if (controls.notice) tell(controls.notice.text);
+  }, [controls.notice]);
 
   // the page's own keeping
   useEffect(() => store.set(BOOKMARKS_KEY, bookmarks.length ? JSON.stringify(bookmarks) : null), [bookmarks]);
@@ -387,7 +393,7 @@ export const MushafScreen: React.FC<Props> = (p) => {
           surahName={surahName}
           onGo={goAyah}
           onTranslate={controls.onTranslate && (() => controls.onTranslate!(menuAyah.id))}
-          onTranslationAudio={controls.onTranslationAudio && (() => controls.onTranslationAudio!(menuAyah.id))}
+          onTranslationAudio={controls.onTranslationAudio && (() => void controls.onTranslationAudio!(menuAyah.id).then((why) => why && tell(why), () => tell('تعذّر تشغيل الترجمة المسموعة.')))}
           praying={p.praying}
         />
       )}

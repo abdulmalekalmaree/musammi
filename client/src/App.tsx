@@ -13,13 +13,12 @@ import { isRedo, rewritten, withoutMistake } from './utils/writing';
 import { deviceLine, envLine, unsupported, worthSaving } from './utils/device';
 import { MushafScreen, type PageControls } from './mushaf/MushafScreen';
 import { Commands } from './mushaf/Commands';
-import { IdleAudio } from './mushaf/idleAudio';
+import { IdleAudio, menuTranslationAudio } from './mushaf/idleAudio';
 import { BUILD, reloadIfStale } from './update';
 import { firstAyahOn, loadLayout, pageIndex, pageWords, wordKey, type MushafLayout } from './mushaf/layout';
 import type { HafsMark, MushafMarks } from './mushaf/MushafView';
 import type { CompactAyah } from './services/quranData';
 import { TranslationLine, TranslationRoot, closeTranslation, followForTranslation, openTranslation, trState } from './translations';
-import { playTranslationAudio } from './live/translationAudio'; // T: translations (see its index.ts)
 
 // m: the stretch as printed in the mushaf (read right): shown instead of the transcript, which is still saved
 // gone: taken off the screen, still saved
@@ -255,6 +254,7 @@ export const App: React.FC = () => {
   const [earOn, setEarOn] = useState(() => store.get(EAR_KEY) !== 'off');
   const [startFrom, setStartFrom] = useState<{ ayah: CompactAyah; page: number } | null>(null);
   const idle = useRef<IdleAudio | null>(null); // what the page plays with no session: a recitation, a recorded translation
+  const [notice, setNotice] = useState<{ id: number; text: string } | null>(null); // a word for the page's toast
   const [showSay, setShowSay] = useState(false); // «ماذا أستطيع أن أقول؟» on the conversation screen
   const freshTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [playWord, setPlayWord] = useState<string | null>(null);
@@ -668,6 +668,7 @@ export const App: React.FC = () => {
   /** The page's player with no session (mushaf/idleAudio.ts): its label is the screen's «playing», the orb stops it. */
   function idleAudio(): IdleAudio {
     return (idle.current ??= new IdleAudio({
+      onError: (text) => setNotice({ id: Date.now(), text }), // a playlist whose every clip failed: said on the page
       onLabel: onMushafAudio,
       onShow: (id) => onShow(id, true),
       onWord: (w) => {
@@ -717,18 +718,22 @@ export const App: React.FC = () => {
     onTranslate: (id) => openTranslation(id),
     // «الترجمة المسموعة»: the recording in the language of the translation he chose (else the device's); no recording
     // in that language, or none chosen: the written translation opens, where he picks one
+    // (mushaf/idleAudio.ts: the language, the mushaf in hand, the session's playback or the page's; why it does not
+    // play goes to the page's toast, review S6)
     onTranslationAudio: async (id) => {
-      const lang = (trState().lang ?? '').split('_')[0] || navigator.language.slice(0, 2);
-      const s = session.current;
-      if (!s) {
-        // with no session the page plays it, seen and stopped as «استمع» is (review M2)
-        if (await idleAudio().translation({ riwaya: 'warsh', ayahId: id, lang })) openTranslation(id);
-        return;
-      }
-      stopPlaying();
-      const r = await playTranslationAudio({ riwaya: 'warsh', ayahId: id, lang, withArabic: false, play: (clips) => s.playClips(clips) });
-      if ('error' in r) return openTranslation(id);
+      if (session.current) stopPlaying();
+      return menuTranslationAudio({
+        ayahId: id,
+        riwaya: 'warsh',
+        chosenKey: trState().lang,
+        device: navigator.languages?.length ? navigator.languages : [navigator.language],
+        mushaf: await loadRiwaya('warsh'),
+        idle: idleAudio(),
+        session: session.current,
+        openSheet: (x) => openTranslation(x),
+      });
     },
+    notice,
   };
 
   /** The screen: the mushaf page or the conversation (set_option screen, or the buttons). The session is told: its

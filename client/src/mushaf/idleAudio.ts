@@ -5,7 +5,7 @@
 // mic must not send a recording to the teacher), the switch to the conversation, the page's unmount (review M2,
 // 2026-11-21: the translation played unseen, could not be stopped, and ran on into a session and over al-Kushi).
 import { PagePlayer, type PlayerEvents, type PlayerMushaf } from './player';
-import { playTranslationAudio, type StopHandle } from '../live/translationAudio';
+import { loadTranslationAudio, menuLanguage, playTranslationAudio, type Clip, type StopHandle, type TrManifest } from '../live/translationAudio';
 import type { Ayah } from '../live/reference';
 import type { RiwayaKey } from '../live/riwayat';
 
@@ -25,6 +25,47 @@ export interface TranslationAsk {
   mushaf?: { key: RiwayaKey; quran: Ayah[]; toHafs?: Record<string, number>; diffs?: Record<string, unknown> };
   base?: string;
   make?: () => HTMLAudioElement;
+}
+
+/**
+ * The ayah menu's «ترجمة مسموعة», with a session or without: the language (menuLanguage), the mushaf the app holds,
+ * the session's own playback when one runs (playClips: the echo guard, «حسبك»), else the page's. Resolves to '' when
+ * it plays, else why not, for the screen: never a silent fallback (review S6). openSheet: no language chosen and the
+ * phone's has no recording, so the written sheet opens on its picker.
+ */
+export async function menuTranslationAudio(o: {
+  ayahId: number;
+  riwaya: RiwayaKey;
+  chosenKey: string | null;
+  device: readonly string[];
+  mushaf: NonNullable<TranslationAsk['mushaf']>;
+  idle: IdleAudio;
+  session?: { playClips: (clips: Clip[]) => boolean } | null;
+  openSheet: (ayahId: number) => void;
+  base?: string;
+}): Promise<string> {
+  let man: TrManifest;
+  try {
+    man = await loadTranslationAudio(o.base);
+  } catch {
+    return 'تعذّر تحميل قائمة الترجمات المسموعة. تحقّق من الاتصال.';
+  }
+  const lang = menuLanguage(man, o.chosenKey, o.device);
+  if (!lang) {
+    o.openSheet(o.ayahId);
+    return 'اختر لغة الترجمة أولاً، ثم اضغط «ترجمة مسموعة» من جديد.';
+  }
+  const ask = { riwaya: o.riwaya, ayahId: o.ayahId, lang, mushaf: o.mushaf, base: o.base };
+  const s = o.session;
+  if (!s) return o.idle.translation(ask);
+  let played = true;
+  try {
+    const r = await playTranslationAudio({ ...ask, withArabic: false, play: (clips) => void (played = s.playClips(clips)) });
+    if ('error' in r) return r.error;
+  } catch {
+    return 'تعذّر تشغيل الترجمة المسموعة. تحقّق من الاتصال.';
+  }
+  return played ? '' : 'لا تُشغَّل الترجمة الآن.';
 }
 
 export class IdleAudio {

@@ -396,5 +396,56 @@ const html = (el: React.ReactElement) => renderToStaticMarkup(el);
   check('S5 the page\'s arrow keys stand still while the translation sheet is open (its root class is in the page\'s list)', used && rootClass.split(' ').some((c) => held.includes('.' + c)), { rootClass, held });
 }
 
+// ── S6. «ترجمة مسموعة»: no silent failure, the mushaf in hand ──
+{
+  const ia: any = await import('../client/src/mushaf/idleAudio.ts');
+  const ok = typeof ia.menuTranslationAudio === 'function';
+  check('S6 the menu\'s «ترجمة مسموعة» has one entry that says why it does not play', ok);
+  if (ok) {
+    const opened: number[] = [];
+    const idle = new ia.IdleAudio({ onLabel() {}, onShow() {}, onWord() {} });
+    const base = { ayahId: idOf(67, 1), riwaya: 'warsh' as const, mushaf, idle, openSheet: (x: number) => opened.push(x) };
+    fetched = [];
+    const w1 = await ia.menuTranslationAudio({ ...base, chosenKey: 'french_hameedullah', device: ['ar-MA'] });
+    check('S6 the chosen translation\'s language plays, with the mushaf passed in: quran.json (2.6 MB) is not fetched', w1 === '' && idle.playing && !fetched.some((u) => u.includes('quran.json')), { w1, fetched });
+    idle.stop();
+    const w2 = await ia.menuTranslationAudio({ ...base, chosenKey: 'indonesian_affairs', device: ['fr-FR'] });
+    check('S6 a chosen language with no recording (Indonesian): a short reason, no sheet opened in its place', /لا تسجيل/.test(w2) && !opened.length && !idle.playing, w2);
+    const w3 = await ia.menuTranslationAudio({ ...base, chosenKey: null, device: ['ar-MA', 'ar'] });
+    check('S6 nothing chosen, an Arabic phone: the picker opens and he is told to choose', /اختر لغة/.test(w3) && opened[0] === idOf(67, 1), w3);
+    const w4 = await ia.menuTranslationAudio({ ...base, chosenKey: null, device: ['de-DE', 'en'] });
+    check('S6 nothing chosen: the phone\'s first language with a recording (German)', w4 === '' && idle.playing && els[els.length - 1].srcs[0]?.includes('archive.org'), els[els.length - 1].srcs);
+    idle.stop();
+    // offline: the manifest does not load
+    setTranslationAudio(null);
+    const f0 = g.fetch;
+    g.fetch = async () => { throw new TypeError('Failed to fetch'); };
+    let w5 = '';
+    let threw = false;
+    try { w5 = await ia.menuTranslationAudio({ ...base, chosenKey: 'english_saheeh', device: [] }); } catch { threw = true; }
+    g.fetch = f0;
+    setTranslationAudio(man);
+    check('S6 offline: no rejection, a reason for the screen', !threw && /تعذّر تحميل/.test(w5), w5);
+    // in a session: its playback (playClips), its refusal said
+    const S = newSession();
+    const w6 = await ia.menuTranslationAudio({ ...base, chosenKey: 'english_saheeh', device: [], session: S });
+    const inSession = !!S.mushafAudio;
+    S.stopMushaf();
+    S.praying = true;
+    const w7 = await ia.menuTranslationAudio({ ...base, chosenKey: 'english_saheeh', device: [], session: S });
+    S.praying = false;
+    clearTimeout(S.idleTimer);
+    check('S6 in a session it plays through the session; refused there, it says so', w6 === '' && inSession && w7 !== '' && !S.mushafAudio, { w6, w7 });
+  }
+  // a playlist whose every clip fails, with no session: the page is told
+  const errs: string[] = [];
+  const idle2 = new ia.IdleAudio({ onLabel() {}, onShow() {}, onWord() {}, onError: (t: string) => errs.push(t) });
+  FakeAudio.fail = 'cdn.islamic.network';
+  await idle2.translation({ riwaya: 'warsh', ayahId: idOf(67, 1), toAyahId: idOf(67, 3), lang: 'fr', mushaf });
+  await sleep(1500);
+  FakeAudio.fail = '';
+  check('S6 (N3) every clip failed: the page says so (onError), nothing plays', errs.length === 1 && !idle2.playing, errs);
+}
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);
