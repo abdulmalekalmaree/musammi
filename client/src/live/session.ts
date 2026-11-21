@@ -3145,7 +3145,8 @@ export class RecitationSession {
       this.ev.onEvent(`asks ${ask.tool}: «${said.slice(0, 40)}»`);
     }
     // how many ayat a surah has: the one he names, else the one he is in
-    if (!ask && AYAH_COUNT_ASK.test(said) && !(this.dataAsk?.tool === 'ayah_count' && Date.now() - this.dataAsk.at < DATA_ASK_MS)) {
+    // (not «كم آية قرأتُ / حفظتُ / بقي من سورة البقرة؟»: that count is his own, not the surah's)
+    if (!ask && AYAH_COUNT_ASK.test(said) && !/(^| )(قرات|قراتها|قرانا|حفظت|حفظنا|راجعت|تلوت|اخطات|بقي|بقيت|باقي|الباقيه|اقرا|ساقرا|احفظ|ساحفظ|نقرا)( |$)/.test(said) && !(this.dataAsk?.tool === 'ayah_count' && Date.now() - this.dataAsk.at < DATA_ASK_MS)) {
       const s = this.surahNamed(said) ?? (/(^| )(هذه|هاته|هاذي|هاد) السوره( |$)|(^| )(فيها|اياتها)( |$)/.test(said) ? this.current?.s : undefined);
       if (s) {
         this.dataAsk = { tool: 'ayah_count', at: Date.now(), called: false, s };
