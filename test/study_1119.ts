@@ -7,6 +7,8 @@ import { readFileSync } from 'node:fs';
 import { RecitationSession } from '../client/src/live/session';
 import { secondOpinion } from '../client/src/live/ear';
 import { PositionTracker, rangeFrom, spokenForm } from '../client/src/live/reference';
+import { systemInstruction } from '../client/src/live/prompt';
+import { riwayaOf } from '../client/src/live/riwayat';
 import { normalizeTranscript as n } from '../client/src/utils/arabic';
 (globalThis as any).WebSocket = { OPEN: 1 };
 const R = 'client/public/riwayat/';
@@ -490,6 +492,52 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   c.hear('سورة يونس');
   await c.tool('open_mushaf', { surah: 10, ayah: 1, announced: true });
   check('the conversation screen: «سورة يونس» opens at once, as before (and tells the page nothing)', c.pos() === '10:1:0' && !c.places.includes('10:1'), { pos: c.pos(), places: c.places, ev: c.events, sent: c.sent.map((x) => x.slice(0, 200)) });
+}
+
+// ── 12. Salat on the mushaf page: «سبحان الله», as on the conversation screen (owner 11-21, M1 question 3) ────────
+{
+  const salat = (screen: 'mushaf' | 'talk', said: string, stretch: string) => {
+    const p = page([27, 32], [27, 37, 0], screen);
+    const word: string[] = [];
+    p.s.praying = true;
+    p.s.sayWord = (w: string) => (word.push(w), true); // the recorded word, as when it is loaded
+    p.cut();
+    p.hear(stretch);
+    p.say(said);
+    return { word: word.join(), teacher: p.teacher.join(' | '), muted: p.events.filter((e) => e.startsWith('muted')).join(' | ') };
+  };
+  const wrong = 'فلما جاء سليمان قال أتمدونن بمال فما آتاني الله شر مما آتاكم';
+  let r = salat('mushaf', 'أعِد', wrong);
+  check('the page, in salat, the teacher says «أعِد» (a context opened before the change): «سبحان الله» is played and written', r.word === 'subhan' && r.teacher === 'سبحان الله', r);
+  r = salat('mushaf', 'سبحان الله', wrong);
+  check('…it says «سبحان الله»: played', r.word === 'subhan' && r.teacher === 'سبحان الله', r);
+  r = salat('mushaf', 'الله خير مما آتاكم', wrong);
+  check('…it says the mushaf\'s words (a fath): not played, on the page there is none', r.word === '' && r.teacher === '' && r.muted.startsWith('muted (not a fath)'), r);
+  r = salat('mushaf', 'أعِد', 'فلما جاء سليمان قال أتمدونن بمال فما آتاني الله');
+  check('…«أعِد» on a stretch read right up to a breath: not played, as before', r.word === '' && r.muted.startsWith('muted (breath)'), r);
+  r = salat('talk', 'سبحان الله', wrong);
+  check('the conversation screen, in salat: «سبحان الله» as before', r.word === 'subhan' && r.teacher === 'سبحان الله', r);
+  r = salat('talk', 'أعِد', wrong);
+  check('…and a «أعِد» said there is played as it was', r.word === 'aad' && r.teacher === 'أعِد', r);
+  const out = page([27, 32], [27, 37, 0]);
+  const said: string[] = [];
+  out.s.sayWord = (w: string) => (said.push(w), true);
+  out.cut();
+  out.hear(wrong);
+  out.say('أعِد');
+  check('the page, out of salat: «أعِد»', said.join() === 'aad' && out.teacher.join() === 'أعِد', { said, teacher: out.teacher });
+  // the prompts: the page's salat section names «سبحان الله» alone, the conversation's is word for word what it was
+  const sec = (mode?: 'mushaf') => systemInstruction(riwayaOf('warsh'), mode).split('## في الصلاة')[1].split('\n## ')[0];
+  const [pageSalat, talkSalat] = [sec('mushaf'), sec()];
+  check('the page\'s prompt in salat: «سبحان الله» on a mistake, no fath, no «أعِد»',
+    pageSalat.includes('عند الخطأ: «سبحان الله» همساً') && pageSalat.includes('لا تقل في الصلاة شيئاً غير «سبحان الله».') && pageSalat.includes('لا فتح في الصلاة أبداً') && !pageSalat.includes('غير «أعِد»') && !pageSalat.includes('عند الاستطعام'),
+    pageSalat.slice(0, 700));
+  check('the conversation\'s prompt in salat: unchanged («سبحان الله», the fath at istitʿam)', talkSalat.includes('عند الخطأ: «سبحان الله» همساً') && talkSalat.includes('الفتح عند الاستطعام') && talkSalat.includes('لا تقل في الصلاة شيئاً غير «سبحان الله»، وكلمات فتح لم يجد التطبيق تسجيله.'), talkSalat.slice(0, 300));
+  const about = systemInstruction(riwayaOf('warsh'), 'mushaf').split('## عن التطبيق')[1];
+  check('«عن التطبيق» on the page says so', /الصلاة: «الله أكبر» يبدأ وضع الصلاة \(تُظلم الشاشة، ولا تقول إلا «سبحان الله» على الخطأ[^)]*ولا فتح\)/.test(about), about.match(/- الصلاة:[^\n]*/)?.[0]);
+  const note = page([27, 32], [27, 37, 0], 'talk');
+  note.s.setMode('mushaf', 'button');
+  check('the note when the screen switches to the page mid-session says so', note.sent.some((x) => x.includes('في الصلاة لا تقل غير «سبحان الله» على الخطأ')) && !note.sent.some((x) => x.includes('غير «أعِد»')), note.sent.map((x) => x.slice(0, 60)));
 }
 
 console.log(fails ? `${fails} failing` : 'all ok');

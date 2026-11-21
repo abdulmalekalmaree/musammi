@@ -27,7 +27,7 @@
 - **قلّب إلى صفحة** فأنت تقرأ منها. **واقرأ من موضع آخر قاصداً** فتنتقل الصفحة إليه، وتنقلب وحدها حين تتمّ آخر سطر فيها.
 - **«أسمعني…»** يتلو العيون الكوشي، فتنتقل الصفحة إلى موضعه ظاهرةً، وتُعلَّم الكلمة التي يتلوها، ثم تعود الكتابة كما كانت.
 - **الترجمة المسموعة**: «أسمعني ترجمة الآية بالفرنسية»، «اقرأ لي معاني سورة الملك بالإنجليزية»: تسجيلٌ بشري لترجمة معاني منشورة، آيةً آية، فتنتقل الصفحة إلى الآية المترجمة ظاهرةً؛ و«مع التلاوة» تُسمعك كل آية بصوت القارئ ثم ترجمتها. اثنتان وعشرون لغة، والإسبانية والسواحيلية سوراً كاملة. يوقفها اللمس أو «حسبك»، وليست في الصلاة.
-- **الصلاة** كما في المُسَمِّع: كبّر واقرأ، تُظلم الشاشة، ولا يقول شيخك إلا «أعِد».
+- **الصلاة** كما في المُسَمِّع: كبّر واقرأ، تُظلم الشاشة، ولا يقول شيخك إلا «سبحان الله» على الخطأ، ولا فتح.
 - **«اختبرني»**، و**«حفّظني سورة الملك»** (التلقين: تنتقل الصفحة إلى الخطوة ظاهرةً ما دام القارئ يتلوها)، و«اقرأ لي الآية التي تشبهها في سورة طه»، والقارئ بالاسم وعدد المرات، و«شغّل ما قلت»، و«راجع الجلسة»، والجلسات السابقة، و«حسبك»، والمكتبة (البدور الزاهرة، النشر، الإتقان) كما هي. **لا تفسير** في هذا الوضع، ولا رواية غير ورش.
 - **الحرف الذي تقرؤه بقراءة حفص** يُكتب في الصفحة بلون حفص الأخضر، كما في شاشة الكلام، وتمحوه إعادتُك الكلمة على ورش.
 - **«المحادثة»** في قائمة «المزيد»: الجلسة مكتوبةً كما في شاشة الكلام (ما قرأتَه، والكلمة التي لم يتابعها التطبيق باهتة، وكلام شيخك كله)، وموضعك. ويبقى كلام الشيخ فوق الصفحة أطول إذا طال، ولمسُه يفتح المحادثة. وفي القائمة أيضاً «إنهاء الجلسة».
@@ -51,7 +51,7 @@ detection, exams, recordings and the stop word «حسبك». What differs:
 | Screen | the conversation: what you recited (as printed, when right) and the teacher's replies | the mushaf page; the teacher's last remark floats over it for 7 s (up to 25 s when long; a tap opens it), and the menu's «المحادثة» shows the whole session as the conversation writes it |
 | Riwayat | eight | Warsh only |
 | Fath | on «افتح» (in the reciter's recorded voice); in prayer also after 3.5 s of silence mid-ayah and on istiṭʿām | **never**; on «افتح» the teacher whispers «أظهِر الصفحة» |
-| In prayer | «سبحان الله» on a mistake, and the fath | «أعِد» only (any other reply is muted by the app, not only by the prompt) |
+| In prayer | «سبحان الله» on a mistake, and the fath | «سبحان الله» on a mistake, **no fath** (any other reply is muted by the app, not only by the prompt; a «أعِد» the teacher says there is played as the recorded «سبحان الله») |
 | Tafsir | Ibn Juzay, and the owner's Shamela tafsirs | none (the tool is not declared) |
 | «أرني الآية» | a card with the ayah | the page of that ayah, shown |
 | A recording | plays | plays, turns to its page, shows it, follows al-Kushi word by word |
@@ -153,7 +153,7 @@ the token the browser mints with the reciter's own key.
 The mode is app state (`mushafMode` in [`App.tsx`](../client/src/App.tsx)), set from the path at load and switched by
 `set_option screen` (the teacher's tool, on «افتح المصحف» / «ارجع إلى الكلام») or the two buttons. The session keeps
 running: `RecitationSession.setMode()` changes `deps.mode`, so the session's own rules hold at once (no fath clip,
-in salat nothing but «أعِد» on the page), tells the teacher in a note what holds from now on, and makes the handover
+in salat nothing but «سبحان الله» on the page), tells the teacher in a note what holds from now on, and makes the handover
 due at the next quiet moment (the connection counts as 450 s old). That handover opens a new context with the mode's
 prompt and tools, told where the reciter is with the mushaf text: a resumed session keeps the prompt and tools it was
 opened with and ignores the new token's (probe 2026-11-10, archive/campaign-2026-11-10/N4-skills-data.md). The page's state (the words written, where «أعِد» fell) is kept by the
