@@ -505,6 +505,7 @@ export class RecitationSession {
   private judgedTo: ReturnType<PositionTracker['mark']> | null = null; // the tracker when the model's last «أعد» ended
   private expected: { k: number; of: Ayah[] } | null = null; // the word a played «أعد» sent him back to (onExpected), until read
   private noteTurnUntil = 0; // a data note was just sent: the mic's turn stays closed until its answer ends, or until then
+  private noteTimer: ReturnType<typeof setTimeout> | undefined; // …and the reopen that waits for it
   // the last cuts: the tracker at each (the stretch's words come back after it), when it fell, when its stretch began
   // and what came back of it (for the why-answer); of: the range the mark was taken in
   // ear: what the second ear heard when the stretch ended (undefined: not in yet; null: it cannot tell)
@@ -898,6 +899,7 @@ export class RecitationSession {
     this.ready = false;
     clearTimeout(this.idleTimer);
     clearTimeout(this.hardTimer);
+    clearTimeout(this.noteTimer);
     this.napEnd?.(); // a reconnect waiting for its next try: it sees `stopped` and leaves
     if (this.ws) {
       this.ws.onclose = null;
@@ -2118,7 +2120,14 @@ export class RecitationSession {
 
   private reopen() {
     if (!this.closing || !this.ready || this.toolPending || this.switching || this.fathClip) return;
-    if (Date.now() < this.noteTurnUntil) return; // a data note is being answered: its turn first (see noteTurnUntil)
+    // a data note is being answered: its turn first. This reopen comes back by itself when the wait is over, whoever
+    // asked for it (the timers that call it are cleared by other paths: a turn left closed would hold his voice for good)
+    const noteWait = this.noteTurnUntil - Date.now();
+    if (noteWait > 0) {
+      clearTimeout(this.noteTimer);
+      this.noteTimer = setTimeout(() => this.reopen(), noteWait + 20);
+      return;
+    }
     if (this.handoverDue()) {
       clearTimeout(this.idleTimer);
       clearTimeout(this.hardTimer);
@@ -2554,10 +2563,7 @@ export class RecitationSession {
         this.noteTurnUntil = Date.now() + NOTE_TURN_MS;
         clearTimeout(this.idleTimer);
         clearTimeout(this.hardTimer);
-        this.hardTimer = setTimeout(() => {
-          this.noteTurnUntil = 0;
-          this.reopen();
-        }, NOTE_TURN_MS);
+        this.reopen(); // (it waits, and comes back by itself)
         return;
       }
       if (said) this.noteTurnUntil = 0; // (the note's answer, played or not: the turn opens as after any reply)

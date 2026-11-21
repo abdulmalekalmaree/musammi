@@ -274,6 +274,17 @@ const g = globalThis as any;
   await p.sender.send(at, at + 110_000, save(110), 'OWNER'); // the app came back: the next minute's save
   check('…one that never left, then a later save of the same session taken by the server: the copy goes', keptAt50 === 1 && p.unsent().length === 0, { keptAt50, unsent: p.unsent().length });
 
+  // a phone whose store is full: it refuses the whole session silently (the app's store swallows the error), and takes it with its last events
+  {
+    const mem = new Map<string, string>();
+    const full = { get: (k: string) => mem.get(k) ?? null, set: (k: string, v: string | null) => void (v === null ? mem.delete(k) : v.length > 100_000 ? undefined : mem.set(k, v)) };
+    const long = JSON.stringify({ at, end: at + 900_000, lines: [], events: Array.from({ length: 6000 }, (_, i) => `${i}s cut lvl=0.00${i % 10}`) });
+    const s = new SessionSender({ fetch: () => new Promise<never>(() => {}), store: full, gzip: async (json) => ({ body: new Blob([json]), type: 'application/json' }) });
+    void s.send(at, at + 900_000, long, 'OWNER', { last: true });
+    const copy = JSON.parse(mem.get(UNSENT_KEY) ?? '[]')[0];
+    check('a full store: the last save is kept with its last 3000 events', !!copy && JSON.parse(copy.json).events.length === 3000 && JSON.parse(copy.json).events.at(-1) === '5999s cut lvl=0.009', copy ? JSON.parse(copy.json).events.length : 'nothing kept');
+  }
+
   // against the Worker itself: the save of 60 s is there, the last one arrives late (the next launch), an older one after it changes nothing
   const kv = new Map<string, { value: string; metadata: any }>();
   let puts = 0;

@@ -63,15 +63,16 @@ export class SessionSender {
    *  events only; one that still refuses keeps nothing (the request itself goes on). */
   private keep(at: number, end: number, json: string) {
     const others = this.unsent().filter((x) => x.at !== at).slice(-(UNSENT_MAX - 1));
+    const kept = () => this.unsent().some((x) => x.at === at && x.end === end);
     try {
       this.setUnsent([...others, { at, end, json }]);
-    } catch {
-      try {
-        const o = JSON.parse(json);
-        if (Array.isArray(o.events)) o.events = o.events.slice(-KEPT_EVENTS);
-        this.setUnsent([{ at, end, json: JSON.stringify(o) }]);
-      } catch {}
-    }
+    } catch {}
+    if (kept()) return; // (read back: the app's store swallows a write the phone refuses)
+    try {
+      const o = JSON.parse(json);
+      if (Array.isArray(o.events)) o.events = o.events.slice(-KEPT_EVENTS);
+      this.setUnsent([{ at, end, json: JSON.stringify(o) }]);
+    } catch {}
   }
 
   /** The server has this session up to `end`: a copy kept of it up to there is no longer needed. */
