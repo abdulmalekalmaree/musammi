@@ -539,5 +539,12 @@ const html = (el: React.ReactElement) => renderToStaticMarkup(el);
   check('N3 …not when it played', !events.includes('translation: no clip could be played'));
 }
 
+// ── N4. language names: Turkmen is not Turkish; a Filipino phone finds its recording ──
+{
+  const { languageOf, menuLanguage } = await import('../client/src/live/translationAudio.ts');
+  check('N4 «التركمانية» / Turkmen → none (not Turkish); «التركية» / Türkçe → Turkish', languageOf('التركمانية') === null && languageOf('Turkmen') === null && languageOf('التركية') === 'tr' && languageOf('Türkçe') === 'tr', [languageOf('التركمانية'), languageOf('Turkmen')]);
+  check('N4 a Filipino phone (fil-PH): the Tagalog recording', languageOf('fil') === 'tl' && menuLanguage(man, null, ['fil-PH']) === 'tl', menuLanguage(man, null, ['fil-PH']));
+}
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);

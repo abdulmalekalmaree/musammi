@@ -110,13 +110,19 @@ const STEMS: Record<string, string[]> = {
   so: ['somali', 'صومال'],
 };
 const ARABIC = /^(ar|arabic|arabe|عرب|العربيه|بالعربيه)$/;
+// names a stem would take for another language (review N4): Turkmen is not Turkish
+const NOT_STEMS: Record<string, string[]> = { tr: ['turkmen', 'تركمان'] };
+// codes of three letters a phone may give (navigator.language «fil-PH»)
+const CODES: Record<string, string> = { fil: 'tl', tgl: 'tl', fas: 'fa', per: 'fa', urd: 'ur', zho: 'zh', chi: 'zh' };
 
 /** The ISO code of the language asked («بالفرنسية», «French», «fr», «الانجليزية»); null: none we know of. */
 export function languageOf(asked: string): string | null {
   const t = bare(asked ?? '');
   if (!t) return null;
   if (STEMS[t]) return t;
-  for (const [code, stems] of Object.entries(STEMS)) if (stems.some((x) => t.includes(bare(x)))) return code;
+  if (CODES[t]) return CODES[t];
+  for (const [code, stems] of Object.entries(STEMS))
+    if (stems.some((x) => t.includes(bare(x))) && !(NOT_STEMS[code] ?? []).some((x) => t.includes(bare(x)))) return code;
   return null;
 }
 
