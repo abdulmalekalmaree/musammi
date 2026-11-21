@@ -565,5 +565,23 @@ const html = (el: React.ReactElement) => renderToStaticMarkup(el);
     /resetRecited\(\)/.test(sw) && /follow\(\{ id: ayahId, k: 0 \}, true\)/.test(app) && /function follow\(at: WordAt, notHis = playingNow\.current\)/.test(app) && /playingNow\.current = !!label;/.test(app));
 }
 
+// ── the ayah menu's grid ends clean (main session, m1-menu.png: 9 actions in 4 columns, a row of one) ──
+{
+  const am: any = await import('../client/src/mushaf/AyahMenu.tsx');
+  const gc = am.gridCols ?? (() => 4);
+  check('grid: 10 actions → 5 + 5, 9 → 3 × 3, 8 → 4 + 4, 7 → 4 + 3 centred', gc(10) === 5 && gc(9) === 3 && gc(8) === 4 && gc(7) === 4 && gc(6) === 3, [10, 9, 8, 7, 6].map(gc));
+  const render = (praying: boolean) =>
+    html(React.createElement(AyahMenu, {
+      ayah: mushaf.quran[idOf(66, 10) - 1] as any, facts: { surah: 'التحريم', s: 66, a: 10, page: 561, juz: 28 }, anchor: { left: 0, top: 0, bottom: 10, width: 10, height: 10, right: 10 } as any,
+      bookmarked: false, repeat: 1, active: false, onClose() {}, onListen() {}, onRepeat() {}, onReadFrom() {}, onBookmark() {}, copyText: '', loadSimilar: async () => [], surahName: () => '', onGo() {},
+      onTranslate() {}, onTranslationAudio() {}, praying,
+    }));
+  const m9 = render(false), m7 = render(true);
+  const count = (h: string) => (h.match(/<div class="amenu-grid"[^>]*>([\s\S]*?)<\/div>/)?.[1].match(/<button/g) ?? []).length;
+  check('grid: the menu with 9 actions lays them 3 × 3; in salat (7) 4 + 3', count(m9) === 9 && /amenu-grid" style="--cols:3"/.test(m9) && count(m7) === 7 && /--cols:4/.test(m7), [count(m9), m9.match(/--cols:\d/)?.[0], count(m7)]);
+  const css = readFileSync('client/src/mushaf/controls.css', 'utf8');
+  check('grid: each cell ≥ 44 px (58 px high; 5 columns get a wider menu), a short last row centred', /\.amenu-grid > button \{[^}]*min-width: 44px/.test(css) && /justify-content: center/.test(css.slice(css.indexOf('.amenu-grid {'))) && /dialog\.amenu\.wide/.test(css) && /min-height: 58px/.test(css));
+}
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);

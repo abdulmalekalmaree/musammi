@@ -36,6 +36,10 @@ interface Props {
 const GAP = 10; // between the sign and the menu
 const EDGE = 8; // between the menu and the screen's edge
 
+/** The grid's columns for n actions: rows that end clean (10 → 5 + 5, 9 → 3 × 3, 8 → 4 + 4, 6 → 3 + 3); else four
+ *  columns and a short last row, centred (7 → 4 + 3). The main session's look at 9 in 4 columns: a row of one. */
+export const gridCols = (n: number): number => (n > 5 && n % 5 === 0 ? 5 : n % 4 === 0 ? 4 : n % 3 === 0 ? 3 : Math.min(4, n));
+
 export const AyahMenu: React.FC<Props> = (p) => {
   const ref = useRef<HTMLDialogElement>(null);
   const [at, setAt] = useState<{ top: number; left: number; caret: number; above: boolean } | null>(null);
@@ -95,10 +99,62 @@ export const AyahMenu: React.FC<Props> = (p) => {
     p.onClose();
   };
 
+  const actions = [
+    <button key="listen" type="button" autoFocus onClick={act(() => p.onListen(false))}>
+      <Play size={20} aria-hidden="true" />
+      <span>استمع</span>
+    </button>,
+    <button key="onward" type="button" onClick={act(() => p.onListen(true))} aria-label="استمع من هنا إلى آخر السورة">
+      <ListEnd size={20} aria-hidden="true" />
+      <span>من هنا</span>
+    </button>,
+    <button key="repeat" type="button" onClick={p.onRepeat} aria-label={`مرات الاستماع: ${p.repeat}، اضغط للتغيير`}>
+      <Repeat size={20} aria-hidden="true" />
+      <span>
+        التكرار <bdi>×{p.repeat}</bdi>
+      </span>
+    </button>,
+    <button key="read" type="button" onClick={act(p.onReadFrom)} aria-label={p.active ? 'أقرأ من هنا: يتابعك شيخك من هذه الآية' : 'أقرأ من هنا: تبدأ الجلسة من هذه الآية'}>
+      <Mic size={20} aria-hidden="true" />
+      <span>أقرأ من هنا</span>
+    </button>,
+    p.onTranslate && !p.praying && (
+      <button key="tr" type="button" onClick={act(p.onTranslate)}>
+        <Languages size={20} aria-hidden="true" />
+        <span>الترجمة</span>
+      </button>
+    ),
+    p.onTranslationAudio && !p.praying && (
+      <button key="tr-audio" type="button" onClick={act(p.onTranslationAudio)} aria-label="الترجمة المسموعة">
+        <Headphones size={20} aria-hidden="true" />
+        <span>ترجمة مسموعة</span>
+      </button>
+    ),
+    <button key="similar" type="button" onClick={showSimilar}>
+      <Layers size={20} aria-hidden="true" />
+      <span>المتشابهات</span>
+    </button>,
+    <button key="mark" type="button" className={p.bookmarked ? 'lit' : ''} onClick={p.onBookmark} aria-pressed={p.bookmarked} aria-label={p.bookmarked ? 'أزل العلامة' : 'ضع علامة'}>
+      {p.bookmarked ? <BookmarkCheck size={20} aria-hidden="true" /> : <Bookmark size={20} aria-hidden="true" />}
+      <span>علامة</span>
+    </button>,
+    <button key="copy" type="button" onClick={copy} aria-label="انسخ نص الآية ومرجعها">
+      {copied ? <Check size={20} aria-hidden="true" /> : <Copy size={20} aria-hidden="true" />}
+      <span aria-live="polite">{copied ? 'نُسخت' : 'نسخ'}</span>
+    </button>,
+    canShare && (
+      <button key="share" type="button" onClick={share}>
+        <Share2 size={20} aria-hidden="true" />
+        <span>مشاركة</span>
+      </button>
+    ),
+  ].filter(Boolean);
+  const cols = gridCols(actions.length);
+
   return (
     <dialog
       ref={ref}
-      className={`amenu ${at?.above ? 'above' : ''}`}
+      className={`amenu ${at?.above ? 'above' : ''} ${cols === 5 ? 'wide' : ''}`}
       aria-label={`${ayahTitle(p.facts)}: خيارات الآية`}
       // (not yet placed: unseen, but not `visibility: hidden`, or the browser could not give its first button the focus)
       style={{ top: at?.top ?? 0, left: at?.left ?? 0, opacity: at ? undefined : 0, '--caret': `${at?.caret ?? 0}px` } as React.CSSProperties}
@@ -108,55 +164,8 @@ export const AyahMenu: React.FC<Props> = (p) => {
         <p>{factsLine(p.facts)}</p>
       </header>
       {similar === null ? (
-        <div className="amenu-grid">
-          <button type="button" autoFocus onClick={act(() => p.onListen(false))}>
-            <Play size={20} aria-hidden="true" />
-            <span>استمع</span>
-          </button>
-          <button type="button" onClick={act(() => p.onListen(true))} aria-label="استمع من هنا إلى آخر السورة">
-            <ListEnd size={20} aria-hidden="true" />
-            <span>من هنا</span>
-          </button>
-          <button type="button" onClick={p.onRepeat} aria-label={`مرات الاستماع: ${p.repeat}، اضغط للتغيير`}>
-            <Repeat size={20} aria-hidden="true" />
-            <span>
-              التكرار <bdi>×{p.repeat}</bdi>
-            </span>
-          </button>
-          <button type="button" onClick={act(p.onReadFrom)} aria-label={p.active ? 'أقرأ من هنا: يتابعك شيخك من هذه الآية' : 'أقرأ من هنا: تبدأ الجلسة من هذه الآية'}>
-            <Mic size={20} aria-hidden="true" />
-            <span>أقرأ من هنا</span>
-          </button>
-          {p.onTranslate && !p.praying && (
-            <button type="button" onClick={act(p.onTranslate)}>
-              <Languages size={20} aria-hidden="true" />
-              <span>الترجمة</span>
-            </button>
-          )}
-          {p.onTranslationAudio && !p.praying && (
-            <button type="button" onClick={act(p.onTranslationAudio)} aria-label="الترجمة المسموعة">
-              <Headphones size={20} aria-hidden="true" />
-              <span>ترجمة مسموعة</span>
-            </button>
-          )}
-          <button type="button" onClick={showSimilar}>
-            <Layers size={20} aria-hidden="true" />
-            <span>المتشابهات</span>
-          </button>
-          <button type="button" className={p.bookmarked ? 'lit' : ''} onClick={p.onBookmark} aria-pressed={p.bookmarked} aria-label={p.bookmarked ? 'أزل العلامة' : 'ضع علامة'}>
-            {p.bookmarked ? <BookmarkCheck size={20} aria-hidden="true" /> : <Bookmark size={20} aria-hidden="true" />}
-            <span>علامة</span>
-          </button>
-          <button type="button" onClick={copy} aria-label="انسخ نص الآية ومرجعها">
-            {copied ? <Check size={20} aria-hidden="true" /> : <Copy size={20} aria-hidden="true" />}
-            <span aria-live="polite">{copied ? 'نُسخت' : 'نسخ'}</span>
-          </button>
-          {canShare && (
-            <button type="button" onClick={share}>
-              <Share2 size={20} aria-hidden="true" />
-              <span>مشاركة</span>
-            </button>
-          )}
+        <div className="amenu-grid" style={{ '--cols': cols } as React.CSSProperties}>
+          {actions}
         </div>
       ) : (
         <div className="amenu-similar">
