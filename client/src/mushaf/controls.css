@@ -199,11 +199,25 @@ dialog.amenu.above::before {
   font-variant-numeric: tabular-nums;
 }
 
+/* rows that end clean (AyahMenu gridCols: 5 + 5, 3 × 3, 4 + 4); a short last row is centred, never a lone cell at
+   the start of a row */
 .amenu-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  --cols: 4;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 2px;
   padding-top: 6px;
+}
+
+.amenu-grid > button {
+  flex: 0 0 calc((100% - (var(--cols) - 1) * 2px) / var(--cols));
+  min-width: 44px;
+}
+
+/* five columns: a little wider, so each cell keeps ≥ 64 px for its label */
+dialog.amenu.wide {
+  width: min(380px, calc(100vw - 16px));
 }
 
 .amenu-grid button {
