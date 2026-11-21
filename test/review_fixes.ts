@@ -358,5 +358,16 @@ const html = (el: React.ReactElement) => renderToStaticMarkup(el);
   check('S2 docs/mushaf-mode.md: no «wired at merge», the menu\'s two entries', !/wired at merge/.test(docs) && /«ترجمة مسموعة»/.test(docs));
 }
 
+// ── S3. «مع التلاوة» with a reciter that has no ayah timings ──
+{
+  const src = sourceFor(man, 'en')!;
+  const pl = await buildPlaylist({ mushaf, ayat: ayatOf(2, 1, 5), src, withArabic: true, reciter: 'عبد الباسط عبد الصمد' });
+  const ar = pl.clips.filter((c) => c.kind === 'ar');
+  const tr = pl.clips.filter((c) => c.kind === 'tr');
+  check('S3 Abdul Basit (no timings) with the Arabic: no whole-surah file before the first translation', !ar.some((c) => c.end === Infinity), ar.map((c) => `${c.url.split('/').slice(-2).join('/')}#${c.start},${c.end}`));
+  check('S3 …each ayah\'s Arabic from a reciter with timings, before its translation, and the teacher is told whose',
+    ar.length >= 4 && ar.every((c) => c.reciter === 'العيون الكوشي' && c.end < Infinity) && pl.clips[0].kind === 'ar' && tr.length === 6 && pl.notes.some((n) => n.includes('عبد الباسط') && n.includes('العيون الكوشي')), { kinds: pl.clips.map((c) => c.kind).join(' '), notes: pl.notes });
+}
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);

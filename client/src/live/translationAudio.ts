@@ -10,7 +10,7 @@
 // Pure module apart from the standalone player (Audio) and fetch.
 import type { Ayah, SurahInfo } from './reference';
 import type { RiwayaKey } from './riwayat';
-import { ayahSpan, marksOf } from './audio';
+import { ayahSpan, marksOf, reciterOf, RECITERS } from './audio';
 import { hafsAyat, hafsMapLoaded, isFarsh, loadHafsMap, registerRiwaya } from '../translations/hafs';
 
 export interface TrSource {
@@ -212,17 +212,29 @@ export async function buildPlaylist(o: {
     return { clips: [{ url: trackUrl(src, s), start: 0, end: Infinity, cors: src.cors, kind: 'tr', ayah: ayat[0], label: `سورة ${nameOf(s)} · ${lang}`, hafs: { s, a: 0 } }], notes };
   }
   const covers = ayat.map((x) => hafsAyat(m.key, x.id).map((h) => `${h.s}:${h.a}`));
+  // the Arabic needs ayah timings to sit between the translations: a reciter without them (عبد الباسط) would give
+  // the whole surah's file for its first ayah and nothing for the others (review S3). The riwaya's first reciter with
+  // timings reads it instead, and the teacher is told; with none, the translation plays alone.
+  let reciter = o.reciter;
+  if (o.withArabic) {
+    const asked = reciterOf(m.key, o.reciter) ?? RECITERS[m.key][0];
+    if (!asked.read && !asked.words) {
+      const timed = RECITERS[m.key].find((x) => x.read || x.words);
+      reciter = timed?.name;
+      notes.push(timed ? `لا توقيت للآيات في تسجيل ${asked.name}، فالتلاوة مع الترجمة بصوت ${timed.name}.` : `لا توقيت للآيات في تسجيل ${asked.name}: تُشغَّل الترجمة وحدها.`);
+    }
+  }
   const done = new Set<string>();
   const clips: Clip[] = [];
   let arabicFailed = false;
   const farshAt = new Set<number>();
-  const marks = o.withArabic ? marksOf(m.quran, s) : undefined;
+  const marks = o.withArabic && reciter ? marksOf(m.quran, s) : undefined;
   for (let i = 0; i < ayat.length; ) {
     // the unit: this ayah, or with Arabic the ayat its recording clip holds
     let j = i;
-    if (o.withArabic) {
-      const r = await ayahSpan(m.key, s, ayat[i].a, ayat[i].a, o.reciter, marks);
-      if ('error' in r) arabicFailed = true;
+    if (o.withArabic && reciter) {
+      const r = await ayahSpan(m.key, s, ayat[i].a, ayat[i].a, reciter, marks);
+      if ('error' in r || r.end === Infinity) arabicFailed = true; // (a whole file is no ayah's clip)
       else {
         const last = r.ayat ? r.ayat[1] : ayat[i].a;
         while (j + 1 < ayat.length && ayat[j + 1].a <= last) j++;
