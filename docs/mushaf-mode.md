@@ -31,9 +31,9 @@
 - **«اختبرني»**، و**«حفّظني سورة الملك»** (التلقين: تنتقل الصفحة إلى الخطوة ظاهرةً ما دام القارئ يتلوها)، و«اقرأ لي الآية التي تشبهها في سورة طه»، والقارئ بالاسم وعدد المرات، و«شغّل ما قلت»، و«راجع الجلسة»، والجلسات السابقة، و«حسبك»، والمكتبة (البدور الزاهرة، النشر، الإتقان) كما هي. **لا تفسير** في هذا الوضع، ولا رواية غير ورش.
 - **الحرف الذي تقرؤه بقراءة حفص** يُكتب في الصفحة بلون حفص الأخضر، كما في شاشة الكلام، وتمحوه إعادتُك الكلمة على ورش.
 - **«المحادثة»** في قائمة «المزيد»: الجلسة مكتوبةً كما في شاشة الكلام (ما قرأتَه، والكلمة التي لم يتابعها التطبيق باهتة، وكلام شيخك كله)، وموضعك. ويبقى كلام الشيخ فوق الصفحة أطول إذا طال، ولمسُه يفتح المحادثة. وفي القائمة أيضاً «إنهاء الجلسة».
-- **ترجمة المعاني** بست وثلاثين لغة من QuranEnc.com: «ترجم لي الآية بالفرنسية» تظهر الآية وترجمتها ومصدرها، و«اقرأ ترجمتها بالأردية» يقرؤها شيخك من النص المخزَّن كما هو. الترجمات بعدّ حفص وعلى قراءته، فتُعلَّم آيات الفرش بـ«الترجمة على قراءة حفص». ولا ترجمة في الصلاة.
+- **ترجمة المعاني** بست وثلاثين لغة من QuranEnc.com: «ترجم لي الآية بالفرنسية» أو «الترجمة» في قائمة الآية تظهر الآية وترجمتها ومصدرها؛ و«اقرأ لي ترجمتها» بلغة لا تسجيل لها (الإندونيسية مثلاً) يقرؤها شيخك من النص المخزَّن كما هو، وبلغة لها تسجيل يُسمعك التسجيل. الترجمات بعدّ حفص وعلى قراءته، فتُعلَّم آيات الفرش بـ«الترجمة على قراءة حفص». ولا سطر للترجمة تحت التلاوة في هذا الوضع. ولا ترجمة في الصلاة.
 - **الفهرس**: السور بصفحاتها، والأجزاء والأحزاب، وعلاماتك، وخانة «اذهب إلى» لرقم صفحة أو لسورة وآية («الكهف 10»، «18:10»). والرابط `?p=50` يفتح الصفحة 50.
-- **اضغط علامة آخر الآية** فتُفتح قائمتها بجانبها: «استمع» (بعدد مرات «التكرار») و«من هنا» إلى آخر السورة، بصوت القارئ المسجّل، ولو قبل بدء الجلسة وبلا مفتاح؛ و«أقرأ من هنا»؛ و«المتشابهات» (الآيات التي تشبهها في ألفاظها، تنتقل إليها)؛ و«علامة»؛ و«نسخ» و«مشاركة»؛ وموضع الآية: صفحتها وجزؤها وحزبها وربعه وثمنه.
+- **اضغط علامة آخر الآية** فتُفتح قائمتها بجانبها: «استمع» (بعدد مرات «التكرار») و«من هنا» إلى آخر السورة، بصوت القارئ المسجّل، ولو قبل بدء الجلسة وبلا مفتاح؛ و«أقرأ من هنا»؛ و«المتشابهات» (الآيات التي تشبهها في ألفاظها، تنتقل إليها)؛ و«الترجمة» و«ترجمة مسموعة» (بلغة الترجمة التي اخترتَها، وإلا بلغة هاتفك، ولو قبل الجلسة: توقفها الدائرة؛ وتختفيان في الصلاة)؛ و«علامة»؛ و«نسخ» و«مشاركة»؛ وموضع الآية: صفحتها وجزؤها وحزبها وربعه وثمنه.
 - **«ماذا أقول؟»** أسفل الصفحة (وفي شاشة الكلام تحت الدائرة، مع «دليل البدء»): ما تطلبه من شيخك مجموعاتٍ بأمثلتها. في أثناء الجلسة يُرسَل المثال الذي تضغطه إلى شيخك مكتوباً.
 - **الإعدادات** في «المزيد»: لون الصفحة (ليلي، ورقي، أسود)، و«تكبير الصفحة» (تكبر وتُمرَّر بالإصبع وأسطرها الخمسة عشر كما هي)، وإخفاء الكتابة، والقارئ، ومرات «استمع»، وعدد الآيات في كل تشغيل، ومستوى صوت الشيخ، والسمع الثاني قبل «أعِد».
 - **الكلمة التي لم يتابعها التطبيق** تُكتب في موضعها من الصفحة المخفية باهتةً، كما في شاشة الكلام، حتى تعيدها.
@@ -55,8 +55,10 @@ detection, exams, recordings and the stop word «حسبك». What differs:
 | Tafsir | Ibn Juzay, and the owner's Shamela tafsirs | none (the tool is not declared) |
 | «أرني الآية» | a card with the ayah | the page of that ayah, shown |
 | A recording | plays | plays, turns to its page, shows it, follows al-Kushi word by word |
-| Translations | a sheet over the conversation (the «الترجمة» link under a shown ayah, or by voice), and optionally a line under each ayah finished | the same sheet over the page (by voice; the ayah menu's entry is wired at merge) |
-| A recorded translation (`play_translation`) | plays, ayah by ayah | plays, turns to each ayah's page and shows it (no word marks: the playlist's element plays other files) |
+| Translations | a sheet over the conversation (the «الترجمة» link under a shown ayah, «ترجمة المعاني بلغات أخرى» before a session, or by voice), and optionally a line under each ayah finished | the same sheet over the page (the ayah menu's «الترجمة», or by voice); no line under the recitation (the sheet does not offer it here) |
+| A recorded translation (`play_translation`) | plays, ayah by ayah | plays, turns to each ayah's page and shows it (no word marks: the playlist's element plays other files); also from the ayah menu's «ترجمة مسموعة», with or without a session (the orb stops it), in the chosen translation's language, else the phone's |
+| Which translation tool | «ترجم» / «أرني» → shown; «أسمعني» / «اقرأ لي ترجمتها» → the recording when the language has one, else the teacher reads the stored text; «اقرأها أنت» → the teacher reads it | the same |
+| In salat | no translation is shown, read or played | the same; the ayah menu hides both translation entries |
 
 It is the same app, in a second mode: at the path `/mushaf` from the start, or switched to inside al-Musammiʿ by
 voice («افتح المصحف», the `set_option` tool with `screen=mushaf`) or the book button in the header, and back with

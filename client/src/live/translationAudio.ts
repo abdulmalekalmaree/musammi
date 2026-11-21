@@ -10,7 +10,7 @@
 // Pure module apart from the standalone player (Audio) and fetch.
 import type { Ayah, SurahInfo } from './reference';
 import type { RiwayaKey } from './riwayat';
-import { ayahSpan, marksOf } from './audio';
+import { ayahSpan, marksOf, namesAnEnd, reciterOf, RECITERS } from './audio';
 import { hafsAyat, hafsMapLoaded, isFarsh, loadHafsMap, registerRiwaya } from '../translations/hafs';
 
 export interface TrSource {
@@ -110,13 +110,33 @@ const STEMS: Record<string, string[]> = {
   so: ['somali', 'صومال'],
 };
 const ARABIC = /^(ar|arabic|arabe|عرب|العربيه|بالعربيه)$/;
+// names a stem would take for another language (review N4): Turkmen is not Turkish
+const NOT_STEMS: Record<string, string[]> = { tr: ['turkmen', 'تركمان'] };
+// codes of three letters a phone may give (navigator.language «fil-PH»)
+const CODES: Record<string, string> = { fil: 'tl', tgl: 'tl', fas: 'fa', per: 'fa', urd: 'ur', zho: 'zh', chi: 'zh' };
 
 /** The ISO code of the language asked («بالفرنسية», «French», «fr», «الانجليزية»); null: none we know of. */
 export function languageOf(asked: string): string | null {
   const t = bare(asked ?? '');
   if (!t) return null;
   if (STEMS[t]) return t;
-  for (const [code, stems] of Object.entries(STEMS)) if (stems.some((x) => t.includes(bare(x)))) return code;
+  if (CODES[t]) return CODES[t];
+  for (const [code, stems] of Object.entries(STEMS))
+    if (stems.some((x) => t.includes(bare(x))) && !(NOT_STEMS[code] ?? []).some((x) => t.includes(bare(x)))) return code;
+  return null;
+}
+
+/**
+ * «ترجمة مسموعة» in the ayah menu: the language to play. The translation he chose in the sheet (a QuranEnc key, its
+ * language), else the first of the phone's languages that has a recording; neither → null (the sheet's picker opens,
+ * and he is told why). A chosen language with no recording stays his choice: the caller says there is none (review S6).
+ */
+export function menuLanguage(m: TrManifest, chosenKey: string | null, device: readonly string[]): string | null {
+  if (chosenKey) return languageOf(chosenKey.split('_')[0]) ?? chosenKey.split('_')[0];
+  for (const d of device) {
+    const code = languageOf(String(d).split('-')[0]);
+    if (code && m.sources.some((x) => x.lang === code)) return code;
+  }
   return null;
 }
 
@@ -212,17 +232,31 @@ export async function buildPlaylist(o: {
     return { clips: [{ url: trackUrl(src, s), start: 0, end: Infinity, cors: src.cors, kind: 'tr', ayah: ayat[0], label: `سورة ${nameOf(s)} · ${lang}`, hafs: { s, a: 0 } }], notes };
   }
   const covers = ayat.map((x) => hafsAyat(m.key, x.id).map((h) => `${h.s}:${h.a}`));
+  // the Arabic needs ayah timings to sit between the translations: a reciter without them (عبد الباسط) would give
+  // the whole surah's file for its first ayah and nothing for the others (review S3). The riwaya's first reciter with
+  // timings reads it instead, and the teacher is told; with none, the translation plays alone.
+  let reciter = o.reciter;
+  let arabic = o.withArabic;
+  if (arabic) {
+    const asked = reciterOf(m.key, o.reciter) ?? RECITERS[m.key][0];
+    if (!asked.read && !asked.words) {
+      const timed = RECITERS[m.key].find((x) => x.read || x.words);
+      reciter = timed?.name;
+      arabic = !!timed;
+      notes.push(timed ? `لا توقيت للآيات في تسجيل ${asked.name}، فالتلاوة مع الترجمة بصوت ${timed.name}.` : `لا توقيت للآيات في تسجيل ${asked.name}: تُشغَّل الترجمة وحدها.`);
+    }
+  }
   const done = new Set<string>();
   const clips: Clip[] = [];
   let arabicFailed = false;
   const farshAt = new Set<number>();
-  const marks = o.withArabic ? marksOf(m.quran, s) : undefined;
+  const marks = arabic ? marksOf(m.quran, s) : undefined;
   for (let i = 0; i < ayat.length; ) {
     // the unit: this ayah, or with Arabic the ayat its recording clip holds
     let j = i;
-    if (o.withArabic) {
-      const r = await ayahSpan(m.key, s, ayat[i].a, ayat[i].a, o.reciter, marks);
-      if ('error' in r) arabicFailed = true;
+    if (arabic) {
+      const r = await ayahSpan(m.key, s, ayat[i].a, ayat[i].a, reciter, marks);
+      if ('error' in r || r.end === Infinity) arabicFailed = true; // (a whole file is no ayah's clip)
       else {
         const last = r.ayat ? r.ayat[1] : ayat[i].a;
         while (j + 1 < ayat.length && ayat[j + 1].a <= last) j++;
@@ -277,19 +311,24 @@ export async function translationTool(h: TranslationHost, args: Record<string, u
   const src = sourceFor(man, asked, String(args.reader ?? ''));
   if (!src)
     return {
-      error: `لا تسجيل بشري لترجمة معاني القرآن بـ«${asked || 'لغة لم تُذكر'}» في التطبيق. قل له ذلك في جملة واحدة، واعرض عليه أن تقرأ له نص الترجمة إن كانت عندك (أداة translation بـ action=read)؛ لا تترجم أنت من حفظك. اللغات المسجّلة: ${translationLanguagesText()}`,
+      error: `لا تسجيل بشري لترجمة معاني القرآن بـ«${asked || 'لغة لم تُذكر'}» في التطبيق. استدعِ الآن أداة translation بـ action=read وباللغة نفسها لتقرأ له نصّها المخزَّن إن كان (وإن قالت إنه غير متوفر فقل له ذلك في جملة)؛ لا تترجم أنت من حفظك. اللغات المسجّلة: ${translationLanguagesText()}`,
     };
   const m = h.mushaf;
   const s = Number(args.surah) || h.current?.s || 0;
   const info = m.surahs.find((x) => x.no === s);
   if (!info) return { error: 'لم تُعرف السورة: اسأله أي سورة وأي آية' };
   const from = Math.min(Math.max(1, Number(args.ayah) || (Number(args.surah) ? 1 : h.current?.a || 1)), info.ayah_count);
-  const to = Math.min(Math.max(from, Number(args.to_ayah) || from), info.ayah_count);
+  let to = Math.min(Math.max(from, Number(args.to_ayah) || from), info.ayah_count);
+  // the model fills in a range by itself (play_recitation, 2026-10-30): one ayah unless his words name an end or the
+  // whole surah, as the prompt promises and the translation tool checks (review S9)
+  const one = to > from && !!h.said?.trim() && !namesAnEnd(h.said);
+  if (one) to = from;
   const ayat = m.quran.filter((x) => x.s === s && x.a >= from && x.a <= to);
   if (!ayat.length) return { error: 'لا توجد هذه الآية في مصحف الرواية' };
   // the Arabic too when his words ask for it, whatever the model passed (live 11-21: «الآية ثم ترجمتها» came without it)
   const withArabic = truthy(args.with_arabic) || WITH_ARABIC.test(bare(h.said ?? ''));
   const { clips, notes } = await buildPlaylist({ mushaf: m, ayat, src, withArabic, reciter: h.reciter, base: h.base });
+  if (one) notes.unshift(`لم يذكر أين يقف، فهذه الآية ${from} وحدها.`);
   if (!clips.some((c) => c.kind === 'tr')) return { error: 'لم يُبنَ شيء يُشغَّل' };
   h.play(clips);
   h.onEvent?.(`translation ${src.id} ${s}:${from}${to > from ? '–' + to : ''}${withArabic ? ' with arabic' : ''}: ${clips.length} clips`);
@@ -328,30 +367,42 @@ export function playClipsAlone(clips: Clip[], onClip?: (c: Clip | null) => void,
     onClip?.(null);
     finish(why);
   };
-  const next = () => {
-    if (over) return;
-    if (++i >= clips.length) return end('end');
-    const c = clips[i];
-    el.src = c.url + (c.end < Infinity ? `#t=${c.start},${c.end}` : c.start ? `#t=${c.start}` : '');
-    onClip?.(c);
-    el.play().catch(() => (i + 1 < clips.length ? setTimeout(next, CLIP_GAP_MS) : end('error')));
-  };
-  const clipDone = () => {
-    if (over) return;
+  // Each clip ends once: a missing file both rejects play() and fires `error`, and a fragment's end comes by the timer
+  // and by timeupdate; a callback for a clip already left (`left`) or no longer playing (k !== i) is stale. Before,
+  // the second one ran next() again and skipped the clip after a missing one (review S7).
+  let left = -1;
+  let heard = false; // a clip played: a failure at the end is not «nothing could be played»
+  const clipEnd = (k: number, failed: boolean) => {
+    if (over || k !== i || left === k) return;
+    left = k;
     clearTimeout(endTimer);
     endTimer = undefined;
+    if (failed && k + 1 >= clips.length) return end(heard ? 'end' : 'error');
     el.pause();
     setTimeout(next, CLIP_GAP_MS);
   };
+  const next = () => {
+    if (over) return;
+    if (++i >= clips.length) return end('end');
+    const k = i;
+    const c = clips[k];
+    el.src = c.url + (c.end < Infinity ? `#t=${c.start},${c.end}` : c.start ? `#t=${c.start}` : '');
+    onClip?.(c);
+    el.play().then(
+      () => void (heard = true),
+      () => clipEnd(k, true),
+    );
+  };
   el.addEventListener('timeupdate', () => {
     const c = clips[i];
-    if (!c || c.end === Infinity || endTimer !== undefined) return;
+    const k = i;
+    if (!c || c.end === Infinity || endTimer !== undefined || left === k) return;
     const ms = (c.end - el.currentTime) * 1000;
-    if (ms <= 0) clipDone();
-    else if (ms < 400) endTimer = setTimeout(clipDone, ms);
+    if (ms <= 0) clipEnd(k, false);
+    else if (ms < 400) endTimer = setTimeout(() => clipEnd(k, false), ms);
   });
-  el.addEventListener('ended', clipDone);
-  el.addEventListener('error', () => (i + 1 < clips.length ? clipDone() : end('error')));
+  el.addEventListener('ended', () => clipEnd(i, false));
+  el.addEventListener('error', () => clipEnd(i, true));
   next();
   return { stop: () => end('stopped'), done };
 }
@@ -383,14 +434,25 @@ export async function playTranslationAudio(o: {
     return { error: 'تعذّر تحميل قائمة الترجمات المسموعة' };
   }
   const src = sourceFor(man, o.lang, o.reader);
-  if (!src) return { error: `لا تسجيل لترجمة بهذه اللغة. المسجَّل: ${translationLanguagesText()}` };
-  const m: MushafLike = o.mushaf ?? { key: o.riwaya, quran: await fetch(`${base}/riwayat/${o.riwaya}/quran.json`).then((r) => r.json()) };
+  if (!src) return { error: `لا تسجيل بشري لترجمة المعاني بهذه اللغة (${o.lang}). المسجَّل: ${translationLanguagesText()}.` };
+  let m: MushafLike;
+  try {
+    // (the app holds the mushaf already and passes it: this fetch is the fallback, 2.6 MB)
+    m = o.mushaf ?? { key: o.riwaya, quran: await fetch(`${base}/riwayat/${o.riwaya}/quran.json`).then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))) };
+  } catch {
+    return { error: 'تعذّر تحميل نص المصحف. تحقّق من الاتصال.' };
+  }
   const first = m.quran.find((x) => x.id === o.ayahId);
   if (!first) return { error: 'لا توجد هذه الآية' };
   const last = m.quran.find((x) => x.id === (o.toAyahId ?? o.ayahId));
   const to = last && last.s === first.s && last.a >= first.a ? last.a : first.a;
   const ayat = m.quran.filter((x) => x.s === first.s && x.a >= first.a && x.a <= to);
-  const { clips } = await buildPlaylist({ mushaf: m, ayat, src, withArabic: !!o.withArabic, reciter: o.reciter, base });
+  let clips: Clip[];
+  try {
+    clips = (await buildPlaylist({ mushaf: m, ayat, src, withArabic: !!o.withArabic, reciter: o.reciter, base })).clips;
+  } catch {
+    return { error: 'تعذّر تحميل جدول الآيات بعدّ حفص. تحقّق من الاتصال.' };
+  }
   if (!clips.length) return { error: 'لا شيء يُشغَّل' };
   if (o.play) {
     o.play(clips);

@@ -18,7 +18,7 @@ export interface Command {
 }
 
 export interface CommandGroup {
-  id: 'recite' | 'listen' | 'memorise' | 'exam' | 'salat' | 'review' | 'library' | 'page';
+  id: 'recite' | 'listen' | 'translate' | 'memorise' | 'exam' | 'salat' | 'review' | 'library' | 'page';
   title: string;
   about: string;
   items: Command[];
@@ -48,6 +48,17 @@ export const COMMAND_GROUPS: CommandGroup[] = [
       { say: 'اقرأ لي سورة الملك بصوت الحصري', hint: 'باسم القارئ', from: 'باسم القارئ' },
       { say: 'اقرأ لي الآية التي تشبهها في سورة طه', hint: 'نظيرة الآية التي تقرؤها' },
       { say: 'حسبك', hint: 'يوقف التلاوة' },
+    ],
+  },
+  {
+    id: 'translate',
+    title: 'ترجمة المعاني',
+    about: 'ترجمات منشورة بلغات كثيرة، لا ترجمة من عند شيخك: تُعرض مكتوبة، أو تُسمَع بتسجيل بشري إن كان للغة تسجيل.',
+    items: [
+      { say: 'ترجم لي الآية بالفرنسية', hint: 'تظهر ترجمتها مكتوبة' },
+      { say: 'أسمعني ترجمة الآية بالفرنسية', hint: 'تسجيل بشري لترجمتها' },
+      { say: 'اقرأ لي معاني سورة الملك بالإنجليزية', hint: 'السورة كلها، آيةً آية' },
+      { say: 'أسمعني الآية ثم ترجمتها', hint: 'التلاوة ثم الترجمة', from: 'مع التلاوة' },
     ],
   },
   {

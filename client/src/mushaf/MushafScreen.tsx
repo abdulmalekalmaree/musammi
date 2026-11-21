@@ -55,7 +55,10 @@ export interface PageControls {
   startFrom?: CompactAyah;
   // «الترجمة» and «الترجمة المسموعة» of an ayah: the menu shows each entry once its handler is given
   onTranslate?: (ayahId: number) => void;
-  onTranslationAudio?: (ayahId: number) => void;
+  /** resolves to '' when it plays, else why not (shown) */
+  onTranslationAudio?: (ayahId: number) => Promise<string>;
+  /** something the page should say for a moment (a playlist that failed after it started) */
+  notice?: { id: number; text: string } | null;
 }
 
 interface Props {
@@ -112,6 +115,10 @@ const loadGroups = () =>
 
 type SheetName = 'index' | 'menu' | 'history' | 'talk' | 'say' | 'settings';
 
+/** What holds the arrow keys while it is open: the page's own sheets and dialogs, and the translation sheet over the
+ *  page, whose arrows move its ayah (review S5: they turned the mushaf too, and in a session moved his place). */
+export const KEYS_HELD_BY = 'dialog[open], .sheet, .tr-sheet';
+
 export const MushafScreen: React.FC<Props> = (p) => {
   const [said, setSaid] = useState<string | null>(null);
   const [sheet, setSheet] = useState<SheetName | null>(null);
@@ -139,6 +146,9 @@ export const MushafScreen: React.FC<Props> = (p) => {
     return () => clearTimeout(t);
   }, [toast]);
   const tell = useCallback((text: string) => setToast({ id: Date.now(), text }), []);
+  useEffect(() => {
+    if (controls.notice) tell(controls.notice.text);
+  }, [controls.notice]);
 
   // the page's own keeping
   useEffect(() => store.set(BOOKMARKS_KEY, bookmarks.length ? JSON.stringify(bookmarks) : null), [bookmarks]);
@@ -210,7 +220,7 @@ export const MushafScreen: React.FC<Props> = (p) => {
     if (open) return;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (e.altKey || e.ctrlKey || e.metaKey || (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) || document.querySelector('dialog[open], .sheet')) return;
+      if (e.altKey || e.ctrlKey || e.metaKey || (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) || document.querySelector(KEYS_HELD_BY)) return;
       if (e.key === 'ArrowLeft' || e.key === 'PageDown') turn.current(1);
       else if (e.key === 'ArrowRight' || e.key === 'PageUp') turn.current(-1);
       else return;
@@ -383,7 +393,8 @@ export const MushafScreen: React.FC<Props> = (p) => {
           surahName={surahName}
           onGo={goAyah}
           onTranslate={controls.onTranslate && (() => controls.onTranslate!(menuAyah.id))}
-          onTranslationAudio={controls.onTranslationAudio && (() => controls.onTranslationAudio!(menuAyah.id))}
+          onTranslationAudio={controls.onTranslationAudio && (() => void controls.onTranslationAudio!(menuAyah.id).then((why) => why && tell(why), () => tell('تعذّر تشغيل الترجمة المسموعة.')))}
+          praying={p.praying}
         />
       )}
 

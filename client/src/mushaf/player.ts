@@ -86,7 +86,8 @@ export class PagePlayer {
     el.addEventListener('timeupdate', nearEnd);
     el.addEventListener('ended', () => done(true));
     // the media fragment's own end pauses the element; any other pause is not ours to continue
-    el.addEventListener('pause', () => !gap && done(el.currentTime >= span.end - 0.25));
+    // (a whole file's natural end pauses it too, before `ended`, with span.end = Infinity: review S4)
+    el.addEventListener('pause', () => !gap && done(el.ended || el.currentTime >= span.end - 0.25));
     el.addEventListener('error', () => done(false));
     say(1);
     if (ayat[0]) {

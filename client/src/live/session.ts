@@ -24,7 +24,7 @@ import { DEFAULT_PAUSES, PauseSegmenter } from './pauses';
 import { joinLetters, readRunAfter, type ReadRun, type FarshHeard, formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, sim, skeletonAr, skeletonLatin, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
 import { normalizeTranscript } from '../utils/arabic';
 import { libraryNote, riwayaBrief } from './prompt';
-import { translationTool, foreignReply, readingTranslation } from '../translations/tool'; // the translation tool (client/src/translations/)
+import { translationTool, foreignReply, readingTranslation, readingSpoke, readingGenerationEnd, endReading } from '../translations/tool'; // the translation tool (client/src/translations/)
 import { marksOf, namesAnEnd, phraseSpan, printedWords, recitationSpan, reciterOf, RECITERS, recitersText, surahWords, type AyahWords, type Span } from './audio';
 import { FathPlayer } from './fath';
 import { riwayaOf, type RiwayaKey } from './riwayat';
@@ -983,6 +983,7 @@ export class RecitationSession {
   private setPraying(on: boolean, note?: string) {
     if (this.praying === on) return;
     this.praying = on;
+    if (on) endReading();
     this.ev.onPrayer(on);
     this.ev.onEvent(on ? 'prayer-on' : 'prayer-off');
     // leaving salat starts the 3 min idle clock afresh: the quiet recitation of a prayer often brings no transcript, so
@@ -999,6 +1000,7 @@ export class RecitationSession {
    *  no longer knows the resumption handle baked into the token. */
   private async connect(handover = false): Promise<boolean> {
     const seq = ++this.connectSeq;
+    endReading(); // a reconnect or a handover: a reading under way is cut
     let ws: WebSocket | null = null;
     let up = false;
     let gotToken = false;
@@ -2080,6 +2082,7 @@ export class RecitationSession {
     this.fathPending = false;
     this.closing = false;
     this.judged();
+    endReading(); // his next stretch: whatever the teacher says now is no translation's reading
     this.send({ realtimeInput: { activityStart: {} } });
     for (const data of this.held) this.send({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data } } });
     this.held = [];
@@ -2390,6 +2393,7 @@ export class RecitationSession {
     }
     if (sc.outputTranscription?.text) {
       this.teacher += sc.outputTranscription.text;
+      readingSpoke(); // (a translation's reading window: its answering generation has begun)
       // a reply that turns out longer than a remark goes back to the normal level
       if (this.voiced && this.turnGain && this.outCtx && cleanSpoken(this.teacher).split(/\s+/).length > 3)
         this.turnGain.gain.setTargetAtTime(VOICE_GAIN, this.outCtx.currentTime, 0.3);
@@ -2485,6 +2489,7 @@ export class RecitationSession {
       this.wordPlayed = '';
       this.muted = false;
       this.teacher = '';
+      readingGenerationEnd(); // the reading of a translation, if this was it, is over
       this.voiced = false;
       this.pending = [];
       const spoke = this.genHadAudio;
@@ -3364,7 +3369,7 @@ export class RecitationSession {
             response = { result: `${twin?.note ?? ''}${missing}${partNote}${r.note}يُتلى الآن ${what}بصوت ${r.span.reciter} برواية ${riwayaOf(m.key).short}${times}. اسكت حتى ينتهي.${step}` };
           }
         } else if (c.name === 'play_translation') {
-          response = await playTranslationTool({ mushaf: m, praying: this.praying, current: this.current, reciter: this.prefReciter || undefined, said: this.you, play: (clips) => this.playClips(clips), onEvent: (e) => this.ev.onEvent(e) }, args);
+          response = await playTranslationTool({ mushaf: m, praying: this.praying, current: this.current, reciter: this.prefReciter || undefined, said: this.you || (Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : ''), play: (clips) => this.playClips(clips), onEvent: (e) => this.ev.onEvent(e) }, args);
         } else if (c.name === 'set_option') {
           response = await this.setOption(String(args.name), String(args.value ?? ''), args.save === true || String(args.save) === 'true');
         } else if (c.name === 'translation') {
@@ -3519,7 +3524,7 @@ export class RecitationSession {
   /** `more`: clips that follow on the same element, one stop listener and one «playing» state for all (the recorded
    *  translation, translationAudio.ts); `cors` false: a host that sends no CORS header plays as a plain element, not
    *  through Web Audio (it would be silent there). */
-  private playMushaf(url: string, start: number, end: number, label: string, listen: boolean, ayat: Ayah[] = [], reciter = '', times = 1, more: Clip[] = [], cors = true) {
+  private playMushaf(url: string, start: number, end: number, label: string, listen: boolean, ayat: Ayah[] = [], reciter = '', times = 1, more: Clip[] = [], cors = true, list = false) {
     this.stopMushaf();
     const ctx = this.outCtx;
     if (!ctx) return;
@@ -3581,8 +3586,17 @@ export class RecitationSession {
         }, REPEAT_GAP_MS);
         return;
       }
+      // every clip of a translation failed (offline, the host down): the teacher said «يُشغَّل الآن» and he heard
+      // nothing, so the teacher is told to say why (review N3)
+      if (why === 'error' && list && !sounded) {
+        this.ev.onEvent('translation: no clip could be played');
+        const note = () => this.ready && !this.stopped && this.send({ realtimeInput: { text: '(ملاحظة آلية من التطبيق: تعذّر تشغيل تسجيل الترجمة (الشبكة أو موقع التسجيل)، فلم يسمع منه شيئاً. قل له ذلك في جملة واحدة.)' } });
+        if (this.toolPending) setTimeout(note, 1500); // (failed before the tool's own answer went: after it)
+        else note();
+      }
       this.stopMushaf();
-      if (why === 'end') this.playedOut();
+      // (a translation's playlist is no lesson step: its end hands him nothing to repeat, review N1)
+      if (why === 'end' && !list) this.playedOut();
     };
     const nearEnd = () => {
       if (this.mushafAudio !== el || gap || end === Infinity) return;
@@ -3602,6 +3616,8 @@ export class RecitationSession {
     el.addEventListener('pause', () => done('pause'));
     el.addEventListener('ended', () => done('end'));
     el.addEventListener('error', () => done('error'));
+    let sounded = false; // a clip of the list played
+    el.addEventListener('playing', () => (sounded = true));
     el.play().catch(() => done('error'));
     if (ayat[0] && this.ev.onShow) {
       this.ev.onShow(ayat[0].id, true);
@@ -3610,12 +3626,14 @@ export class RecitationSession {
   }
 
   /** A playlist (play_translation, translationAudio.ts): the clips one after the other through playMushaf, so a tap,
-   *  «حسبك» and the echo guard hold for all of them; plain elements unless every clip's host sends CORS. */
-  playClips(clips: Clip[]) {
+   *  «حسبك» and the echo guard hold for all of them; plain elements unless every clip's host sends CORS. Never in
+   *  salat (the ayah menu calls it directly, without the tool's own refusal: review M1 2026-11-21). */
+  playClips(clips: Clip[]): boolean {
     const [c, ...rest] = clips;
-    if (!c) return;
+    if (!c || this.praying || this.stopped) return false;
     const listen = !holdsStopWord(clips.map((x) => x.ayah));
-    this.playMushaf(c.url, c.start, c.end, c.label, listen, [c.ayah], c.reciter ?? '', 1, rest, clips.every((x) => x.cors));
+    this.playMushaf(c.url, c.start, c.end, c.label, listen, [c.ayah], c.reciter ?? '', 1, rest, clips.every((x) => x.cors), true);
+    return true;
   }
 
   /** The word the recording is at, from its word timings (al-Kouchi), while it plays. */
@@ -3955,6 +3973,7 @@ export class RecitationSession {
   }
 
   private stopPlayback() {
+    endReading(); // cut (his voice over it, the riwaya sheet, the stop): what follows is no reading
     for (const s of this.playing) {
       try {
         s.stop();
