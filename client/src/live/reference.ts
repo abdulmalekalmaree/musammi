@@ -458,6 +458,11 @@ export class PositionTracker {
   private shortOdd = false;
   private shortKept = new Set<number>();
   private tailOf = -1; // the range's word whose head ended the stretch last cut: its tail may open the next one
+  /** A stretch followed further back than the word loop looks (placeStretch: «a deliberate return»), whose first word
+   *  was also the word due at his place: his place then, where that stretch's words begin on the trail, and the word he
+   *  had to go back to then. A return to an ayah behind him and a slip into it, when it opens like the words due, read
+   *  the same; what tells them apart is the teacher's «أعد» (undoBack). */
+  private backFrom: { ptr: number; trail: number; slip: number } | null = null;
 
   /** `w` is the head of the mushaf's word k, three letters at least and most of the word, one to three letters short. */
   private headOf(w: string, k: number): boolean {
@@ -513,6 +518,7 @@ export class PositionTracker {
     for (const i of [...this.loose]) if (i >= this.trail.length) this.loose.delete(i);
     for (const i of [...this.shortKept]) if (i >= this.trail.length) this.shortKept.delete(i);
     if (this.shortAt >= this.trail.length) this.shortAt = -1;
+    if (this.backFrom && this.backFrom.trail >= this.trail.length) this.backFrom = null;
   }
 
   /** The words (index into the range's words) last heard in Hafs's form at a robust farsh: his line marks their
@@ -677,8 +683,11 @@ export class PositionTracker {
       if (!(enough(back) || this.headRun(back) >= 4) || back.hit <= best.hit) return;
       if (behind.some((f) => f.hit >= back.hit && Math.abs(f.start - back.start) > 8)) return;
       for (let k = Math.max(0, this.ptr - 8); k < this.ptr + 8 && k < this.words.length; k++) if (fits(k).hit >= back.hit) return;
+      const was = this.ptr, slip = this.slipFrom;
       this.ptr = back.end;
       took(back);
+      // (the stretch begins with the word that was due: the place behind and his own open alike, see backFrom)
+      this.backFrom = was < this.words.length && simWord(ws[0], this.words[was]) >= 0.8 ? { ptr: was, trail: this.trail.length - ws.length, slip } : null;
       return;
     }
     const from = this.ayat[this.words[Math.max(0, Math.min(this.ptr, this.words.length) - 1)].idx]; // last ayah reached
@@ -760,6 +769,7 @@ export class PositionTracker {
     this.trim(0);
     this.tail = [];
     this.tailOf = -1;
+    this.backFrom = null;
     this.hafsAt.clear();
     this.reached = this.ptr;
     this.slipFrom = -1;
@@ -1249,6 +1259,27 @@ export class PositionTracker {
   pendingFits(): boolean {
     const last = normalizeTranscript(this.pending).trim();
     return !last || this.ptr >= this.words.length || this.callsNext(last) || simWord(last, this.words[this.ptr]) >= 0.72;
+  }
+
+  /** Since the mark he was followed back to a place behind him (backFrom): the word that was due before that, or -1. */
+  wentBackSince(m: { trail?: number }): number {
+    return this.backFrom && m.trail !== undefined && this.backFrom.trail >= m.trail ? this.backFrom.ptr : -1;
+  }
+
+  /** That going back was the slip itself, not a return: a «أعد» fell on it. His place is the word that was due again
+   *  (returned). 2026-11-19 21:47, 185 s: due 27:43 «فلما جاءت قيل أهكذا عرشك», he said «فلما جاء سليمان قال أهكذا…», the
+   *  opening of 27:37: followed back there as a return; the «أعد» named 27:37 as the place to go back to, and 27:43 read
+   *  right next was «skip 27:37→27:43», a second «أعد» (221 s). */
+  undoBack(): number {
+    const b = this.backFrom;
+    this.backFrom = null;
+    if (!b) return -1;
+    this.ptr = Math.min(b.ptr, this.words.length);
+    this.slipFrom = b.slip;
+    this.skipped = null;
+    this.tail = [];
+    this.onTrack = true;
+    return this.ptr;
   }
 
   /** The word of his not yet complete is a «يا» waiting for the word it calls (feed), and the mushaf's next word holds

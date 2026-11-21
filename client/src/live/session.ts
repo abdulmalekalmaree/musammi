@@ -1846,7 +1846,7 @@ export class RecitationSession {
    *  (11-09 23:02: «ما يافكون» after «قالوا يا موسى إما أن تلقي…» said for 26:42; 23:10: «كذلك» after «وزروع ونخل كريم»
    *  said for 26:58), and so does the next session. Returns what the why-answer needs: the words heard in those
    *  stretches, the mushaf's from where they began, and the first words not followed. */
-  private backTo(): { heard: string; printed: string; where: string; missed: string } | null {
+  private backTo(): { heard: string; printed: string; where: string; missed: string; undone?: number } | null {
     const t = this.tracker;
     const mine = this.cuts.filter((c) => c.of === t.ayat);
     let k = mine.length - 1;
@@ -1857,18 +1857,29 @@ export class RecitationSession {
       k = i;
     }
     const r = t.since(mine[k].m);
-    if (r.brk >= 0) t.slipAt(r.brk);
+    // the stretch it judges took the tracker back to an ayah behind him that opens like the words due: the «أعد» says
+    // that was no return but the slip. His place is the word that was due (tracker.undoBack)
+    const was = t.wentBackSince(mine[k].m);
+    const brk = was >= 0 ? t.undoBack() : r.brk;
+    if (was >= 0) this.ev.onEvent(`went back on a slip: his place stays ${this.where(t.ayahAt(brk))}`);
+    else if (brk >= 0) t.slipAt(brk);
     const heard = mine.slice(k).map((c) => c.said.trim()).filter(Boolean).join(' ');
-    const from = r.brk >= 0 ? Math.min(mine[k].m.at, r.brk) : mine[k].m.at;
-    const to = Math.min(from + 30, t.ayahEnd(Math.max(t.at() - 1, r.brk, from)));
+    const from = was >= 0 ? brk : brk >= 0 ? Math.min(mine[k].m.at, brk) : mine[k].m.at;
+    const to = Math.min(from + 30, t.ayahEnd(Math.max(was >= 0 ? from : t.at() - 1, brk, from)));
     const first = t.ayahAt(from);
     const name = first ? (this.deps.mushaf.surahs.find((x) => x.no === first.s)?.name_ar ?? String(first.s)) : '';
     return {
       heard,
       printed: t.printed(from, to),
       where: first ? `سورة ${name}، الآية ${first.a}` : '',
-      missed: r.brk >= 0 ? t.printed(r.brk, Math.min(r.brk + 4, t.ayahEnd(r.brk))) : '',
+      missed: brk >= 0 ? t.printed(brk, Math.min(brk + 4, t.ayahEnd(brk))) : '',
+      undone: was >= 0 ? brk : undefined,
     };
+  }
+
+  /** «26:70» of an ayah, for the events. */
+  private where(a?: Ayah): string {
+    return a ? `${a.s}:${a.a}` : '?';
   }
 
   /** The fath: in salat when the reciter stopped or repeated where they stopped (asking for what follows), out of it
@@ -2391,12 +2402,13 @@ export class RecitationSession {
         if (this.judgedAudio?.recited) this.redoAudio = { ...this.judgedAudio, at: Date.now() };
         // what this «أعد» was about: the stretches it judged (not their last piece alone) and the word to go back to
         const back = this.praying ? null : this.backTo();
+        if (back?.undone !== undefined) this.judgedTo = this.tracker.mark(); // his place is the due word again
         this.redoFacts = back?.heard ? back : this.lastStretch;
         // (kept with the session: what the «أعد» fell on as the app saw it, for whoever checks it against the audio)
         if (back) this.ev.onEvent(`«أعِد» on «${back.heard.slice(-60)}»${back.missed ? `: back to «${back.missed}» (${back.where})` : ': nothing of the mushaf left unread'}`);
         if (this.redoFacts) this.redos.push({ at: Date.now(), ...this.redoFacts });
         this.ev.onVerdict?.('redo');
-        this.missed();
+        this.missed(back?.undone);
         this.lessonRedo();
       }
       // He said «افتح» and Google wrote nothing of it (the 11-10 runs of his 23:02 audio, twice of twice at 98 s): the
@@ -2577,16 +2589,21 @@ export class RecitationSession {
     if (gaps.length) this.ev.onWords(gaps, false);
   }
 
-  /** A «أعد»: what the stretch wrote is taken back, and its place marked. */
-  private missed() {
+  /** A «أعد»: what the stretch wrote is taken back, and its place marked. `due`: the stretch was followed at an ayah
+   *  behind him and that was the slip (backTo): the words it wrote there were written by his own reading of them
+   *  before and stay; the mark and the page are at the word that was due. */
+  private missed(due?: number) {
     if (!this.ev.onWords) return;
     const t = this.tracker;
-    if (this.stretchHits.length && t.ayat === this.hitsOf)
-      this.ev.onWords(this.stretchHits.map((k) => t.printedAt(k)).filter((x): x is WordAt => !!x), true);
-    const at = this.stretchHits.length ? Math.min(...this.stretchHits) : t.at();
+    const hits = due === undefined ? this.stretchHits : this.stretchHits.filter((k) => k >= due);
+    if (hits.length && t.ayat === this.hitsOf)
+      this.ev.onWords(hits.map((k) => t.printedAt(k)).filter((x): x is WordAt => !!x), true);
+    const at = due ?? (hits.length ? Math.min(...hits) : t.at());
     this.stretchHits = [];
     this.lastJudged = -1; // he repeats: what he skipped then is not «said»
-    this.ev.onMiss?.(t.printedAt(at) ?? null);
+    const w = t.printedAt(at) ?? null;
+    this.ev.onMiss?.(w);
+    if (due !== undefined && w && !this.exam && !this.mushafAudio) this.ev.onPlace?.(w);
   }
 
   /** The robust farsh words the tracker just heard: in Hafs's form, or in this riwaya's own. */
