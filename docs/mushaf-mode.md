@@ -54,6 +54,7 @@ detection, exams, recordings and the stop word «حسبك». What differs:
 | In prayer | «سبحان الله» on a mistake, and the fath | «سبحان الله» on a mistake, **no fath** (any other reply is muted by the app, not only by the prompt; a «أعِد» the teacher says there is played as the recorded «سبحان الله») |
 | The teacher's own voice | words of the mushaf near the place are muted while he recites (an unasked fath) | the same whatever his last stretch looked like, unless he asked in words; praise («أحسنت») over a recitation that goes on is muted too (it stays after a correction, at a surah's end, when he asks) |
 | Another surah asked for by voice | opened | opened and shown at once; asked for in one or two words: the teacher asks first |
+| A bare command of one or two words («اقرأ», «شغّل», «افتح الآن») that the second ear did not hear | run | not run (`madeUp`): the transcription writes these words for the end of an ayah or a guest's other language; said again within 30 s, typed or tapped, or with no second reading: run |
 | Tafsir | Ibn Juzay, and the owner's Shamela tafsirs | none (the tool is not declared) |
 | «أرني الآية» | a card with the ayah | the page of that ayah, shown |
 | A recording | plays | plays, turns to its page, shows it, follows al-Kushi word by word |
