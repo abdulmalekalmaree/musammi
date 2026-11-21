@@ -230,5 +230,51 @@ function live(open: [number, number], at: [number, number, number], opts: { scre
   check('…and the word he stopped on is a word changed in its own stretch, not in the next', next.odd === mu.odd + 1 && u.odd === next.odd, { before: mu.odd, atCut: next.odd, now: u.odd });
 }
 
+// ── M3b. Out of salat: opening letters written as another opening's do not overrule the teacher ────────────────────
+// The review's probe4: «طسم» for «طس» at 27:1 (the known slip of al-Naml: al-Shuʿarāʾ and al-Qaṣaṣ open «طسم») and «الم»
+// for «المص» at 7:1 were muted on d257fa6. The one session finding behind the rule (11-19 21:08, 733 s) is a «طس» said
+// right that both hearings wrote «طسم»: the transcript cannot tell the two, so the teacher decides
+// (reference.ts OPENINGS_VOUCH = false). That false «أعد» is played again.
+{
+  for (const screen of ['talk', 'mushaf'] as const) {
+    const at = (open: [number, number], words: string, pause: number | null = null) => {
+      const x = live(open, [open[0], open[1], 0], { screen });
+      x.read(words, pause);
+      const r = x.say('أعِد');
+      return { ...r, pos: x.pos(), back: x.events.find((e) => e.startsWith('«أعِد» on')) ?? '' };
+    };
+    let r = at([27, 1], 'طسم');
+    check(`${screen}: «طسم» alone for «طس» at 27:1: «أعد» is played`, r.played && !r.muted, r);
+    r = at([27, 1], 'طسم تلك آيات القرآن');
+    check(`${screen}: «طسم تلك آيات القرآن» at 27:1: played`, r.played && !r.muted, r);
+    check(`${screen}: …his place is followed all the same (after «القرآن»), and the word to go back to is «طس»`, r.pos === '27:1:4' && /back to «طس/.test(r.back.replace(/[ً-ٰٟۖ-ۭ]/g, '')), r);
+    r = at([27, 1], 'طسم ، تلك آيات القرآن وكتاب مبين.', 0);
+    check(`${screen}: 27:1 written «طسم ، تلك آيات القرآن وكتاب مبين.» (his «طس» said right, 733 s): played again (the teacher's)`, r.played && !r.muted, r);
+    r = at([7, 1], 'الم كتاب أنزل إليك');
+    check(`${screen}: «الم كتاب أنزل إليك» for «المص» (7:1): played`, r.played && !r.muted, r);
+    r = at([26, 1], 'طس تلك آيات الكتاب');
+    check(`${screen}: «طس تلك آيات الكتاب» for «طسم» (26:1): played`, r.played && !r.muted, r);
+    r = at([27, 1], 'طس تلك آيات القرآن');
+    check(`${screen}: «طس تلك آيات القرآن» as the mushaf has it: not played, as before`, !r.played && r.muted.startsWith('muted'), r);
+    r = at([7, 1], 'المص كتاب أنزل إليك');
+    check(`${screen}: «المص كتاب أنزل إليك» as the mushaf has it: not played`, !r.played && r.muted.startsWith('muted'), r);
+    r = at([26, 1], 'طسم');
+    check(`${screen}: «طسم» alone at 26:1 (a whole short ayah read right): not played, as before`, !r.played && r.muted.startsWith('muted'), r);
+  }
+  // the second ear wrote the same letters: it cannot vouch for them either
+  let t = tracker([27, 1], [27, 1, 0]);
+  let m = t.mark();
+  t.feed('ط س م تلك آيات القرآن وكتاب مبين ');
+  let o = secondOpinion(t.ayat, diffs, m.at, 'ط س م تلك آيات القرآن وكتاب مبين', t.heardSince(m));
+  check('the second ear on «ط س م تلك آيات القرآن وكتاب مبين» at 27:1: not right', !o.right, o);
+  // …and where the first transcript dropped a letter name that the second ear wrote, the ear's reading is right as it
+  // stands: that direction needs no rule
+  t = tracker([26, 1], [26, 1, 0]);
+  m = t.mark();
+  t.feed('طس تلك آيات الكتاب المبين لعلك ');
+  o = secondOpinion(t.ayat, diffs, m.at, 'طسم تلك آيات الكتاب المبين لعلك', t.heardSince(m));
+  check('26:1 written «طس…» by the first hearing and «طسم…» by the second ear: the ear reads it right', o.right, o);
+}
+
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);
