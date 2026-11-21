@@ -121,5 +121,43 @@ function reply(said: string, stretch: string, opts: { open: [number, number]; at
   }
 }
 
+// ── 2. A stretch cut inside a word ────────────────────────────────────────────────────────────────────────────────
+// 11-19 21:08, 183 s: «إني أخاف عليكم عذاب يوم عظيم» in one breath (Muaalem: «…ءَخَاافُعَلَيكُمعابَيَومِن…»), cut at a
+// dip after «عليكـ»; both hearings wrote «إني أخاف عليك», «أعد» played. 22:13, 14 s: «ويكشف السوء | ويجعل|كم خلفاء».
+{
+  let rep = reply('أعِد', 'إني أخاف عليك', { open: [26, 128], at: [26, 134, 0], before: 'وجنات وعيون', mode: 'mushaf' });
+  check('«إني أخاف عليك» ending a stretch at «عليكم» (183 s): not played', !rep.played && rep.muted.startsWith('muted (breath)'), rep);
+  rep = reply('أعِد', 'إني أخاف عليك عذاب يوم عظيم', { open: [26, 128], at: [26, 134, 0], before: 'وجنات وعيون', mode: 'mushaf' });
+  check('«عليك» for «عليكم» inside a stretch (words after it): played', rep.played && !rep.muted, rep);
+  rep = reply('أعِد', 'ويجعل', { open: [27, 60], at: [27, 64, 6], before: 'السوء', mode: 'mushaf' });
+  check('«السوء | ويجعل» ending at «ويجعلكم» (22:13, 14 s): not played', !rep.played && rep.muted.startsWith('muted'), rep);
+  rep = reply('أعِد', 'وجعل', { open: [27, 60], at: [27, 64, 6], before: 'السوء', mode: 'mushaf' });
+  check('«وجعل» for «ويجعلكم» (not its head): played', rep.played && !rep.muted, rep);
+  // «أمن يجيب المضـ | ـطر إذا دعاه» (22:11, 45 s): the head ends a stretch, the tail opens the next
+  let t = tracker([27, 60], [27, 64, 0]);
+  let m = t.mark();
+  t.feed('أمن يجيب المض ');
+  check('«المض» ending a stretch reaches «المضطر»', t.position()?.word === 3, t.position());
+  t.cut();
+  t.feed('طر إذا دعاه ويكشف السوء ');
+  let r = t.since(m);
+  check('…and «طر» opening the next one is its tail, not a word: nothing broke', r.brk < 0 && !r.broke && t.position()?.word === 7, { r, pos: t.position()?.word });
+  // a word after it in the same stretch (no cut between): it was not the cut's doing
+  t = tracker([27, 32], [27, 33, 0]);
+  m = t.mark();
+  t.feed('قال ');
+  t.feed('نحن أولو قوة ');
+  r = t.since(m);
+  check('«قال» for «قالوا» with words after it in the same stretch: not read', r.brk >= 0, r);
+  // the second ear's reading may end at the same cut
+  t = tracker([26, 128], [26, 134, 0]);
+  m = t.mark();
+  t.feed('وجنات وعيون ');
+  t.cut();
+  t.feed('إني أخاف عليك ');
+  const o = secondOpinion(t.ayat, diffs, m.at, 'وجنات وعيون إني أخاف عليك', t.heardSince(m));
+  check('the second ear on «وجنات وعيون إني أخاف عليك»: right', o.right, o);
+}
+
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);

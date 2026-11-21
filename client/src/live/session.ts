@@ -467,7 +467,7 @@ export class RecitationSession {
   // A fath was asked for: the generation that closes the empty activity comes first and says nothing; reopening
   // then (the reciter is often already repeating) cancels the fath itself, so the turn waits for it.
   private fathPending = false;
-  private stretchMark: { reached: number; matched: number; seen: number; exact: number } | null = null; // the tracker when the stretch closed
+  private stretchMark: { reached: number; matched: number; seen: number; exact: number; trail?: number } | null = null; // the tracker when the stretch closed
   private lastCut: ReturnType<PositionTracker['mark']> | null = null; // the tracker at the last cut, and at the one before it,
   private stretchFrom: ReturnType<PositionTracker['mark']> | null = null; // where the stretch just closed began
   private judgedTo: ReturnType<PositionTracker['mark']> | null = null; // the tracker when the model's last «أعد» ended
@@ -1476,7 +1476,7 @@ export class RecitationSession {
     }
     if (cut || (this.cutOwed && this.seg.silentMs >= DEFAULT_PAUSES.pauseMs)) {
       this.cutOwed = false;
-      this.stretchMark = { reached: this.tracker.reached, matched: this.tracker.matched, seen: this.tracker.seen, exact: this.tracker.exact };
+      this.stretchMark = { ...this.tracker.mark(), reached: this.tracker.reached };
       this.stretchFrom = this.lastCut;
       this.lastCut = this.tracker.mark();
       this.tracker.cut(); // the words that come back now are this stretch's: placed together, not with the one before
@@ -1679,7 +1679,7 @@ export class RecitationSession {
     const m = this.stretchMark;
     if (!m) return false;
     const seen = this.tracker.seen - m.seen;
-    return seen >= 2 && this.tracker.exact - m.exact === seen && this.tracker.midAyah();
+    return seen >= 2 && this.tracker.exactSince(m) === seen && this.tracker.midAyah();
   }
 
   /** Out of salat: the whole stretch read right and stopped inside an ayah. A «أعد» then is the same false alarm

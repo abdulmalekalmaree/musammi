@@ -426,9 +426,52 @@ export class PositionTracker {
   private placing = 0; // words of the stretch being placed that are on the trail already (its earlier pieces)
   private better = -1; // …and how many of them the pieces followed in order: placed where it was only if that reads better
   private placed = false; // placeStretch found the stretch a place
+  /** A stretch's last word that is only the head of the mushaf's word there: the app's own cut fell inside the word
+   *  (a stretch is cut at a dip of 200 ms, which a soft consonant makes), and the transcript writes what it got of it.
+   *  2026-11-19 21:08, 183 s: «إني أخاف عليكم | عذاب يوم عظيم» read in one breath, cut after «عليكـ»; both hearings
+   *  wrote «عليك», no guard could vouch for the stretch, and «أعد» played. 22:13, 14 s: «ويجعل» for «ويجعلكم». Such a
+   *  word counts as read while it is the last one heard (shortAt, its place on the trail), and for good once the next
+   *  cut finds it still the last (shortKept): a word after it in the same stretch means it was not the cut's doing.
+   *  shortOdd: it would have counted as a word changed (odd), which is put back if it turns out not to be the last. */
+  private shortAt = -1;
+  private shortOdd = false;
+  private shortKept = new Set<number>();
+  private tailOf = -1; // the range's word whose head ended the stretch last cut: its tail may open the next one
+
+  /** `w` is the head of the mushaf's word k, three letters at least and most of the word, one to three letters short. */
+  private headOf(w: string, k: number): boolean {
+    const W = this.words[k];
+    if (!W || w.length < 3) return false;
+    return [W.w.replace(/ءا/g, 'ا'), W.v].some(
+      (f) => !!f && f.length > w.length && f.length - w.length <= 3 && w.length >= f.length * 0.55 && (f.startsWith(w) || seatFold(f).startsWith(seatFold(w))),
+    );
+  }
+
+  /** The word at trail index i was cut short by a cut (see shortAt): read, as far as anyone can tell. */
+  private forgiven(i: number): boolean {
+    return this.shortKept.has(i) || (i === this.shortAt && i === this.trail.length - 1);
+  }
+
+  /** How many words heard since the mark were cut short by a cut. */
+  private shortSince(m: { trail?: number }): number {
+    if (m.trail === undefined) return 0;
+    let n = this.shortAt >= m.trail && this.shortAt === this.trail.length - 1 ? 1 : 0;
+    for (const i of this.shortKept) if (i >= m.trail) n++;
+    return n;
+  }
+
+  /** Words heard since the mark that are the mushaf's own at their place (a last word cut short by the cut among them). */
+  exactSince(m: { exact: number; trail?: number }): number {
+    return this.exact - m.exact + this.shortSince(m);
+  }
 
   /** A word heard, onto the trail: followed at word k of the range (-1: nowhere), as the mushaf has it or not. */
   private walked(w: string, k: number) {
+    // a word after one taken as cut short, in the same stretch: that one was not the stretch's last
+    if (this.shortAt >= 0 && this.shortAt === this.trail.length - 1) {
+      if (this.shortOdd) this.odd++;
+      this.shortAt = -1;
+    }
     this.trail.push(k);
     this.said.push(w);
     if (k >= 0 && this.strays(w, k)) this.loose.add(this.trail.length - 1);
@@ -447,6 +490,8 @@ export class PositionTracker {
     this.trail.length = Math.min(this.trail.length, Math.max(0, n));
     this.said.length = this.trail.length;
     for (const i of [...this.loose]) if (i >= this.trail.length) this.loose.delete(i);
+    for (const i of [...this.shortKept]) if (i >= this.trail.length) this.shortKept.delete(i);
+    if (this.shortAt >= this.trail.length) this.shortAt = -1;
   }
 
   /** The words (index into the range's words) last heard in Hafs's form at a robust farsh: his line marks their
@@ -507,6 +552,8 @@ export class PositionTracker {
       // the stretch's words on the trail: each where it was placed (its pieces, already there, are taken back first)
       this.trim(this.trail.length - this.placing);
       f.per.forEach((k, i) => this.walked(ws[i], k));
+      const end = f.per[ws.length - 1];
+      if (end >= 0 && !this.exactly(ws[ws.length - 1], end) && this.headOf(ws[ws.length - 1], end)) [this.shortAt, this.shortOdd] = [this.trail.length - 1, false];
       // ...and the words heard just before it that the mushaf has just before its place: a first piece cut off from the
       // stretch («فأتبعوهم مشرقين» | «فلما تراءى الجمعان…», back at 26:60 after a «أعد»: 11-09 23:14) is his reading too
       const head = this.trail.length - ws.length;
@@ -668,6 +715,7 @@ export class PositionTracker {
     this.hits = [];
     this.trim(0);
     this.tail = [];
+    this.tailOf = -1;
     this.hafsAt.clear();
     this.reached = this.ptr;
     this.slipFrom = -1;
@@ -741,7 +789,14 @@ export class PositionTracker {
     const done = this.joinVocative(joinLetters(normalizeTranscript(this.numbersAsWords(this.pending.slice(0, lastSpace)))));
     this.pending = this.pending.slice(lastSpace + 1);
     const before = this.ptr;
-    const ws = done.split(' ').filter((w) => w.length >= 2);
+    const heard = done.split(' ').filter((w) => w.length >= 2);
+    // the stretch before ended inside a word (its head was heard): what opens this one may be that word's tail, no word
+    if (this.tailOf >= 0 && heard.length) {
+      const W = this.words[this.tailOf];
+      if (W && [W.w, W.v].some((f) => !!f && f.length > heard[0].length && f.endsWith(heard[0]))) heard.shift();
+      this.tailOf = -1;
+    }
+    const ws = heard;
     if (ws.length >= 4) this.tail = []; // a piece long enough to be placed by itself
     if (!this.tail.length) this.tailAt = this.ptr;
     this.placed = false;
@@ -757,8 +812,8 @@ export class PositionTracker {
     }
     let words = 0, inOrder = 0;
     const sure = this.matched >= 6, h0 = this.hits.length; // (placeStretch's rule: no skip before the place is confirmed)
-    for (const w of done.split(' ')) {
-      if (!w || w.length < 2) continue;
+    for (let i = 0; i < ws.length; i++) {
+      const w = ws[i];
       this.seen++;
       words++;
       let best = -1, bestScore = 0.72;
@@ -768,13 +823,22 @@ export class PositionTracker {
         const sc = simWord(w, this.words[k]) - Math.abs(k - this.ptr) * 0.004;
         if (sc > bestScore) { bestScore = sc; best = k; }
       }
+      // the last word so far, only the head of the mushaf's word at its place (the due word, when it reached none):
+      // the cut fell inside it (shortAt)
+      let short = false;
+      if (i === ws.length - 1) {
+        const k = best >= 0 ? best : this.ptr;
+        if (k <= this.ptr + 1 && !this.exactly(w, k) && this.headOf(w, k)) [short, best] = [true, k];
+      }
       if (!this.placed) this.walked(w, best); // (a stretch placeStretch took where it was is on the trail already)
       if (best >= 0) {
         // exact only in this riwaya's own form: a Hafs form reaches the word but may be a real slip
         const W = this.words[best]; // «ءامنوا» is transcribed «امنوا»; the spoken form is this riwaya's own word too
         const own = Math.max(sim(w, W.w.replace(/ءا/g, 'ا')), W.v ? sim(w, W.v) : 0, sim(seatFold(w), seatFold(W.w)));
-        if (own - Math.abs(best - this.ptr) * 0.004 >= 0.88) this.exact++;
-        else if (!noiseLike(w, W.w) && !(W.v && noiseLike(w, W.v))) this.odd++;
+        const changed = !noiseLike(w, W.w) && !(W.v && noiseLike(w, W.v));
+        if (short) [this.shortAt, this.shortOdd] = [this.trail.length - 1, changed];
+        else if (own - Math.abs(best - this.ptr) * 0.004 >= 0.88) this.exact++;
+        else if (changed) this.odd++;
         if (W.h && sim(w, W.h) > own) this.hafs++;
         if (best >= this.ptr && best <= this.ptr + 2) inOrder++;
         this.hits.push(best);
@@ -841,6 +905,13 @@ export class PositionTracker {
   /** A stretch ended (the session cut it): the pieces that come next are another stretch. */
   cut() {
     this.tail = [];
+    // the last word heard is the head of its word: this cut's stretch comes next, so the one before ended inside it
+    this.tailOf = -1;
+    if (this.shortAt >= 0 && this.shortAt === this.trail.length - 1) {
+      this.shortKept.add(this.shortAt);
+      this.tailOf = this.trail[this.shortAt];
+    }
+    this.shortAt = -1;
   }
 
   /** How many of a stretch's first words a fit follows one after the other from an ayah's first word (0: its first
@@ -916,10 +987,11 @@ export class PositionTracker {
     let reach = 0, passed = -1;
     for (let i = from; i < this.trail.length; i++) {
       const k = this.trail[i];
-      if (k < 0 || this.loose.has(i)) continue;
+      const off = (j: number) => this.loose.has(j) && !this.forgiven(j);
+      if (k < 0 || off(i)) continue;
       reach = Math.max(reach, k + 1);
       const p = i > from ? this.trail[i - 1] : -1;
-      if (passed < 0 && p >= 0 && !this.loose.has(i - 1) && k > p + 1 && k <= p + 4 && !cuts.includes(i)) passed = p + 1;
+      if (passed < 0 && p >= 0 && !off(i - 1) && k > p + 1 && k <= p + 4 && !cuts.includes(i)) passed = p + 1;
     }
     return { words: this.trail.length - from, reach, passed };
   }
@@ -1112,7 +1184,7 @@ export class PositionTracker {
         pass = 0; // he went back: another run (k = p - 1 is the last word again: a stutter, a doubled word)
         back = true;
       }
-      if (this.loose.has(i)) lose(k);
+      if (this.loose.has(i) && !this.forgiven(i)) lose(k);
       else {
         if (k === brk && back) brk = -1; // gone back to and read right this time (the due word after an added one is no mending)
         pass++;
@@ -1175,9 +1247,9 @@ export class PositionTracker {
   /** Since the mark: one or two words, each exactly the mushaf's next at his place (going back to read them again is no
    *  jump), none in its Hafs form, stopped inside an ayah: he paused after a word or two and goes on. A «أعد» on that is
    *  the model taking an unfinished phrase for a wrong one (11-09 campaign: «طسم» alone, resumed at 26:2). */
-  shortRight(m: { seen: number; exact: number; jumps: number; hafs?: number; at?: number }): boolean {
+  shortRight(m: { seen: number; exact: number; jumps: number; hafs?: number; at?: number; trail?: number }): boolean {
     const seen = this.seen - m.seen;
-    return seen >= 1 && seen <= 2 && this.exact - m.exact === seen && this.jumps === m.jumps && this.hafs === (m.hafs ?? 0) && this.onTrack &&
+    return seen >= 1 && seen <= 2 && this.exactSince(m) === seen && this.jumps === m.jumps && this.hafs === (m.hafs ?? 0) && this.onTrack &&
       (this.midAyah() || this.wholeAyah(m.at));
   }
 
@@ -1190,9 +1262,9 @@ export class PositionTracker {
       (this.ptr === this.words.length || this.words[this.ptr].idx !== idx);
   }
 
-  readRight(m: { seen: number; exact: number; jumps: number }): boolean {
+  readRight(m: { seen: number; exact: number; jumps: number; trail?: number }): boolean {
     const seen = this.seen - m.seen;
-    if (!(seen >= 3 && this.exact - m.exact === seen && this.jumps === m.jumps && this.onTrack && this.midAyah())) return false;
+    if (!(seen >= 3 && this.exactSince(m) === seen && this.jumps === m.jumps && this.onTrack && this.midAyah())) return false;
     const last = normalizeTranscript(this.pending).trim(); // feed keeps a word until it is complete: the stretch's last one
     return !last || this.callsNext(last) || sim(last, this.words[this.ptr].w.replace(/ءا/g, 'ا')) >= 0.88;
   }
