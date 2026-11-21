@@ -1,7 +1,7 @@
 // The owner's mushaf-mode sessions of 2026-11-17 → 11-21 (archive/campaign-2026-11-21/F-known-issues.md): what went wrong
 // in them, each case as the session's own transcript wrote it, against the mushaf of the place (Warsh). The verdict on
 // each «أعد» was made on the audio (Whisper with word times and the Muaalem phoneme model beside Gemini's transcripts).
-// Also here: what the 11-21 live runs of that audio showed (§7, §8, §17–20), HANDOFF's open bugs (§6, §15), and the
+// Also here: what the 11-21 live runs of that audio showed (§7, §8, §17–21), HANDOFF's open bugs (§6, §15), and the
 // salat word on the page (§12).
 // Build: client/node_modules/.bin/esbuild test/study_1119.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/s1119.mjs
 // Run:   node /tmp/hw/s1119.mjs   (from the repo root; exit 1 on a failure)
