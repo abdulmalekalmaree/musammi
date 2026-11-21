@@ -77,6 +77,7 @@ class FakeAudio {
       return Promise.reject(new Error('404'));
     }
     this.paused = false;
+    setTimeout(() => this.fire('playing'), 1);
     const m = this.src.match(/#t=([\d.]+),([\d.]+)/);
     if (m) {
       const [a, b] = [Number(m[1]), Number(m[2])];
@@ -513,6 +514,29 @@ const html = (el: React.ReactElement) => renderToStaticMarkup(el);
   const app = readFileSync('client/src/App.tsx', 'utf8');
   const body = app.slice(app.indexOf('onTranslationAudio: async'), app.indexOf('onTranslationAudio: async') + 400);
   check('N1 App: the menu\'s translation in a session stops nothing «by him» first (no stopMushaf(true))', !/stopPlaying\(\)/.test(body), body.slice(0, 120));
+}
+
+// ── N3. in a session, a translation whose every clip fails: the teacher is told to say so ──
+{
+  const S = newSession();
+  events.length = 0;
+  FakeAudio.fail = 'cdn.islamic.network';
+  await call(S, 'play_translation', { surah: 67, ayah: 1, language: 'fr' });
+  const sentBefore = S.sent.findIndex((m: any) => m.toolResponse);
+  const t0 = Date.now();
+  while (S.mushafAudio && Date.now() - t0 < 3000) await sleep(20);
+  await sleep(1700);
+  FakeAudio.fail = '';
+  clearTimeout(S.idleTimer);
+  const note = S.sent.slice(sentBefore).find((m: any) => /تعذّر تشغيل تسجيل الترجمة/.test(m.realtimeInput?.text ?? ''));
+  check('N3 every clip failed in a session: the teacher gets a note to say so (and the event is logged)', !!note && events.includes('translation: no clip could be played'), S.sent.slice(sentBefore));
+  // one that played: no such note
+  events.length = 0;
+  await call(S, 'play_translation', { surah: 67, ayah: 1, language: 'en' });
+  const t1 = Date.now();
+  while (S.mushafAudio && Date.now() - t1 < 3000) await sleep(20);
+  clearTimeout(S.idleTimer);
+  check('N3 …not when it played', !events.includes('translation: no clip could be played'));
 }
 
 console.log(fails ? `${fails} FAILED` : 'all passed');

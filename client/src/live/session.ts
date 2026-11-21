@@ -3434,6 +3434,14 @@ export class RecitationSession {
         }, REPEAT_GAP_MS);
         return;
       }
+      // every clip of a translation failed (offline, the host down): the teacher said «يُشغَّل الآن» and he heard
+      // nothing, so the teacher is told to say why (review N3)
+      if (why === 'error' && list && !sounded) {
+        this.ev.onEvent('translation: no clip could be played');
+        const note = () => this.ready && !this.stopped && this.send({ realtimeInput: { text: '(ملاحظة آلية من التطبيق: تعذّر تشغيل تسجيل الترجمة (الشبكة أو موقع التسجيل)، فلم يسمع منه شيئاً. قل له ذلك في جملة واحدة.)' } });
+        if (this.toolPending) setTimeout(note, 1500); // (failed before the tool's own answer went: after it)
+        else note();
+      }
       this.stopMushaf();
       // (a translation's playlist is no lesson step: its end hands him nothing to repeat, review N1)
       if (why === 'end' && !list) this.playedOut();
@@ -3456,6 +3464,8 @@ export class RecitationSession {
     el.addEventListener('pause', () => done('pause'));
     el.addEventListener('ended', () => done('end'));
     el.addEventListener('error', () => done('error'));
+    let sounded = false; // a clip of the list played
+    el.addEventListener('playing', () => (sounded = true));
     el.play().catch(() => done('error'));
     if (ayat[0] && this.ev.onShow) {
       this.ev.onShow(ayat[0].id, true);
