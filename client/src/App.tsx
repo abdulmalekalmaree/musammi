@@ -18,7 +18,7 @@ import { BUILD, reloadIfStale } from './update';
 import { firstAyahOn, loadLayout, pageIndex, pageWords, wordKey, type MushafLayout } from './mushaf/layout';
 import type { HafsMark, MushafMarks } from './mushaf/MushafView';
 import type { CompactAyah } from './services/quranData';
-import { TranslationLine, TranslationRoot, closeTranslation, followForTranslation, openTranslation, trState } from './translations';
+import { TranslationLine, TranslationRoot, closeTranslation, followForTranslation, openTranslation, resetRecited, trState } from './translations';
 
 // m: the stretch as printed in the mushaf (read right): shown instead of the transcript, which is still saved
 // gone: taken off the screen, still saved
@@ -230,6 +230,7 @@ export const App: React.FC = () => {
   const [riwaya, setRiwayaState] = useState<RiwayaKey>(() => (PATH_MUSHAF ? 'warsh' : riwayaOf(store.get(RIWAYA_KEY)).key));
   const [showRiwayat, setShowRiwayat] = useState(false);
   const [mushaf, setMushaf] = useState<string | null>(null); // the recorded mushaf is playing
+  const playingNow = useRef(false); // the same, for the session's callbacks (its words move the place: not his)
   const [veil, setVeil] = useState(true); // in salat the screen goes dark (it must stay on); a tap lifts it
   // mushaf mode: the page instead of the conversation; then the page shown, the writing hidden, the words written,
   // where a «أعد» fell, the recording's word. The page's state is kept in both modes, so a switch shows it as it is.
@@ -483,6 +484,7 @@ export const App: React.FC = () => {
     surahNames = d.surahs;
     setRiwayaState(d.key);
     exam.current = { key: '', queue: [], n: 0 };
+    resetRecited(); // the line under the recitation: nothing of this riwaya finished yet
     return d;
   }
 
@@ -622,21 +624,23 @@ export const App: React.FC = () => {
     setMissed((prev) => new Set(prev).add(keyOf(at)));
   }
 
-  /** The recitation or a recording moved on: the page follows. */
-  function follow(at: WordAt) {
-    followForTranslation(at, riwayaRef.current); // T: the line under what he recites
+  /** The recitation or a recording moved on: the page follows. (The line under the recitation follows his own only:
+   *  a recording, or an ayah shown, moves the place too, review N5.) */
+  function follow(at: WordAt, notHis = playingNow.current) {
+    followForTranslation(at, riwayaRef.current, notHis); // T: the line under what he recites
     const p = now.current.pageOf?.get(keyOf(at));
     if (p) setPage(p);
   }
 
   function onShow(ayahId: number, recording: boolean) {
-    follow({ id: ayahId, k: 0 });
+    follow({ id: ayahId, k: 0 }, true);
     if (modeRef.current !== 'mushaf') return; // the conversation has its card; the page keeps its state
     if (recording) hiddenBefore.current ??= now.current.hidden;
     setHidden(false);
   }
 
   function onMushafAudio(label: string | null) {
+    playingNow.current = !!label;
     setMushaf(label);
     if (!label && hiddenBefore.current !== null) {
       setHidden(hiddenBefore.current);

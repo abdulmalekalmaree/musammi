@@ -546,5 +546,24 @@ const html = (el: React.ReactElement) => renderToStaticMarkup(el);
   check('N4 a Filipino phone (fil-PH): the Tagalog recording', languageOf('fil') === 'tl' && menuLanguage(man, null, ['fil-PH']) === 'tl', menuLanguage(man, null, ['fil-PH']));
 }
 
+// ── N5. the line under the recitation follows his recitation only, and starts afresh ──
+{
+  const st: any = await import('../client/src/translations/store.ts');
+  st.resetRecited();
+  st.followForTranslation({ id: 200, k: 0 }, 'warsh');
+  st.followForTranslation({ id: 201, k: 0 }, 'warsh', true); // a recording reaches the next ayah
+  st.followForTranslation({ id: 202, k: 0 }, 'warsh', true);
+  const afterRecording = st.trState().recited;
+  st.followForTranslation({ id: 203, k: 0 }, 'warsh');
+  st.followForTranslation({ id: 203, k: 4 }, 'warsh');
+  check('N5 a recording\'s words finish none of «his» ayat on the line', afterRecording === null && st.trState().recited === null, JSON.stringify(st.trState().recited));
+  st.followForTranslation({ id: 204, k: 0 }, 'warsh');
+  check('N5 …his own recitation does, as before', st.trState().recited?.id === 203);
+  const app = readFileSync('client/src/App.tsx', 'utf8');
+  const sw = app.slice(app.indexOf('async function switchRiwaya('), app.indexOf('async function switchRiwaya(') + 400);
+  check('N5 App: resetRecited at each riwaya switch (and so each start), a shown ayah and a recording are not his',
+    /resetRecited\(\)/.test(sw) && /follow\(\{ id: ayahId, k: 0 \}, true\)/.test(app) && /function follow\(at: WordAt, notHis = playingNow\.current\)/.test(app) && /playingNow\.current = !!label;/.test(app));
+}
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);

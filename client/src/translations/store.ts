@@ -70,9 +70,14 @@ export function setTranslationLine(on: boolean): void {
 let at: { id: number; riwaya?: string } | null = null;
 /**
  * The next word to recite moved (the session's onPlace): when it went on to the next ayah, the one before is
- * finished. A jump elsewhere finishes nothing.
+ * finished. A jump elsewhere finishes nothing. `notHis`: the place moved with a recording (the reciter's words) or a
+ * shown ayah, not his recitation: nothing is finished, and his next ayah does not count from it (review N5).
  */
-export function followForTranslation(next: { id: number; k: number }, riwaya?: string): void {
+export function followForTranslation(next: { id: number; k: number }, riwaya?: string, notHis = false): void {
+  if (notHis) {
+    at = null;
+    return;
+  }
   if (at && at.riwaya === riwaya && next.id === at.id + 1) set({ recited: { id: at.id, riwaya } });
   else if (at && (at.riwaya !== riwaya || next.id !== at.id)) set({ recited: null });
   at = { id: next.id, riwaya };
