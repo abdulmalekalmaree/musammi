@@ -366,6 +366,25 @@ type DataTool = 'past_sessions' | 'session_review' | 'ayah_count';
 // «كم عدد آيات سورة الملك؟»: the count is the riwaya's mushaf's (31 in Warsh), and the model answers from memory with the
 // Kufi count Hafs's mushaf has (30: agent T's probes of 11-21, 2 of 3). No tool holds it: the app's note does (sendAskData).
 const AYAH_COUNT_ASK = /(^| )(كم|ما عدد|عدد) ((هي|هو|عدد|من|في) )*(ايه|ايات|اياتها|ايها)( |$)|(^| )كم (فيها|في (هذه )?السوره|في سوره \S+) (من )?(ايه|ايات)( |$)/;
+// The number a short reply states, in figures or in words («إحدى وثلاثون», «مئتان وخمس وثمانون»): the sum of its number
+// words. NaN when it states none.
+const NUMBER_VALUE: Record<string, number> = {};
+for (const [n, forms] of [
+  [1, 'واحد واحده احد احدي'], [2, 'اثنان اثنين اثنتان اثنتين اثنا اثنتا اثني اثنتي'], [3, 'ثلاث ثلاثه'], [4, 'اربع اربعه'], [5, 'خمس خمسه'],
+  [6, 'ست سته'], [7, 'سبع سبعه'], [8, 'ثمان ثماني ثمانيه'], [9, 'تسع تسعه'], [10, 'عشر عشره'], [20, 'عشرون عشرين'], [30, 'ثلاثون ثلاثين'],
+  [40, 'اربعون اربعين'], [50, 'خمسون خمسين'], [60, 'ستون ستين'], [70, 'سبعون سبعين'], [80, 'ثمانون ثمانين'], [90, 'تسعون تسعين'],
+  [100, 'مائه مئه ميه'], [200, 'مائتان مائتين مئتان مئتين ميتين'],
+] as [number, string][]) for (const f of forms.split(' ')) NUMBER_VALUE[f] = n;
+export function numberSaid(text: string): number {
+  const digits = text.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).match(/\d+/g);
+  if (digits) return digits.length === 1 ? Number(digits[0]) : NaN;
+  let sum = 0, any = false;
+  for (const w of normalizeTranscript(text).split(' ')) {
+    const v = NUMBER_VALUE[w] ?? NUMBER_VALUE[w.replace(/^و/, '')];
+    if (v) [sum, any] = [sum + v, true];
+  }
+  return any ? sum : NaN;
+}
 const DATA_ASKS: { rx: RegExp; tool: 'past_sessions' | 'session_review' }[] = [
   { rx: /(^| )(اين|فين|وين|في اي (ايه|سوره|موضع|صفحه)) ?(بقيت|وقفت|وصلت|توقفت|انتهيت|كنت)( |$).*(اخر مره|المره (الماضيه|السابقه|الفايته)|الجلسه (الماضيه|السابقه)|البارح|امس)|(^| )(فين|وين) (بقيت|وقفت|وصلت)( |$)|(^| )في اي ايه بقيت( |$)/, tool: 'past_sessions' },
   { rx: /(^| )(راجع الجلسه|ما (هي )?اخطائي|اين وصلنا|فين وصلنا)( |$)/, tool: 'session_review' },
@@ -1741,7 +1760,8 @@ export class RecitationSession {
     // from memory, which leans to Hafs
     if (redo && !this.exam && this.refMissing) return 'no reference';
     // a question the app holds the data for, answered before the tool was called: from memory (the app's note follows)
-    if (this.dataAsk && !this.dataAsk.called && Date.now() - this.dataAsk.at < DATA_ASK_MS && !redo) return `no data: ${this.dataAsk.tool}`;
+    // (a surah's ayah count is judged at the answer's end, by the number it states: countHeld)
+    if (this.dataAsk && !this.dataAsk.called && Date.now() - this.dataAsk.at < DATA_ASK_MS && !redo && this.dataAsk.tool !== 'ayah_count') return `no data: ${this.dataAsk.tool}`;
     // the tool refused the change and the reply says it is done
     if (this.toolFailed && Date.now() - this.toolFailed.at < ASKED_MS && !redo && SAYS_DONE.test(norm)) return `tool failed: ${this.toolFailed.name}`;
     // a call repeated on nothing (not run again): its reply has nothing to say
@@ -1814,6 +1834,14 @@ export class RecitationSession {
     if (r && (r.broke || r.pass < r.words)) return false;
     const next = t.ayahAt(t.at() + 1), last = t.ayahAt(t.at() - 1);
     return !!next && !!last && next.s === last.s; // (two words or fewer left of the surah: its end is praised)
+  }
+
+  /** The reply now coming answers a question about a surah's ayah count (dataAsk): it is heard to its end before it
+   *  is played or not. Muted on its first words, a right answer was lost with the wrong ones, and the model, which
+   *  does not know it was muted, answered the app's note with the rest of its sentence («آية في مصحف ورش.», live 11-21). */
+  private countHeld(): boolean {
+    const d = this.dataAsk;
+    return !!d && d.tool === 'ayah_count' && !d.called && Date.now() - d.at < DATA_ASK_MS;
   }
 
   /** On the mushaf page there is no fath at all, so the mushaf's words near his place are one whatever his last stretch
@@ -2509,7 +2537,7 @@ export class RecitationSession {
       if (this.voiced && this.spoken) this.spoken.text = this.teacher;
       // the mushaf's words at his place may be the start of an unasked fath: held until three words tell (whyMute
       // judges a quote on three; on the first one it let «…ربهم وأولئك…» and «أن لهم أجراً حسناً» play, 11-09 campaign)
-      const held = soon || (!this.voiced && !this.muted && !redo && this.mayQuote(norm));
+      const held = soon || (!this.voiced && !this.muted && !redo && (this.countHeld() || this.mayQuote(norm)));
       if (!this.voiced && !this.muted && !held && !this.earWait && cleanSpoken(this.teacher)) {
         // no guard vouches for the stretch and the second ear's words of it are a moment away: the «أعِد» waits for them
         if (redo && this.earOpinion() === 'wait') this.earWait = { timer: setTimeout(() => this.earDecide(), EAR_WAIT_MS), ended: [], at: Date.now() };
@@ -2532,6 +2560,19 @@ export class RecitationSession {
           this.muted = true;
           this.mutedWhy = why;
           this.pending = [];
+        }
+        // the answer to «كم عدد آيات سورة …؟», held to its end: the mushaf's own count is played as it is; another count,
+        // or none, is not, and the app's note gives the count (answeredAsk)
+        else if (this.countHeld()) {
+          const want = this.deps.mushaf.surahs.find((x) => x.no === this.dataAsk?.s)?.ayah_count;
+          if (numberSaid(said) === want) {
+            this.dataAsk = null;
+            this.voice('');
+          } else {
+            this.muted = true;
+            this.mutedWhy = 'no data: ayah_count';
+            this.pending = [];
+          }
         }
         // a short reply held as a possible quote: all of it the mushaf's words at his place → an unasked fath, not played
         else if (this.mayQuote(norm, Infinity)) {

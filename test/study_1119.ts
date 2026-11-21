@@ -4,7 +4,7 @@
 // Build: client/node_modules/.bin/esbuild test/study_1119.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/s1119.mjs
 // Run:   node /tmp/hw/s1119.mjs   (from the repo root; exit 1 on a failure)
 import { readFileSync } from 'node:fs';
-import { RecitationSession, cleanSpoken } from '../client/src/live/session';
+import { RecitationSession, cleanSpoken, numberSaid } from '../client/src/live/session';
 import { secondOpinion } from '../client/src/live/ear';
 import { PositionTracker, rangeFrom, spokenForm } from '../client/src/live/reference';
 import { systemInstruction } from '../client/src/live/prompt';
@@ -687,11 +687,11 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
 // ── 17. «كم عدد آيات سورة الملك؟»: the riwaya's count, from the app ───────────────────────────────────────────────
 // Agent T's probes (11-21): the teacher answered 30, the Kufi count of Hafs's mushaf, in 2 of 3; Warsh's mushaf has 31.
 {
-  const count = (asked: string, screen: 'mushaf' | 'talk' = 'talk') => {
+  const count = (asked: string, screen: 'mushaf' | 'talk' = 'talk', first = 'عدد آياتها ثلاثون آية.') => {
     const p = page([27, 32], [27, 37, 0], screen);
     p.cut();
     p.hear(asked);
-    p.say('عدد آياتها ثلاثون آية.');
+    p.say(first);
     const note = p.sent.find((x) => x.includes('سأل عن عدد آيات')) ?? '';
     p.say('إحدى وثلاثون آية.');
     return { teacher: p.teacher.join(' | '), muted: p.events.filter((e) => e.startsWith('muted')).join(' | '), note: note.slice(0, 160), asks: p.events.filter((e) => e.startsWith('asks')).join() };
@@ -699,6 +699,15 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   let r = count('كم عدد آيات سورة الملك');
   check('«كم عدد آيات سورة الملك»: the answer from memory is held, the app gives Warsh\'s count (31), the answer to that is played',
     r.muted.startsWith('muted (no data: ayah_count)') && /سورة المُلك: هي 31 آية في مصحف ورش/.test(r.note) && r.teacher === 'إحدى وثلاثون آية.', r);
+  // an answer that states the mushaf's count is played as it is: no note, nothing said twice
+  r = count('كم عدد آيات سورة الملك', 'talk', 'عدد آيات سورة الملك إحدى وثلاثون آية.');
+  check('…«إحدى وثلاثون آية» from the teacher itself: played as it is, no note', r.teacher.startsWith('عدد آيات سورة الملك إحدى وثلاثون آية.') && r.note === '' && !r.muted.includes('no data'), r);
+  r = count('كم عدد آيات سورة البقرة', 'talk', 'مئتان وخمس وثمانون آية.');
+  check('…«مئتان وخمس وثمانون» for al-Baqara (285 in Warsh): played', r.note === '' && r.teacher.startsWith('مئتان وخمس وثمانون آية.'), r);
+  r = count('كم عدد آيات سورة البقرة', 'talk', 'مئتان وست وثمانون آية.');
+  check('…«مئتان وست وثمانون» (Hafs\'s 286): held back, the note gives 285', r.muted.startsWith('muted (no data: ayah_count)') && r.note.includes('هي 285 آية'), r);
+  check('numberSaid: figures and words', numberSaid('٣١ آية') === 31 && numberSaid('عددها 95') === 95 && numberSaid('خمس وتسعون آية') === 95 && numberSaid('إحدى عشرة آية') === 11 && numberSaid('مائة وإحدى عشرة') === 111 && Number.isNaN(numberSaid('لا أعرف')),
+    [numberSaid('٣١ آية'), numberSaid('خمس وتسعون آية'), numberSaid('إحدى عشرة آية'), numberSaid('مائة وإحدى عشرة'), numberSaid('لا أعرف')]);
   r = count('كم آية في هذه السورة', 'mushaf');
   check('«كم آية في هذه السورة» at 27:37: an-Naml\'s count in Warsh (95)', n(r.note).includes('سوره النمل') && r.note.includes('هي 95 آية') && r.muted.startsWith('muted (no data: ayah_count)'), r);
   r = count('ما عدد آيات يس');
