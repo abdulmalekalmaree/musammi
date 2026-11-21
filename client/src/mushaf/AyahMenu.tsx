@@ -29,6 +29,8 @@ interface Props {
   onGo: (ayahId: number) => void;
   onTranslate?: () => void;
   onTranslationAudio?: () => void;
+  /** salat: nothing of the translations is offered (review M1: the veil lifted, a tap on a sign, «ترجمة مسموعة» played) */
+  praying?: boolean;
 }
 
 const GAP = 10; // between the sign and the menu
@@ -125,13 +127,13 @@ export const AyahMenu: React.FC<Props> = (p) => {
             <Mic size={20} aria-hidden="true" />
             <span>أقرأ من هنا</span>
           </button>
-          {p.onTranslate && (
+          {p.onTranslate && !p.praying && (
             <button type="button" onClick={act(p.onTranslate)}>
               <Languages size={20} aria-hidden="true" />
               <span>الترجمة</span>
             </button>
           )}
-          {p.onTranslationAudio && (
+          {p.onTranslationAudio && !p.praying && (
             <button type="button" onClick={act(p.onTranslationAudio)} aria-label="الترجمة المسموعة">
               <Headphones size={20} aria-hidden="true" />
               <span>ترجمة مسموعة</span>

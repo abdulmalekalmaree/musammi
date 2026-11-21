@@ -3458,12 +3458,14 @@ export class RecitationSession {
   }
 
   /** A playlist (play_translation, translationAudio.ts): the clips one after the other through playMushaf, so a tap,
-   *  «حسبك» and the echo guard hold for all of them; plain elements unless every clip's host sends CORS. */
-  playClips(clips: Clip[]) {
+   *  «حسبك» and the echo guard hold for all of them; plain elements unless every clip's host sends CORS. Never in
+   *  salat (the ayah menu calls it directly, without the tool's own refusal: review M1 2026-11-21). */
+  playClips(clips: Clip[]): boolean {
     const [c, ...rest] = clips;
-    if (!c) return;
+    if (!c || this.praying || this.stopped) return false;
     const listen = !holdsStopWord(clips.map((x) => x.ayah));
     this.playMushaf(c.url, c.start, c.end, c.label, listen, [c.ayah], c.reciter ?? '', 1, rest, clips.every((x) => x.cors));
+    return true;
   }
 
   /** The word the recording is at, from its word timings (al-Kouchi), while it plays. */

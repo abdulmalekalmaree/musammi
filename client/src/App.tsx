@@ -18,7 +18,7 @@ import { BUILD, reloadIfStale } from './update';
 import { firstAyahOn, loadLayout, pageIndex, pageWords, wordKey, type MushafLayout } from './mushaf/layout';
 import type { HafsMark, MushafMarks } from './mushaf/MushafView';
 import type { CompactAyah } from './services/quranData';
-import { TranslationLine, TranslationRoot, followForTranslation, openTranslation, trState } from './translations';
+import { TranslationLine, TranslationRoot, closeTranslation, followForTranslation, openTranslation, trState } from './translations';
 import { playTranslationAudio } from './live/translationAudio'; // T: translations (see its index.ts)
 
 // m: the stretch as printed in the mushaf (read right): shown instead of the transcript, which is still saved
@@ -816,6 +816,7 @@ export const App: React.FC = () => {
           onPrayer: (on) => {
             setPraying(on);
             setVeil(true);
+            if (on) closeTranslation(); // nothing of the translations stays open under the veil (review M1)
           },
           onMushafAudio,
           onEvent,
@@ -945,7 +946,7 @@ export const App: React.FC = () => {
     const marks: MushafMarks = { on: written, fresh, missed, miss, play: playWord, hafs: hafsWords, doubt: doubtWords };
     return (
       <>
-      <TranslationRoot riwaya="warsh" />
+      <TranslationRoot riwaya="warsh" praying={praying && active} />
       <MushafScreen
         layout={layout}
         book={book}
@@ -1086,7 +1087,7 @@ export const App: React.FC = () => {
         )}
         {active && !hideText && <TranslationLine riwaya={riwaya} praying={praying} />}
       </main>
-      <TranslationRoot riwaya={riwaya} />
+      <TranslationRoot riwaya={riwaya} praying={praying && active} />
 
       {active && (
         <footer className="bottom">

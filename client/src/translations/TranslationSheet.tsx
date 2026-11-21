@@ -13,7 +13,7 @@ import './translations.css';
 
 export const FARSH_LABEL = 'الترجمة على قراءة حفص';
 
-const useTr = () => useSyncExternalStore(subscribeTr, trState);
+const useTr = () => useSyncExternalStore(subscribeTr, trState, trState); // (the third: a static render, test/review_fixes.ts)
 
 const fonts = new Set<string>();
 function mushafFont(key: string) {
@@ -260,8 +260,9 @@ const LanguagePicker: React.FC<{ cat: Catalog; current: TranslationEntry | null;
 /**
  * Mounted once by App: shows the sheet when anything calls openTranslation(ayahId), on the riwaya given (the app's).
  * `?tr=2:255` (the riwaya's count) opens it at load, `&trl=<key>` with that translation: links and screenshots.
+ * `praying`: salat, where it draws nothing.
  */
-export const TranslationRoot: React.FC<{ riwaya: string }> = ({ riwaya }) => {
+export const TranslationRoot: React.FC<{ riwaya: string; praying?: boolean }> = ({ riwaya, praying }) => {
   const { open } = useTr();
   const r = open?.riwaya ?? riwaya;
   useEffect(() => {
@@ -274,7 +275,8 @@ export const TranslationRoot: React.FC<{ riwaya: string }> = ({ riwaya }) => {
       if (id) openTranslation(id, { lang: u.get('trl') ?? undefined, riwaya });
     });
   }, []);
-  if (!open) return null;
+  // in salat nothing of it is drawn, over the veil or under it (App also closes it when salat begins: review M1)
+  if (!open || praying) return null;
   const go = (id: number) => openTranslation(id, { riwaya: open.riwaya });
   return <TranslationSheet riwaya={r} ayahId={open.ayahId} lang={open.lang} onClose={closeTranslation} onPrev={() => go(Math.max(1, open.ayahId - 1))} onNext={() => go(open.ayahId + 1)} />;
 };

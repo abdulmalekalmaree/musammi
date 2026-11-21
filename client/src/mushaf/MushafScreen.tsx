@@ -384,6 +384,7 @@ export const MushafScreen: React.FC<Props> = (p) => {
           onGo={goAyah}
           onTranslate={controls.onTranslate && (() => controls.onTranslate!(menuAyah.id))}
           onTranslationAudio={controls.onTranslationAudio && (() => controls.onTranslationAudio!(menuAyah.id))}
+          praying={p.praying}
         />
       )}
 
