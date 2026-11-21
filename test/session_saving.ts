@@ -9,13 +9,17 @@
 //   handlers with nothing on the screen);
 // - index.html's boot guard: a script that does not run or load shows a line instead of an empty page and tells the
 //   owner's server; a missing font, an extension's error or anything after the app is up does not;
-// - the Worker keeps a session with no line, plain or gzipped, and answers 401 to a key it does not know.
+// - the Worker keeps a session with no line, plain or gzipped, and answers 401 to a key it does not know;
+// - a session's last save is not the one lost (2026-11-08 23:04: saved to 60 s, its audio runs to 105 s): tried again
+//   when it fails, kept on the phone until the server has it, sent at the next launch if the page died first, and never
+//   within the second of the save before it (client/src/utils/saving.ts).
 // Build: client/node_modules/.bin/esbuild test/session_saving.ts --bundle --platform=node --format=esm --external:@google/genai --outfile=/tmp/hw/saving.mjs
 // Run:   node /tmp/hw/saving.mjs   (from the repo root; exit 1 on a failure)
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { gzipSync } from 'node:zlib';
 import { deviceLine, envLine, unsupported, worthSaving } from '../client/src/utils/device';
+import { RETRY_MS, SPACING_MS, SessionSender, UNSENT_KEY } from '../client/src/utils/saving';
 import worker from '../worker/index';
 
 let fails = 0;
@@ -187,6 +191,117 @@ const g = globalThis as any;
   check('…gzipped too, the later save replacing the earlier', r.status === 200 && JSON.parse(kv.get(key)!.value).events.length === 4 && kv.get(key)!.metadata.end === at + 90_000, kv.get(key)?.metadata);
   r = await post('OLD-OR-MISTYPED', JSON.stringify(session));
   check('a key the server does not know: 401 (the app then says the session is not saved)', r.status === 401 && kv.size === 1, { status: r.status });
+}
+
+// ── 6. the last save of a session reaches the server ────────────────────
+{
+  // a phone: its store, a clock the test moves, and a server that answers as told
+  const phone = (answers: (number | 'dead' | 'never')[]) => {
+    const kept = new Map<string, string>();
+    const sent: { at: number; body: any; keepalive?: boolean; type: string }[] = [];
+    let now = 1_000_000;
+    const waits: number[] = [];
+    const deps = {
+      store: { get: (k: string) => kept.get(k) ?? null, set: (k: string, v: string | null) => void (v === null ? kept.delete(k) : kept.set(k, v)) },
+      gzip: async (json: string) => ({ body: new Blob([json]), type: 'application/json+gzip' }),
+      now: () => now,
+      wait: async (ms: number) => void (waits.push(ms), (now += ms)),
+      fetch: async (_url: string, init: any) => {
+        const a = answers.length > 1 ? answers.shift()! : answers[0];
+        sent.push({ at: now, body: JSON.parse(typeof init.body === 'string' ? init.body : await init.body.text()), keepalive: init.keepalive, type: init.headers['Content-Type'] });
+        if (a === 'never') return new Promise<never>(() => {}); // the page died with the request
+        if (a === 'dead') throw new TypeError('Failed to fetch');
+        return { ok: a === 200, status: a };
+      },
+    };
+    const unsent = () => JSON.parse(kept.get(UNSENT_KEY) ?? '[]') as { at: number; end: number; json: string }[];
+    return { sender: new SessionSender(deps), sent, waits, unsent, kept, tick: (ms: number) => (now += ms) };
+  };
+  const at = Date.UTC(2026, 10, 8, 23, 4, 47);
+  const save = (sec: number, extra: string[] = []) => JSON.stringify({ at, end: at + sec * 1000, lines: [], events: ['0s build index-AAAA.js', `${sec}s cut lvl=0.005`, ...extra] });
+
+  let p = phone(['dead', 503, 200]);
+  let ok = await p.sender.send(at, at + 105_000, save(105, ['105s ended: x']), 'OWNER', { last: true });
+  check('the last save fails twice (no network, then a 503): sent a third time, and the server has it', ok && p.sent.length === 3 && p.waits.join() === RETRY_MS.slice(0, 2).join() && p.unsent().length === 0, { ok, sent: p.sent.length, waits: p.waits, unsent: p.unsent().length });
+
+  p = phone(['dead']);
+  ok = await p.sender.send(at, at + 105_000, save(105), 'OWNER', { last: true });
+  check('…the network gone for good: four tries, and the save stays on the phone', !ok && p.sent.length === 1 + RETRY_MS.length && p.unsent().length === 1 && p.unsent()[0].end === at + 105_000, { ok, sent: p.sent.length, unsent: p.unsent().map((x) => x.end - at) });
+  const next = phone([200]);
+  next.kept.set(UNSENT_KEY, p.kept.get(UNSENT_KEY)!);
+  const n = await next.sender.resend('OWNER');
+  check('…the next launch sends it', n === 1 && next.sent.length === 1 && next.sent[0].body.end === at + 105_000 && next.unsent().length === 0, { n, sent: next.sent.map((x) => x.body.end - at), unsent: next.unsent().length });
+  const off = phone(['dead']);
+  off.kept.set(UNSENT_KEY, p.kept.get(UNSENT_KEY)!);
+  await off.sender.resend('OWNER');
+  check('…a launch with no network keeps it for the one after', off.unsent().length === 1);
+
+  p = phone(['never']);
+  void p.sender.send(at, at + 105_000, save(105), 'OWNER', { last: true });
+  check('the page dies as the last save is made: it is on the phone already (kept before anything asynchronous)', p.unsent().length === 1 && JSON.parse(p.unsent()[0].json).events.length === 2, p.unsent().map((x) => x.end - at));
+
+  p = phone([503]);
+  ok = await p.sender.send(at, at + 60_000, save(60), 'OWNER');
+  check('a save with another after it (the minute\'s): sent once, nothing kept on the phone', !ok && p.sent.length === 1 && p.unsent().length === 0 && p.waits.length === 0, { sent: p.sent.length, waits: p.waits });
+
+  p = phone([200]);
+  const first = p.sender.send(at, at + 180_000, save(180), 'OWNER');
+  await new Promise((r) => setTimeout(r, 0)); // (its request has left)
+  p.tick(100);
+  const last = p.sender.send(at, at + 180_100, save(180, ['180s ended: idle']), 'OWNER', { last: true });
+  const both = await Promise.all([first, last]);
+  check('the minute\'s save and the session\'s end 0.1 s apart (KV: one write a second for a key): the second leaves 1.2 s after the first',
+    both.join() === 'true,true' && p.sent.length === 2 && p.sent[1].at - p.sent[0].at >= SPACING_MS && p.sent[1].body.events.length === 3 && p.unsent().length === 0, { both, at: p.sent.map((x) => x.at), waits: p.waits });
+
+  p = phone([200]);
+  const a1 = p.sender.send(at, at + 1000, save(1), 'OWNER');
+  const a2 = p.sender.send(at, at + 1100, save(1.1), 'OWNER');
+  const a3 = p.sender.send(at, at + 1200, save(1.2), 'OWNER', { last: true });
+  const three = await Promise.all([a1, a2, a3]);
+  check('three saves in a row: the one waiting gives way to the newest', three.join() === 'true,false,true' && p.sent.map((x) => x.body.end - at).join() === '1000,1200', { three, sent: p.sent.map((x) => x.body.end - at) });
+
+  p = phone([401]);
+  let refused = 0;
+  ok = await p.sender.send(at, at + 105_000, save(105), 'MISTYPED', { last: true, onRefused: () => refused++ });
+  check('a key the server refuses: said once, not tried again, nothing kept', !ok && refused === 1 && p.sent.length === 1 && p.unsent().length === 0, { refused, sent: p.sent.length });
+
+  p = phone(['dead', 200]);
+  await p.sender.send(at, at + 50_000, save(50), 'OWNER', { last: true });
+  check('a save made as the app was hidden, sent at its second try: not kept', p.unsent().length === 0 && p.sent.length === 2, { sent: p.sent.length });
+  p = phone(['dead', 'dead', 'dead', 'dead', 200]);
+  await p.sender.send(at, at + 50_000, save(50), 'OWNER', { last: true });
+  const keptAt50 = p.unsent().length;
+  await p.sender.send(at, at + 110_000, save(110), 'OWNER'); // the app came back: the next minute's save
+  check('…one that never left, then a later save of the same session taken by the server: the copy goes', keptAt50 === 1 && p.unsent().length === 0, { keptAt50, unsent: p.unsent().length });
+
+  // against the Worker itself: the save of 60 s is there, the last one arrives late (the next launch), an older one after it changes nothing
+  const kv = new Map<string, { value: string; metadata: any }>();
+  let puts = 0;
+  const env: any = {
+    ACCESS_KEY: 'OWNER',
+    GUEST_KEYS: '',
+    SESSIONS: {
+      getWithMetadata: async (k: string) => ({ value: null, metadata: kv.get(k)?.metadata ?? null }),
+      put: async (k: string, value: string, o: any) => void (puts++, kv.set(k, { value, metadata: o?.metadata })),
+    },
+    ASSETS: { fetch: async () => new Response('', { status: 404 }) },
+  };
+  const toWorker = async (url: string, init: any) => {
+    const r = await worker.fetch(new Request('https://musammi.example' + url, { method: init.method, headers: init.headers, body: init.body }), env);
+    return { ok: r.ok, status: r.status };
+  };
+  const mem = new Map<string, string>();
+  const real = () => new SessionSender({ fetch: toWorker, store: { get: (k) => mem.get(k) ?? null, set: (k, v) => void (v === null ? mem.delete(k) : mem.set(k, v)) }, gzip: async (json) => ({ body: new Blob([gzipSync(json)]), type: 'application/json+gzip' }), wait: async () => {} });
+  await real().send(at, at + 60_000, save(60), 'OWNER');
+  const dying = new SessionSender({ fetch: () => new Promise<never>(() => {}), store: { get: (k) => mem.get(k) ?? null, set: (k, v) => void (v === null ? mem.delete(k) : mem.set(k, v)) }, gzip: async (json) => ({ body: new Blob([json]), type: 'application/json' }) });
+  void dying.send(at, at + 105_000, save(105, ['105s ended: x']), 'OWNER', { last: true });
+  const k = 's:2026-11-08T23:04:47.000Z';
+  const before = JSON.parse(kv.get(k)!.value).end - at;
+  const resent = await real().resend('OWNER');
+  check('the Worker: the save of 60 s, the page killed at 105 s, the next launch: the session is whole', before === 60_000 && resent === 1 && JSON.parse(kv.get(k)!.value).end - at === 105_000 && JSON.parse(kv.get(k)!.value).events.at(-1) === '105s ended: x' && !mem.has(UNSENT_KEY), { before, resent, end: JSON.parse(kv.get(k)!.value).end - at });
+  const was = puts;
+  await real().send(at, at + 90_000, save(90), 'OWNER', { last: true });
+  check('…an older save arriving after it is not written over it', puts === was && JSON.parse(kv.get(k)!.value).end - at === 105_000, { puts, was });
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');

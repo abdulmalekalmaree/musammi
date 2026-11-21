@@ -11,6 +11,7 @@ import { BookOpen } from 'lucide-react';
 import type { Mode } from './live/prompt';
 import { isRedo, rewritten, withoutMistake } from './utils/writing';
 import { deviceLine, envLine, unsupported, worthSaving } from './utils/device';
+import { SessionSender } from './utils/saving';
 import { MushafScreen, type PageControls } from './mushaf/MushafScreen';
 import { Commands } from './mushaf/Commands';
 import { PagePlayer } from './mushaf/player';
@@ -36,7 +37,6 @@ const RESUME_MS = 15 * 60 * 1000; // a session started this soon after goes on f
 const SHOWN_LINES = 60; // on screen; the whole session is kept and saved
 const MISTAKE_MS = 8000; // a mistake stays this long after «أعد», so that he sees what he said (user, 2026-10-30)
 const KEPT_LINES = 120; // per session in this phone's history (localStorage is ~5 MB)
-const KEEPALIVE_MAX = 60_000; // a keepalive request body must stay under 64 KB
 const SAVE_EVERY = 60_000; // a running session is saved this often (when something changed), so a killed app loses little
 const PAGE_KEY = 'hifz_warsh_page';
 const HIDDEN_KEY = 'hifz_warsh_hidden';
@@ -200,6 +200,8 @@ async function gzipped(json: string): Promise<{ body: Blob; type: string }> {
     return plain;
   }
 }
+
+const sender = new SessionSender({ fetch: (url, init) => fetch(url, init), store, gzip: gzipped });
 
 function loadHistory(): Past[] {
   try {
@@ -404,6 +406,11 @@ export const App: React.FC = () => {
     if ((accessKey || geminiKey) && (standalone || new URLSearchParams(location.search).has('start'))) start(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // A session whose last save never reached the server (the app was killed, or the network was gone): sent now.
+  useEffect(() => {
+    if (accessKey) void sender.resend(accessKey);
+  }, [accessKey]);
 
   // Sessions saved on this phone before the laptop kept them: send them once.
   useEffect(() => {
@@ -892,24 +899,21 @@ export const App: React.FC = () => {
     const failed = () => {
       if (savedSig.current === sig) savedSig.current = ''; // try again at the next save
     };
-    gzipped(JSON.stringify({ ...session, ua: navigator.userAgent, ...(device.current && { device: device.current }), ...(modeRef.current && { mode: modeRef.current }) }))
-      .then(({ body, type }) =>
-        fetch('/api/sessions', {
-          method: 'POST',
-          headers: { 'X-Access-Key': key, 'Content-Type': type },
-          body,
-          keepalive: body.size < KEEPALIVE_MAX,
-        }),
-      )
-      .then((r) => {
+    // (utils/saving.ts: the last save of a session, or one made as the app is hidden, is kept on the phone until the
+    // server has it and tried again if it fails; a copy still there at the next launch is sent then)
+    const json = JSON.stringify({ ...session, ua: navigator.userAgent, ...(device.current && { device: device.current }), ...(modeRef.current && { mode: modeRef.current }) });
+    sender
+      .send(run.at, session.end ?? Date.now(), json, key, {
+        last: final || document.visibilityState === 'hidden',
         // the key kept on this device is not (or no longer) the server's: nothing of this session is saved there, and
         // nothing said so (such a session runs on a Gemini key kept beside it)
-        if (r.status === 401 && !refused.current) {
+        onRefused: () => {
+          if (refused.current) return;
           refused.current = true;
           setNote(REFUSED_NOTE);
-        }
-        return r.ok || failed();
-      }, failed);
+        },
+      })
+      .then((ok) => ok || failed(), failed);
   }
 
   function stop() {
