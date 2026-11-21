@@ -119,7 +119,7 @@ const check = (label: string, ok: boolean, info: unknown = '') => {
     const shown = commandsFor(screen === 'mushaf' ? 'mushaf' : undefined);
     const missing = shown.flatMap((g) => g.items.filter((c) => !prompts[screen].includes(c.from ?? c.say)).map((c) => `${g.id}: ${c.from ?? c.say}`));
     check(`every example of the ${screen} screen stands in its prompt`, missing.length === 0, missing);
-    check(`…and it lists the eight groups`, shown.map((g) => g.id).join() === 'recite,listen,memorise,exam,salat,review,library,page', shown.map((g) => g.id));
+    check(`…and it lists the nine groups`, shown.map((g) => g.id).join() === 'recite,listen,translate,memorise,exam,salat,review,library,page', shown.map((g) => g.id));
     check(`…each with examples, none twice`, shown.every((g) => g.items.length >= 2) && new Set(shown.flatMap((g) => g.items.map((c) => c.say))).size === shown.flatMap((g) => g.items).length);
   }
   const page = commandsFor('mushaf').flatMap((g) => g.items.map((c) => c.say));

@@ -952,7 +952,7 @@ export const App: React.FC = () => {
     const marks: MushafMarks = { on: written, fresh, missed, miss, play: playWord, hafs: hafsWords, doubt: doubtWords };
     return (
       <>
-      <TranslationRoot riwaya="warsh" praying={praying && active} />
+      <TranslationRoot riwaya="warsh" praying={praying && active} noLine />
       <MushafScreen
         layout={layout}
         book={book}

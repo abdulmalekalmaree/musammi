@@ -334,5 +334,29 @@ const html = (el: React.ReactElement) => renderToStaticMarkup(el);
   check('S1 a language with no recording: play_translation sends the teacher on to translation read (not «offer to read»)', /استدعِ الآن أداة translation بـ action=read/.test(String(r.error)), r.error);
 }
 
+// ── S2. «عن التطبيق» true for each screen; the commands sheet has the translations ──
+{
+  const { systemInstruction } = await import('../client/src/live/prompt.ts');
+  const { riwayaOf } = await import('../client/src/live/riwayat.ts');
+  const { commandsFor } = await import('../client/src/mushaf/commandList.ts');
+  const talk = systemInstruction(riwayaOf('warsh'), undefined);
+  const page = systemInstruction(riwayaOf('warsh'), 'mushaf');
+  check('S2 the page\'s «عن التطبيق»: the translation from the ayah menu, no button under a shown ayah, no line under the recitation',
+    /«الترجمة» في قائمة الآية/.test(page) && !/زرّ «الترجمة» تحت الآية المعروضة/.test(page) && !/رابط «الترجمة» تحت الآية المعروضة/.test(page) && !/ترجمة كل آية أُتمّها تحت ما أقرؤه/.test(page));
+  check('S2 the conversation\'s: the link under a shown ayah, the start hints\' link, the line under the recitation', /رابط «الترجمة» تحت الآية المعروضة/.test(talk) && /ترجمة المعاني بلغات أخرى/.test(talk) && /ترجمة كل آية أُتمّها تحت ما أقرؤه/.test(talk));
+  const touch = page.slice(page.indexOf('الضغط على علامة آخر الآية يفتح قائمتها'));
+  check('S2 the page\'s menu as the prompt lists it has «الترجمة» and «ترجمة مسموعة»', /و«الترجمة» \(مكتوبةً/.test(touch) && /«ترجمة مسموعة»/.test(touch));
+  for (const mode of [undefined, 'mushaf'] as const) {
+    const g = commandsFor(mode).find((x) => x.id === ('translate' as any));
+    const says = g?.items.map((c) => c.say) ?? [];
+    check(`S2 the commands sheet (${mode ?? 'talk'}): a translation group, shown («ترجم لي») and heard («أسمعني ترجمة»)`, says.includes('ترجم لي الآية بالفرنسية') && says.includes('أسمعني ترجمة الآية بالفرنسية'), says);
+  }
+  const sheet = readFileSync('client/src/translations/TranslationSheet.tsx', 'utf8');
+  const app = readFileSync('client/src/App.tsx', 'utf8');
+  check('S2 the sheet over the page does not offer the line under the recitation (it is drawn on the conversation only)', /\{!choose && !noLine && \(\s*<label className="tr-line-toggle">/.test(sheet) && /<TranslationRoot riwaya="warsh"[^>]*noLine/.test(app));
+  const docs = readFileSync('docs/mushaf-mode.md', 'utf8');
+  check('S2 docs/mushaf-mode.md: no «wired at merge», the menu\'s two entries', !/wired at merge/.test(docs) && /«ترجمة مسموعة»/.test(docs));
+}
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);
