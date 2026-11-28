@@ -474,6 +474,9 @@ export class PositionTracker {
   private trail: number[] = [];
   private said: string[] = []; // the words themselves, beside the trail
   private loose = new Set<number>();
+  /** His place was given (startAt: a resume, the ayah he chose): a first word further on is a skip. Not given (a range
+   *  opened at a surah's start): where he began (since()). */
+  private placeGiven = false;
   /** The stretch being heard, as it comes in pieces (two words a piece on average): its words, and his place when it
    *  began. A piece alone is too short to be placed; the stretch so far is (11-09 23:14: back to 26:60 after «أعد»,
    *  read right in pieces of two and three words, and only «موسى» was followed, at the wrong ayah). */
@@ -860,6 +863,7 @@ export class PositionTracker {
     this.opens = false;
     this.backFrom = null;
     this.hafsAt.clear();
+    this.placeGiven = false;
     this.reached = this.ptr;
     this.slipFrom = -1;
     this.onTrack = true;
@@ -875,6 +879,7 @@ export class PositionTracker {
     this.slipFrom = -1;
     this.onTrack = true;
     this.tail = [];
+    this.placeGiven = true;
   }
 
   /** Start at word `k` of the range (the second ear's reading of a stretch, ear.ts: from the word he was at when its
@@ -884,6 +889,7 @@ export class PositionTracker {
     this.slipFrom = -1;
     this.onTrack = true;
     this.tail = [];
+    this.placeGiven = true;
   }
 
   /** The ayah the reciter is in and how many of its words are behind him. */
@@ -1404,7 +1410,7 @@ export class PositionTracker {
     // the first word followed since the range was opened: where he began, not words passed over (the teacher opened
     // 29:1 and he began at 29:8, 31:1 and he went on at 31:28: the «أعد» on the slip sent him back to ayah 1, 11-27
     // 15:50 and 20:57; al-Fatiha's first ayah, said before its place was opened, was «left out», 11-22 23:10)
-    let begun = false;
+    let begun = this.placeGiven;
     for (let j = 0; j < (m.trail ?? this.trail.length) && !begun; j++) begun = this.trail[j] >= 0;
     for (let i = m.trail ?? this.trail.length; i < Math.min(upTo, this.trail.length); i++) {
       const k = this.trail[i];
@@ -1416,7 +1422,9 @@ export class PositionTracker {
       }
       if (!begun) {
         begun = true;
-        if (k > p) p = t = far = start = k;
+        // (in a later ayah only: words lost at the head of the ayah opened stay the teacher's to judge, the «طس» written
+        // «طسم» of 11-19 21:08 kept as the second review decided, study_1119)
+        if (k > p && p < this.words.length && this.words[k].idx > this.words[p].idx) p = t = far = start = k;
       }
       if (k > p) lose(t); // words passed over
       else if (k < p - 1) {
