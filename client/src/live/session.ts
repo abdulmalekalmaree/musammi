@@ -246,6 +246,7 @@ const HANDOVER_FORCE_MS = HANDOVER_MS + 90000;
 const HANDOVER_TRY_MS = 5000; // one handover attempt (the mic is held meanwhile; it usually takes ~1 s)
 const HANDOVER_BUDGET_MS = 8000; // then the ordinary reconnect takes over
 const STILL_CONNECTED = /already connected/i; // the old connection is not yet released on Google's side
+const STILL_TRIES = 5; // tries with the handle while «already connected» (the backoff: ~15 s), then a new context
 const RESUME_GONE = /handle|resum|expired|not.?found|invalid/i; // a setup refused for its resumption handle
 // Mic frames (100 ms) held while the turn is closed: the whole reconnect (budget + one attempt), so that no
 // recitation is lost — a gap would look like skipped ayat to the tracker (a false «أعد»).
@@ -1310,6 +1311,7 @@ export class RecitationSession {
       this.connectionLost();
       let wait = this.drops.length > 1 ? 1000 * 2 ** (this.drops.length - 2) : 0; // dropped again soon: wait first
       let refused = 0;
+      let stillRefused = 0; // tries refused as «already connected» (STILL_TRIES)
       let slow = false; // hidden and the quick tries spent
       let i = 0;
       // the page came back: what failed while it was hidden (a phone's hidden page has no network) says nothing of now
@@ -1365,7 +1367,11 @@ export class RecitationSession {
           if (QUOTA.test(msg) || msg === QUOTA_MSG) return end(QUOTA_MSG, '(quota)');
           // The token came but the resumed setup did not: the handle may be gone (expired, or lost with the server's
           // session). Twice (or said so): go on in a new context; afterReconnect() tells the model where we are.
-          if (handle && (err as { refused?: boolean }).refused && (++refused >= 2 || RESUME_GONE.test(msg))) {
+          // «already connected»: the handle is good, the old connection not yet released; tried again with it, a few times
+          // (two such refusals 1–2 s apart dropped it, and the session went on in a new context with its place lost:
+          // seven sessions of 11-23 → 11-27)
+          const still = STILL_CONNECTED.test(msg) && ++stillRefused < STILL_TRIES;
+          if (handle && (err as { refused?: boolean }).refused && !still && (STILL_CONNECTED.test(msg) || ++refused >= 2 || RESUME_GONE.test(msg))) {
             this.resumeHandle = null;
             this.ev.onEvent('resumption refused: new context');
           }

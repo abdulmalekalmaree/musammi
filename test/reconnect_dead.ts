@@ -606,6 +606,18 @@ await run('9. the rules kept: a refused handle is dropped, a quota error ends at
 
 // ── 10. the first connection ────────────────────────────────────────────
 // 2026-11-19 21:45:35: «9s start failed: Failed to fetch», those words on the screen; started again by hand 25 s later.
+// ── 9b. «already connected» three times: the handle kept (seven sessions of 11-23 → 11-27 lost it after two) ──
+await run('9b. «already connected» on three tries: the next one resumes with the handle', async () => {
+  const m = make();
+  await begin(m);
+  net.refuse = 'BidiGenerateContent session is already connected to an existing client';
+  last().drop(1006);
+  await mic(m.s, 6500); // tries 1–3 (backoff 1 s, 2 s)
+  net.refuse = '';
+  await mic(m.s, 6000);
+  check('resumed with the handle, no new context', up(m.s) && tokens.at(-1)?.handle != null && !m.events(/^resumption refused/).length && m.events(/^reconnected \(with resume handle\)/).length === 1, m.events(/^reconnect|^resumption/));
+});
+
 await run('10. the first connection on a network that fails it', async () => {
   let m = make();
   net.down = true;
