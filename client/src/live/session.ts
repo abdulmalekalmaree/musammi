@@ -1606,7 +1606,7 @@ export class RecitationSession {
       });
       this.ev.onTeacher(h.words, h.words);
     } else {
-      void this.playAyat(h.s, h.from, h.to);
+      this.playAyat(h.s, h.from, h.to).catch((e) => this.ev.onEvent('his «أعد»: the ayat not played: ' + String(e).slice(0, 80)));
       return; // (playAyat tells the model itself)
     }
     this.send({ realtimeInput: { text: '(ملاحظة آلية من التطبيق: قال القارئ «أعد»، أي أعِد عليه ما سمعه الآن، فأعاده التطبيق. لا تقل شيئاً، واسمعه.)' } });
