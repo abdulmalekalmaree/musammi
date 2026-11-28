@@ -5,6 +5,7 @@
 //  F3  the first words followed after a place was opened are where he began, not «left out» (29:1 → 29:8, 11-27 15:50)
 //  F4  a letter of another script in the teacher's word («അعِد», 11-27 20:57)
 //  F5  prayer_mode on by the model alone is not run (owner 11-28: «I didn't ask for it»)
+//  F6  his «أعد» alone plays again what he just heard (owner 11-28), and the model's «أعِد» on it is not played
 // Build: client/node_modules/.bin/esbuild test/study_1127.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/s1127.mjs
 // Run:   node /tmp/hw/s1127.mjs   (from the repo root; exit 1 on a failure)
 import { readFileSync } from 'node:fs';
@@ -164,6 +165,47 @@ const events = (x: { events: string[] }, re: RegExp) => x.events.filter((e) => r
   y.s.you = 'سأصلي الآن';
   await y.s.onTools([{ id: '1', name: 'prayer_mode', args: { on: true } }]);
   check('F5 «سأصلي الآن»: prayer_mode on is run', y.s.praying, events(y, /prayer/));
+}
+
+// ── F6. His «أعد»: what he just heard, again (owner 11-28) ────────────────────────────────────────────────────────────
+{
+  const fakeCtx = () => {
+    const started: number[] = [];
+    const node = () => ({ connect: (x: any) => x ?? node(), gain: { value: 1 } });
+    return { started, ctx: { currentTime: 0, destination: {}, createGain: node, createBufferSource: () => ({ buffer: null as any, connect: (x: any) => x, start: (t = 0) => started.push(t), onended: null }) } };
+  };
+  // the teacher's words, 3 s after they ended
+  let x = live([26, 105], [26, 116, 0]);
+  let f = fakeCtx();
+  x.s.outCtx = f.ctx;
+  x.s.heardLast = { kind: 'teacher', bufs: [{ duration: 1.5 }, { duration: 1 }], at: now - 3000 };
+  let at = x.pos();
+  x.read('أعد');
+  check('F6 «أعد» after the teacher spoke: his words played again', events(x, /^his «أعد»: teacher played again/).length === 1 && f.started.length === 2, events(x, /his «أعد»/));
+  check('F6 «أعد»: no word of it followed as recitation', x.pos() === at, { at, pos: x.pos() });
+  let r = x.say('أعِد');
+  check('F6 the model\'s «أعِد» on his «أعد» is not played', !r.played && /he asked to hear it again/.test(r.muted), r);
+  // a fath clip
+  x = live([26, 105], [26, 116, 0]);
+  x.s.outCtx = fakeCtx().ctx;
+  let fathPlayed = 0;
+  x.s.fath = { play: async () => { fathPlayed++; } };
+  x.s.heardLast = { kind: 'fath', span: { start: 1, end: 3 }, words: 'كَذَّبُونِ', at: now - 2000 };
+  x.read('أعد من فضلك');
+  check('F6 «أعد من فضلك» after a fath: the fath played again', fathPlayed === 1, events(x, /his «أعد»/));
+  // nothing heard lately: nothing played, the teacher answers as before
+  x = live([26, 105], [26, 116, 0]);
+  x.s.outCtx = fakeCtx().ctx;
+  x.s.heardLast = { kind: 'teacher', bufs: [{ duration: 1 }], at: now - 120_000 };
+  x.read('أعد');
+  check('F6 «أعد» two minutes after: nothing played again', events(x, /nothing heard lately/).length === 1, events(x, /his «أعد»/));
+  // «أعدّ الله لهم» (9:90) cut after its first word: his recitation, not a request
+  x = live([9, 80], [9, 90, 0]);
+  x.s.outCtx = fakeCtx().ctx;
+  x.s.heardLast = { kind: 'teacher', bufs: [{ duration: 1 }], at: now - 2000 };
+  x.read('أعد', 0);
+  x.read('الله لهم جنات تجري من تحتها الأنهار');
+  check('F6 «أعد | الله لهم جنات…» at 9:90: no replay, followed as recitation', !events(x, /his «أعد»/).length && x.pos().startsWith('9:90') && x.pos() !== '9:90:0', { ev: events(x, /his «أعد»/), pos: x.pos() });
 }
 
 console.log(fails ? `${fails} FAILED` : 'all passed');
