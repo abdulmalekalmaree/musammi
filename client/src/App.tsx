@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { quranFlow, wordSpan } from './flow';
 import { RecitationSession, type MushafData, type OptionName, type Options, type Place, type SessionState, type ShownCard, type VoiceLink, type WordAt, type YouWord, type Verdict } from './live/session';
 import { RIWAYAT, riwayaOf, type RiwayaKey } from './live/riwayat';
 import { recordMic } from './live/recorder';
@@ -34,6 +35,8 @@ const RIWAYA_KEY = 'hifz_warsh_riwaya';
 const PLACE_KEY = 'hifz_warsh_last_place'; // where the last session stopped
 const RESUME_MS = 15 * 60 * 1000; // a session started this soon after goes on from there
 const SHOWN_LINES = 60; // on screen; the whole session is kept and saved
+const EMPTY_SET: Set<string> = new Set(); // (the page's dim words, none in the Quran-only writing)
+const QURAN_ONLY_KEY = 'hifz_warsh_quran_only'; // 'off': the conversation's lines (talk and the teacher's) are written too
 const MISTAKE_MS = 8000; // a mistake stays this long after «أعد», so that he sees what he said (user, 2026-10-30)
 const KEPT_LINES = 120; // per session in this phone's history (localStorage is ~5 MB)
 const SAVE_EVERY = 60_000; // a running session is saved this often (when something changed), so a killed app loses little
@@ -119,19 +122,6 @@ function shownLines(lines: Line[]): (Line & { parts?: Line[] })[] {
 }
 
 /** A word of his line: in doubt (dim), or with the letters read the Hafs way marked in place (user 2026-11-09). */
-function wordSpan(w: YouWord, key: string) {
-  if (!w.d?.length) return <span key={key} className={w.ok ? 'bright' : 'dim'}>{w.t} </span>;
-  const parts: React.ReactNode[] = [];
-  let k = 0;
-  for (const [a, b] of w.d) {
-    if (a > k) parts.push(w.t.slice(k, a));
-    parts.push(<span key={a} className="riwaya-diff">{w.t.slice(a, b)}</span>);
-    k = b;
-  }
-  if (k < w.t.length) parts.push(w.t.slice(k));
-  return <span key={key} className="bright">{parts} </span>;
-}
-
 /** The conversation as written: the main screen's captions, and the mushaf screen's «المحادثة» sheet. */
 function captionRows(lines: Line[]) {
   return shownLines(lines).slice(-SHOWN_LINES).map((l) => (
@@ -228,6 +218,7 @@ export const App: React.FC = () => {
   const [history, setHistory] = useState<Past[]>(loadHistory);
   const [showHistory, setShowHistory] = useState(false);
   const [hideText, setHideText] = useState(false); // the writing hidden, this session only (user 2026-11-06)
+  const [quranOnly, setQuranOnly] = useState(() => store.get(QURAN_ONLY_KEY) !== 'off'); // (owner 2026-11-28: the default)
   const [textSize, setTextSize] = useState(() => (TEXT_SIZES.includes(Number(store.get(TEXT_SIZE_KEY))) ? Number(store.get(TEXT_SIZE_KEY)) : 1));
   const [riwaya, setRiwayaState] = useState<RiwayaKey>(() => (PATH_MUSHAF ? 'warsh' : riwayaOf(store.get(RIWAYA_KEY)).key));
   const [showRiwayat, setShowRiwayat] = useState(false);
@@ -966,7 +957,7 @@ export const App: React.FC = () => {
   const busy = state === 'connecting' || state === 'reconnecting' || state === 'lost';
 
   if (mushafMode) {
-    const marks: MushafMarks = { on: written, fresh, missed, miss, expect, play: playWord, hafs: hafsWords, doubt: doubtWords };
+    const marks: MushafMarks = { on: written, fresh, missed, miss, expect, play: playWord, hafs: hafsWords, doubt: quranOnly ? EMPTY_SET : doubtWords };
     return (
       <>
       <TranslationRoot riwaya="warsh" praying={praying && active} noLine />
@@ -1081,7 +1072,7 @@ export const App: React.FC = () => {
           <p className="faint hidden-note">الكتابة مخفية في هذه الجلسة</p>
         ) : lines.length > 0 ? (
           <div className="captions" ref={captions} aria-live="polite">
-            {captionRows(lines)}
+            {quranOnly ? quranFlow(lines) : captionRows(lines)}
           </div>
         ) : (
           !active && (
@@ -1118,6 +1109,9 @@ export const App: React.FC = () => {
             أ−
           </button>
           <button className="small" onClick={() => setHideText((h) => !h)}>{hideText ? 'إظهار الكتابة' : 'إخفاء الكتابة'}</button>
+          {!hideText && (
+            <button className="small" onClick={() => setQuranOnly((q) => (store.set(QURAN_ONLY_KEY, q ? 'off' : 'on'), !q))}>{quranOnly ? 'الحوار' : 'القرآن وحده'}</button>
+          )}
           <button className="small" onClick={() => setTextSize((x) => TEXT_SIZES[Math.min(TEXT_SIZES.length - 1, TEXT_SIZES.indexOf(x) + 1)])} aria-label="تكبير الخط" disabled={textSize === TEXT_SIZES[TEXT_SIZES.length - 1]}>
             أ+
           </button>
