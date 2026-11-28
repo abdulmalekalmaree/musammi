@@ -143,12 +143,17 @@ const PRAYER_IDLE_MS = 20 * 60 * 1000; // sujud, tashahhud and du'a are long sil
 const LAPSE_MS = 3500; // in salat: silence inside an ayah this long → the fath (outside salat only when asked, user 2026-11-06)
 // («ماذا بعد؟» too: 11-09 23:10, 135 s, the teacher said the words in its own voice; «فماذا بعد الحق» 10:32 has its «ف»)
 const FATH_ASKED = /(^| )(ا?فتح|تفتح|ما بعدها|ما بعده|و?ماذا بعد(ها|ه)?)( |$)/; // «افتح» / «افتح عليّ» / «ما بعدها؟»
+// A chunk that is the request alone: never his recitation, even where the mushaf's next word is «فَافْتَحْ» (11-22 23:10:
+// after 26:115 his «افتح» was followed as 26:118's first word, 116–117 were passed over and the fath gave 118's rest)
+const FATH_ONLY = /^(ا?فتح|تفتح|افتحي)( (ا?فتح|تفتح|افتحي|علي|عليا|الان|يا شيخ|من فضلك))*$/;
 // «افتح المصحف», «أرني الصفحة»: the mushaf page on the screen (set_option screen), not a fath
 const SCREEN_ASKED = /(^| )(المصحف|الصفحه|وضع المصحف|شاشه الكلام)( |$)/;
 const IDLE_MSG = 'انتهت الجلسة تلقائياً بعد 3 دقائق دون تلاوة أو حوار، توفيراً للحصة.';
 // Takbir starts the salat and taslim ends it: the reciter does not have to announce the prayer.
 const TAKBIR = /الله ?اكبر/;
 const TASLIM = /السلام عليكم/;
+// He says he will pray (prayer_mode by the model is run on this or a takbir only): «سأصلي», «أريد أن أصلي», «وضع الصلاة»
+const PRAYER_SAID = /الله ?اكبر|(^| )(سا?صلي|ساصلي|سنصلي|نصلي|اصلي|اريد ان اصلي|بغيت نصلي|غادي نصلي|وضع الصلاه|ابدا الصلاه|سادخل في الصلاه)( |$)/;
 // (punctuation out: with the transcription's vocabulary «افتح» comes back as «افتح. افتح.», and every pattern below ends
 // on a space or the end: the 11-10 replay of his 23:02 audio got no fath, and the teacher recited 26:48 in its own voice)
 const plain = (t: string) =>
@@ -426,6 +431,10 @@ export function cleanSpoken(text: string): string {
   const t = text
     .replace(/<!--[\s\S]*?-->|<[^>]*>|<![^>]*$|\{[^}]*\}|\*[^*]*\*/g, ' ')
     .replace(/[_\-—–​۔…]+/g, ' ') // (۔ the Urdu full stop: «۔۔۔ تَنظُرُونَ ۖ» hid a quote from the fath check, 11-09 campaign)
+    // a letter of another script inside an Arabic word is noise from the model («അعِد.»: a Malayalam letter for the alif of
+    // the correction word, shown and spoken so, 11-27 20:57): at the word's head it stands for its alif, elsewhere it is
+    // dropped; a word all in another script (a translation's) is kept
+    .replace(/\S+/g, (w) => (/\p{Script=Arabic}/u.test(w) ? w.replace(/^[^\P{L}\p{Script=Arabic}]+(?=\p{Script=Arabic})/u, 'ا').replace(/[^\P{L}\p{Script=Arabic}]/gu, '') : w))
     .replace(/\s+/g, ' ')
     .trim();
   // the model naming its silence instead of keeping it («السكوت هنا», «صمت تام»; in brackets too: «(صمت)» was played
@@ -2155,7 +2164,8 @@ export class RecitationSession {
     if (was >= 0) this.ev.onEvent(`went back on a slip: his place stays ${this.where(t.ayahAt(brk))}`);
     else if (brk >= 0) t.slipAt(brk);
     const heard = mine.slice(k).map((c) => c.said.trim()).filter(Boolean).join(' ');
-    const from = was >= 0 ? brk : brk >= 0 ? Math.min(mine[k].m.at, brk) : mine[k].m.at;
+    // (from where he began when nothing was followed before: a place just opened, he began further on: since().start)
+    const from = was >= 0 ? brk : brk >= 0 ? Math.min(r.start, brk) : r.start;
     const to = Math.min(from + 30, t.ayahEnd(Math.max(was >= 0 ? from : t.at() - 1, brk, from)));
     const first = t.ayahAt(from);
     const name = first ? (this.deps.mushaf.surahs.find((x) => x.no === first.s)?.name_ar ?? String(first.s)) : '';
@@ -2522,7 +2532,7 @@ export class RecitationSession {
         // but no `matched`: counted as none, every such move read as «weak», cut his next stretch as talk: 20–24 s)
         const chunkHits = () => Math.max(0, this.tracker.hits.length - before.hits);
         // talk or a request that matched a word or two of the mushaf here and there: taken back, not his place
-        const talkBack = isTalk(plain(t)) && chunkHits() < chunkWords * 0.6;
+        const talkBack = (isTalk(plain(t)) && chunkHits() < chunkWords * 0.6) || FATH_ONLY.test(plain(t).trim());
         if (talkBack && chunkHits() > 0) {
           this.tracker.restore(before);
           moved = false;
@@ -3638,6 +3648,11 @@ export class RecitationSession {
           // no confirmation asked (user 2026-11-04): a misheard name is undone with the badge
           const next = await this.applyRiwaya(args.riwaya);
           response = { result: `صارت الرواية المختارة: ${riwayaOf(next.key).name}. احكم بها من الآن، واستدعِ open_mushaf للموضع.\n${riwayaBrief(riwayaOf(next.key))}` };
+        } else if (c.name === 'prayer_mode' && (args.on === true || String(args.on) === 'true') && !this.praying && !PRAYER_SAID.test(plain(`${this.you} ${Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : ''}`))) {
+          // On by the model alone, from a word of the prayer in his talk or in an ayah («صلاة الفجر», «أقم الصلاة»: on twice
+          // on 11-27, owner: «I didn't ask for it»). The takbir puts it on by itself (TAKBIR); his saying he will pray does here.
+          this.ev.onEvent('tool prayer_mode on: not asked, not run');
+          response = { result: 'لم يُنفَّذ: لم يكبّر ولم يقل إنه سيصلّي. لا تقل شيئاً وتابع الاستماع.' };
         } else if (c.name === 'prayer_mode') {
           this.setPraying(Boolean(args.on));
         } else if (c.name === 'play_recitation' && this.mushafAudio) {

@@ -772,11 +772,15 @@ export class PositionTracker {
     }
     const from = this.ayat[this.words[Math.max(0, Math.min(this.ptr, this.words.length) - 1)].idx]; // last ayah reached
     const to = this.ayat[this.words[best.start].idx];
+    // a finished ayah, then a fresh start at the beginning of another: a deliberate move (to review the
+    // mutashabihat, say), not a slip into a similar ayah halfway through
+    const finished = this.ptr >= this.words.length || this.words[this.ptr].idx !== this.words[this.ptr - 1]?.idx;
+    const fresh = best.start === 0 || this.words[best.start - 1].idx !== this.words[best.start].idx;
+    // Into another surah halfway through an ayah: a phrase found again there («إن الله على كل شيء قدير» of 31:28 said for
+    // «سميع بصير», followed into 33:27 «…على كل شيء قديراً»: a fath of al-Ahzab three times, his next session placed at
+    // 33:29, 11-27 20:48 and 20:57), not where he is. Left unfollowed at his place: the slip is the teacher's to judge.
+    if (to.s !== from.s && !(finished && fresh)) return;
     if (to.id - from.id >= 2) {
-      // a finished ayah, then a fresh start at the beginning of another: a deliberate move (to review the
-      // mutashabihat, say), not a slip into a similar ayah halfway through
-      const finished = this.ptr >= this.words.length || this.words[this.ptr].idx !== this.words[this.ptr - 1]?.idx;
-      const fresh = best.start === 0 || this.words[best.start - 1].idx !== this.words[best.start].idx;
       // ...except one ayah left out in the same surah: reciting on, he dropped it («لا، أنا قفزت الآية», recording
       // 10-26 00:12). A short one stays a move: the transcript can lose 2-4 words whole.
       const left = to.id - from.id === 2 && to.s === from.s ? this.ayat.find((x) => x.id === from.id + 1) : undefined;
@@ -1386,10 +1390,10 @@ export class PositionTracker {
    * the fath he then asked for was «ما يافكون»; 23:14: «…بعصاك الحجر. أن اضرب بعصاك البحر فانفلق…», put right by himself
    * in the same breath, got «أعد».)
    */
-  since(m: { at?: number; trail?: number }, upTo = Infinity): { words: number; brk: number; broke: boolean; pass: number; caught: boolean } {
+  since(m: { at?: number; trail?: number }, upTo = Infinity): { words: number; brk: number; broke: boolean; pass: number; caught: boolean; start: number } {
     // p: the word due next, counting a word that fits nowhere as said in the due word's place; t: the text really
     // reached; far: the furthest of it
-    let p = m.at ?? this.ptr, t = p, far = p, brk = -1, broke = false, pass = 0, words = 0, back = false;
+    let p = m.at ?? this.ptr, t = p, far = p, brk = -1, broke = false, pass = 0, words = 0, back = false, start = p;
     const lose = (k: number) => {
       brk = brk < 0 ? k : Math.min(brk, k);
       broke = true;
@@ -1397,6 +1401,11 @@ export class PositionTracker {
       back = false;
       far = Math.max(far, k + 1);
     };
+    // the first word followed since the range was opened: where he began, not words passed over (the teacher opened
+    // 29:1 and he began at 29:8, 31:1 and he went on at 31:28: the «أعد» on the slip sent him back to ayah 1, 11-27
+    // 15:50 and 20:57; al-Fatiha's first ayah, said before its place was opened, was «left out», 11-22 23:10)
+    let begun = false;
+    for (let j = 0; j < (m.trail ?? this.trail.length) && !begun; j++) begun = this.trail[j] >= 0;
     for (let i = m.trail ?? this.trail.length; i < Math.min(upTo, this.trail.length); i++) {
       const k = this.trail[i];
       words++;
@@ -1404,6 +1413,10 @@ export class PositionTracker {
         lose(t); // a word that fits nowhere near, said where word t was due (or added before it: a mistake too)
         p = Math.max(p, t) + 1;
         continue;
+      }
+      if (!begun) {
+        begun = true;
+        if (k > p) p = t = far = start = k;
       }
       if (k > p) lose(t); // words passed over
       else if (k < p - 1) {
@@ -1419,7 +1432,7 @@ export class PositionTracker {
       far = Math.max(far, t);
     }
     // caught: his last run has come up to the furthest word he had reached (what he said wrong lies behind him, read again)
-    return { words, brk, broke, pass, caught: t >= far };
+    return { words, brk, broke, pass, caught: t >= far, start };
   }
 
   /** The word of his not yet complete (feed keeps it until the next one comes) fits the next word of the mushaf. */
