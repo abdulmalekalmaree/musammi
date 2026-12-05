@@ -2023,7 +2023,7 @@ export class RecitationSession {
     this.reportLink(now);
     this.micMax = Math.max(this.micMax, this.seg.level);
     if (++this.micFrames % 300 === 0) {
-      this.ev.onEvent(`mic max=${this.micMax.toFixed(3)} ${gain > 1 ? `${this.lifted ? 'seg-' : ''}gain=×${gain.toFixed(1)} ` : ''}${this.ready ? '' : 'not-ready '}${this.closing ? 'held' : 'open'}`);
+      this.ev.onEvent(`mic max=${this.micMax.toFixed(3)} ${gain > 1 ? `${this.lifted ? 'seg-' : ''}gain=×${gain.toFixed(1)} ` : ''}${this.ready ? '' : 'not-ready '}${this.closing ? 'held' : 'open'}${this.seg.ownLevel ? ` his=${this.seg.ownLevel.toFixed(3)} line=${Math.max(this.seg.line, this.seg.roomLine).toFixed(3)}` : ''}`);
       this.micMax = 0;
     }
     if (this.seg.speaking && !deaf) {

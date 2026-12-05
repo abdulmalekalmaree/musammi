@@ -62,6 +62,8 @@ const out = (o: Record<string, unknown>) => {
 const { RecitationSession } = await import('../../client/src/live/session');
 const { normalizeTranscript } = await import('../../client/src/utils/arabic');
 const { riwayaOf } = await import('../../client/src/live/riwayat');
+// NOISE='{"on":false}' (any of pauses.ts NOISE's fields): the segmenter's noise rules for this replay
+if (process.env.NOISE) Object.assign((await import('../../client/src/live/pauses')).NOISE, JSON.parse(process.env.NOISE));
 
 function loadRiwaya(k: string) {
   const dir = `${PUB}/riwayat/${k}/`;
