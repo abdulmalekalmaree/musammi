@@ -1143,6 +1143,11 @@ export class PositionTracker {
       return true;
     }
     if (n < 4) return false;
+    if (this.softOpening(this.tail)) {
+      this.onTrack = true;
+      this.tail = [];
+      return true;
+    }
     let inOrder = 0, p = -1;
     for (const k of this.trail.slice(-n)) {
       if (k >= 0 && (p < 0 || (k > p && k <= p + 3))) inOrder++;
@@ -1169,6 +1174,38 @@ export class PositionTracker {
     this.onTrack = true;
     this.wentOn();
     this.tail = [];
+    return true;
+  }
+
+  /** His place is not known yet (a range opened, nothing given, under six words followed) and the stretch so far, four
+   *  words or more, was followed only in part where the range opens: it is the opening of one ayah further on, word
+   *  for word, as a transcript writes it (every word near the mushaf's, half of them its own), and of that ayah alone.
+   *  He began there. 2026-11-23 01:22, 6 s: the page opened at 26:160 «كذبت قوم لوط المرسلين», he began at 26:176
+   *  «كذب أصحاب ليكة المرسلين», written «كذبت أصحاب ليلة المرسلين»: followed at 26:160 with two words wrong, the «أعد»
+   *  sent him back to 26:160, and the next stretches were judged against Lut's ayat (J1 #9, #10). */
+  private softOpening(ws: string[]): boolean {
+    if (this.placeGiven || this.matched >= 6 || this.strict || ws.length < 4) return false;
+    const W = this.words, n = ws.length;
+    if (this.trail.length < n || this.trail.slice(-n).every((k) => k >= 0)) return false;
+    const reads = (k: number) => k + n <= W.length && ws.every((w, i) => simWord(w, W[k + i]) >= 0.7) && ws.filter((w, i) => this.exactly(w, k + i)).length >= n / 2;
+    let found = -1;
+    for (let k = 0; k < W.length; k++) {
+      if ((k > 0 && W[k - 1].idx === W[k].idx) || !reads(k)) continue; // an ayah's first word
+      if (found >= 0) return false; // two ayat open so
+      found = k;
+    }
+    if (found < 0 || W[found].idx <= W[Math.min(this.tailAt, W.length - 1)].idx) return false;
+    this.hits.length = Math.max(0, this.hits.length - this.trail.slice(-n).filter((k) => k >= 0).length);
+    this.matched -= this.trail.slice(-n).filter((k) => k >= 0).length;
+    this.trim(this.trail.length - n);
+    ws.forEach((w, i) => {
+      this.hits.push(found + i);
+      this.walked(w, found + i);
+    });
+    this.matched += n;
+    this.ptr = this.reached = found + n;
+    this.slipFrom = -1;
+    this.skipped = null;
     return true;
   }
 

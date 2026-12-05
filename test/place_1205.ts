@@ -86,6 +86,33 @@ const skip = (t: PositionTracker) => t.skipped && `${t.skipped.from.s}:${t.skipp
   check('…then 29:65\'s wording: «في» is not taken back to 31:30\'s «في ذلك»; the first word not read is 31:31\'s second', t.ayahAt(r.brk)?.a === 31 && r.brk === t.at() - 8, { pos: pos(t), r, w });
 }
 
+// ── 3c. 11-23 01:22, 6 s (J1 #9): the page opened at 26:160, he began at 26:176, a twin opening ───────────────────────
+{
+  const open = () => {
+    const t = new PositionTracker();
+    t.setRange(rangeFrom(quran, 26, 160), false, diffs);
+    return t;
+  };
+  const t = open();
+  t.cut();
+  t.feed('كذبت أصحاب ليلة المرسلين. ');
+  check('«كذبت أصحاب ليلة المرسلين» with the range opened at 26:160: he began at 26:176', pos(t) === '26:177:0', { pos: pos(t) });
+  const u = open();
+  u.cut();
+  u.feed('كذبت أصحاب ليلة ');
+  u.feed('المرسلين. ');
+  say(u, 'إذ قال لهم شعيب ألا تتقون');
+  check('…in two pieces, then 26:177: followed on there', pos(u) === '26:177:' + words(26, 177).length || pos(u) === '26:178:0', { pos: pos(u) });
+  const v = open();
+  v.cut();
+  v.feed('كذبت قوم لوط المرسلين ');
+  check('26:160 itself read: his place is there', pos(v) === '26:161:0', { pos: pos(v) });
+  const w = open();
+  w.cut();
+  w.feed('كذبت قوم نوح المرسلين ');
+  check('«كذبت قوم نوح المرسلين» (26:105, not in the range) at 26:160: stays at the opened place', pos(w) === '26:161:0', { pos: pos(w) });
+}
+
 // ── 4. What must stay ────────────────────────────────────────────────────────────────────────────────────────────────
 {
   // a jump ahead to a twin ending is still a skip when he has not just said those words
