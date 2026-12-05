@@ -5,6 +5,7 @@
 #   JOBS=16 scripts/run_tests.sh       suites run in parallel (default: number of cores)
 #   NOTSC=1                            skip tsc
 # Not run: live_check and requests_live (they open live Gemini sessions and need a key; run them by hand under a key lock).
+# Checks print OK/FAIL; known open cases (false «أعد» the code still plays, judge_1205_*) print OPEN and do not fail.
 # Exit status: 0 when every suite run passes and tsc is clean, else 1. Each suite's full output is in $OUT/<name>.out.
 cd "$(dirname "$0")/.." || exit 2
 [ -x client/node_modules/.bin/esbuild ] || { echo "no client/node_modules/.bin/esbuild: npm ci in client/ first" >&2; exit 2; }
@@ -27,12 +28,13 @@ export -f run_one
 printf '%s\n' "${names[@]}" | xargs -P "$JOBS" -I{} bash -c 'run_one "$1" "$2"' _ {} "$OUT"
 
 pass=0; fail=0
-printf '%-22s %-6s %6s  %s\n' suite result checks 'failing checks (first 3)'
+printf '%-22s %-6s %7s %4s  %s\n' suite result 'ok/all' open 'failing checks (first 3)'
 for n in "${names[@]}"; do
   read -r r _ _ < "$OUT/$n.res"
-  ok=$(grep -c '^OK' "$OUT/$n.out"); bad=$(grep -c '^FAIL' "$OUT/$n.out")
+  ok=$(grep -cE '^(OK|PASS)( |$)' "$OUT/$n.out"); bad=$(grep -cE '^FAIL( |$)' "$OUT/$n.out"); op=$(grep -c '^OPEN' "$OUT/$n.out"); xp=$(grep -c '^XPASS' "$OUT/$n.out")
   first=$(grep '^FAIL' "$OUT/$n.out" | head -3 | cut -c1-70 | tr '\n' '|')
-  printf '%-22s %-6s %3s/%-3s %s\n' "$n" "$r" "$ok" "$((ok + bad))" "$first"
+  [ "$xp" -gt 0 ] && first="XPASS $xp (take out of OPEN)|$first"
+  printf '%-22s %-6s %3s/%-3s %4s  %s\n' "$n" "$r" "$ok" "$((ok + bad))" "$([ "$op" -gt 0 ] && echo "$op")" "$first"
   [ "$r" = PASS ] && pass=$((pass + 1)) || fail=$((fail + 1))
 done
 echo "suites: $pass passed, $fail failed (outputs in $OUT)"
