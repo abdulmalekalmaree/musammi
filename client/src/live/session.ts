@@ -998,6 +998,8 @@ export class RecitationSession {
     for (const n of this.tracker.nearSince(from)) {
       // (the first letter alone changed: the transcription's own «ينزل» for «ننزل», followed_guard)
       if (n.said.length === n.own.length && n.said.slice(1) === n.own.slice(1)) continue;
+      // (a hamza the transcription drops: «إنكم» for «أَئِنَّكُمْ», 29:28 read right after 29:27's «إنكم لتأتون», J3-10)
+      if (n.said.replace(/[ءئؤ]/g, '') === n.own.replace(/[ءئؤ]/g, '')) continue;
       if ((n.after && pairs.has(`${n.said} ${n.after}`)) || (n.before && pairs.has(`${n.before} ${n.said}`))) return n.said;
     }
     return '';
@@ -2024,6 +2026,7 @@ export class RecitationSession {
     if (!redo && isPraise(norm) && this.praiseOverRecitation()) return 'unasked praise';
     if (this.praying) return redo ? (this.stretchWasRight() ? 'breath' : this.earMute()) : this.noFath || !this.tracker.isNear(first) ? 'not a fath' : '';
     // (the second ear last: what the first transcript can vouch for needs no second reading)
+    if (redo && this.surahEnded()) return 'surah ended';
     if (redo && this.answersRedo()) return this.answersRedo();
     if (redo && this.leftOut()) {
       if (this.leftOutSaid !== this.leftOut()) this.ev.onEvent(`left out behind him, never read: «${this.leftOut()}»: the «أعِد» is not vouched against`);
@@ -2049,6 +2052,10 @@ export class RecitationSession {
     this.lastActiveAt = Date.now();
     if (!redo && isInvite(normalizeTranscript(cleanSpoken(this.teacher)))) this.lastInviteAt = Date.now();
     if (redo) this.redoPlayedAt = Date.now();
+    // (he will read it again: the next stretch keeps recitation's short pauses even when the words that got the «أعد»
+    // were followed nowhere, as a slip into another surah's wording is; cut at the talk pause, the verdict on his
+    // reread came late. FX3's note on J3-9)
+    if (redo && !this.exam) this.reciting = true;
     if (redo && this.sayWord(redo)) {
       // the recorded word plays; the model's audio for this turn (the word, and anything after it) is dropped
       this.wordPlayed = redo;
@@ -2249,6 +2256,18 @@ export class RecitationSession {
     if (since.length < 3 || since.some((k) => k <= r.k + 1) || t.unfollowedSince(r.m) > 0) return '';
     for (let e = r.k - 1; e >= r.k - 4; e--) if (endsAt(e, 3)) return 'going back (second ear)';
     return '';
+  }
+
+  /** He has read a surah to its last word and nothing of the next one: his place is its first word, and the word or
+   *  three heard since were followed nowhere. A «أعد» on them would be judged against a surah he has not begun
+   *  (11-23 07:47, 416 s: ash-Shuʿarāʾ finished and praised, two unclear words written «قال أبي», «أعِد» «back to
+   *  «طَسِٓۖ تِلْكَ ءَايَٰتُ اُ۬لْقُرْءَانِ»»: J1's J21). Four words or more that fit nowhere are judged as before. */
+  private surahEnded(): boolean {
+    const t = this.tracker;
+    if (this.praying || this.exam || this.lesson) return false;
+    const next = t.ayahAt(t.at()), last = t.ayahAt(t.at() - 1);
+    if (!next || !last || next.s === last.s || t.position()?.word !== 0) return false;
+    return this.heardWords >= 1 && this.heardWords <= 3 && t.matched === this.heardFrom;
   }
 
   /** A second «أعد» in the same breath: the stretch it judges was already being said when the first one played, and
