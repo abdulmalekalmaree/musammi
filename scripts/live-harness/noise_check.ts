@@ -16,6 +16,7 @@ NOISE.hangMs = env('HANG', NOISE.hangMs);
 NOISE.kq = env('KQ', NOISE.kq);
 NOISE.lo = env('LO', NOISE.lo);
 NOISE.kf = env('KF', NOISE.kf);
+NOISE.quietPause = env('QP', 0) === 1;
 NOISE.joinMs = env('JOIN', NOISE.joinMs);
 NOISE.tailMs = env('TAIL', NOISE.tailMs);
 for (const path of process.argv.slice(2)) {

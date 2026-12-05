@@ -155,6 +155,29 @@ const warm = (seg: PauseSegmenter, r: number) => play(seg, Array.from({ length: 
   check('tail: two loud frames after a real pause are still no stretch', now.pause.length === 1 && now.lone.length === 0, now);
 }
 
+// 10. quietPause (off by default): with a quiet voice a 200 ms gap is what the phone's noise suppression leaves
+//     between two of his words, so a stretch is cut at a 300 ms pause only; a normal voice keeps the short dip.
+{
+  const phrase: [number, number][] = [[0.03, 20], [0.0005, 2], [0.03, 10], [0.0005, 6]];
+  const run = (quietPause: boolean, level: number) => {
+    set({ quietPause });
+    const seg = new PauseSegmenter();
+    warm(seg, level);
+    return play(seg, phrase.map(([r, k]) => [r > 0.001 ? level : r, k] as [number, number]));
+  };
+  check('quietPause: off, the 200 ms gap cuts a quiet voice', run(false, 0.03).join() === '21,34', run(false, 0.03));
+  check('quietPause: on, a quiet voice is cut at its 300 ms pause only', run(true, 0.03).join() === '34', run(true, 0.03));
+  // in talk (before he is known to be reciting) the talk options' own dip still cuts: a first stretch does not wait for a 1.3 s pause
+  set({ quietPause: true });
+  const seg = new PauseSegmenter();
+  seg.talking = true;
+  seg.talkMaxMs = 6000;
+  warm(seg, 0.03);
+  const talk = play(seg, [[0.03, 70], [0.0005, 6]]);
+  check('quietPause: on, talk keeps its own dip (500 ms after 6 s)', talk.join() === '74', talk);
+  check('quietPause: on, a normal voice keeps the short dip', run(true, 0.1).join() === '21,34', run(true, 0.1));
+}
+
 // 8. Off: frame for frame the old segmenter (checked on the recordings by noise_check.ts; here on a mixed script).
 {
   const script: [number, number][] = [[0.03, 12], [0.008, 2], [0.03, 4], [0.0005, 6], [0.2, 40], [0.045, 6], [0.0005, 30], [0.02, 8], [0.0005, 10], [0.09, 1], [0.0005, 50], [0.09, 2], [0.0005, 9]];

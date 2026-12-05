@@ -36,6 +36,11 @@ export const NOISE = {
   // 0.002 with the browser's noise suppression). A level of 0.048 or more: 0.012 as before.
   kq: 0.25,
   lo: 0.004,
+  // In recitation, with a quiet voice (the line under 0.012), a stretch is cut at a full pause only, never at the
+  // short dip: the 200 ms gaps the phone's noise suppression leaves between his quiet words are not pauses. Off: it
+  // trades speed (in his 16 quiet sessions a word waits 2.31 s for its cut instead of 2.01 s) for whole words (104
+  // cuts inside his speech instead of 156; 249 before this file's change). The owner's call, see W2.md.
+  quietPause: false,
   // The room's line (2.5 × the floor) is not allowed over `kf` of his level, unless the room really is that loud now
   // (2.5 × the quietest frame of the last 3 s).
   kf: 0.25,
@@ -120,7 +125,7 @@ export class PauseSegmenter {
       return false;
     }
     const o = this.talking ? (this.talkMaxMs ? { ...this.talkOpts, maxStretchMs: this.talkMaxMs } : this.talkOpts) : this.opts;
-    const limit = this.stretchMs > o.maxStretchMs ? o.dipMs : o.pauseMs;
+    const limit = this.stretchMs > o.maxStretchMs && !(NOISE.quietPause && !this.talking && this.line < 0.012) ? o.dipMs : o.pauseMs;
     if (this.silentMs >= limit) {
       this.dipped = limit === o.dipMs && o.dipMs < o.pauseMs;
       this.need = 300;
