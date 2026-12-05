@@ -73,6 +73,19 @@ export const sim = (a: string, b: string) => {
   return 1 - prev[n] / Math.max(m, n);
 };
 
+const OPENING_WORDS = ['اعوذ بالله السميع العليم من الشيطان الرجيم', 'اعوذ بالله من الشيطان الرجيم', 'بالله من الشيطان الرجيم', 'بسم الله الرحمن الرحيم'].map((x) => x.split(' '));
+/** The words, with those of the istiʿadha and the basmala blanked (their places kept). */
+function withoutOpenings(words: string[]): string[] {
+  const out = [...words];
+  for (let i = 0; i < out.length; i++)
+    for (const f of OPENING_WORDS)
+      if (f.every((w, k) => out[i + k] === w)) {
+        for (let k = 0; k < f.length; k++) out[i + k] = '';
+        break;
+      }
+  return out;
+}
+
 /**
  * Finds where in the whole mushaf the last recited words are. In salat the reciter cannot say where they
  * are, and the model does not look it up by itself. Each word votes for the places it occurs at; a similar
@@ -120,6 +133,9 @@ export class MushafLocator {
    *  47:34, 4:167, 16:88 do: refused, the screen stayed empty 13 s and its first three words were never written, W6 §5).
    *  A passage that reads the same in two places (the mutashabihat, a refrain) stays unplaced. */
   locateRead(recited: string[], skip: (a: Ayah) => boolean = () => false, diffs?: HafsDiffs): { ayah: Ayah; from: number } | null {
+    // (the istiʿadha and the basmala he says before reciting are no ayah's words: «أعوذ بالله من الشيطان الرجيم» reads
+    // as 16:98 «فإذا قرأت القرآن فاستعذ بالله من الشيطان الرجيم» and nowhere else as well; R2's replay of 11-10 12:41)
+    recited = withoutOpenings(recited);
     const { votes, first, score } = this.vote(recited, skip);
     const starts = [...votes.keys()].map((st) => ({ st, sc: score(st) })).filter((x) => x.sc >= 2).sort((a, b) => b.sc - a.sc);
     const places: number[] = [];
@@ -134,7 +150,7 @@ export class MushafLocator {
       // before: «الذين» of 47:1)
       while (from > 0 && st + from - 1 >= 0 && this.text[st + from - 1] === recited[from - 1]) from--;
       const ayah = this.quran[this.words[Math.max(0, Math.min(st + from, this.words.length - 1))]];
-      const rest = recited.slice(from);
+      const rest = recited.slice(from).filter(Boolean);
       const t = new PositionTracker();
       t.setRange(rangeFrom(this.quran, ayah.s, ayah.a, 1, 8), false, diffs);
       t.feed(rest.join(' ') + ' ');

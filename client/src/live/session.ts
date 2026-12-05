@@ -4284,7 +4284,6 @@ export class RecitationSession {
         } else if ((c.name === 'play_recitation' || (c.name === 'set_option' && String(args.name) === 'screen')) && (await this.madeUp(c.name))) {
           response = { result: 'لم يُنفَّذ: ما كُتب من طلبه كلمة أو كلمتان، والسمع الثاني لم يسمع طلباً بل تلاوةً أو كلاماً آخر، فالأرجح أن التفريغ أخطأ. لا تقل شيئاً وتابع الاستماع؛ وإن أعاد الطلب فنفّذه.' };
         } else if (c.name === 'play_recitation') {
-          this.playAskAt = 0; // (the request is answered: a play the teacher chains by itself later is no request)
           const run = args.last_read === true || String(args.last_read) === 'true' ? this.lastRead : null;
           // the call can come before the words of his request (requests test 11-09: «اقرأ لي من أول الصفحة» played one
           // ayah): his voice went out and no word came back yet → wait a moment for them
@@ -4342,6 +4341,7 @@ export class RecitationSession {
             if (played) [this.lastPlayed, this.heardLast] = [played, { kind: 'ayat', ...played, at: Date.now() }];
             const step = this.lessonFor(played, talqin, want.chunk, fit.times, args.reciter, part?.to_ayah);
             this.playMushaf(r.span.url, r.span.start, r.span.end, r.label, !holdsStopWord(r.heard ?? r.ayat), r.ayat, r.span.reciter, fit.times);
+            this.playAskAt = 0; // (his request is answered, not on an error: a play the teacher chains by itself later is no request)
             const missing = r.span.missing ? `ليس في التطبيق تسجيل لـ«${args.reciter}» برواية ${riwayaOf(m.key).short}، فأخبره بذلك. ` : '';
             const what = played ? `الآيات ${played.from}${played.to > played.from ? '–' + played.to : ''} ` : '';
             const times = fit.times > 1 ? ` ${fit.times} مرات متتالية في هذا الاستدعاء الواحد (لا تستدعِه مرة أخرى للتكرار)` : '';
