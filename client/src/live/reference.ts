@@ -1462,13 +1462,13 @@ export class PositionTracker {
   }
 
   /** The word written at trail place i, followed at the mushaf's word k in a near form, is not held against him: another
-   *  transcription wrote the mushaf's own word there (`held`), this one's form is not the mushaf's word with a ta, waw,
-   *  alif or ya more or less at one end (gender, number, person: his slip as likely as the transcription's), and it makes
+   *  transcription wrote the mushaf's own word there (`held`), this one's form is not the mushaf's word with a ta, fa, waw,
+   *  alif or ya more or less at one end (gender, number, person, «فقالوا» for «قالوا»: his slip as likely as the transcription's), and it makes
    *  with neither neighbour a pair that stands elsewhere in the mushaf (another place's wording). */
   private heldAt(i: number, k: number): boolean {
     if (!this.held.has(k)) return false;
     const a = this.said[i] ?? '', b = this.words[k].w;
-    const ends = (x: string, y: string) => x.length === y.length + 1 && (('تواي'.includes(x[0]) && x.slice(1) === y) || ('تواي'.includes(x[x.length - 1]) && x.slice(0, -1) === y));
+    const ends = (x: string, y: string) => x.length === y.length + 1 && (('تفواي'.includes(x[0]) && x.slice(1) === y) || ('تفواي'.includes(x[x.length - 1]) && x.slice(0, -1) === y));
     if (ends(a, b) || ends(b, a)) return false;
     const P = this.heldPairs;
     if (P && ((this.said[i + 1] && P.has(`${a} ${this.said[i + 1]}`)) || (i > 0 && this.said[i - 1] && P.has(`${this.said[i - 1]} ${a}`)))) return false;

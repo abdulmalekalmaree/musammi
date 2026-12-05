@@ -167,6 +167,14 @@ for (const [s, said, label] of [[26, 'طسم', '«طسم» for 27:1 «طس»'], 
   check('R3-3 26:189 «إنه كانت عذاب» in the ear, «كان» in the live transcript: not right', slip !== right && !o.right, o);
   o = opinion([26, 189, 0], [right], right);
   check('R3-3 control: «كان» in both: read right', o.right, o);
+  // R4 A: a fa more at the head of a word («فقالوا أرجه» in the ear for 26:35 «قالوا أرجه») is his slip as likely
+  {
+    const v = words(26, 35), fa = ['ف' + v[0], ...v.slice(1)].join(' ');
+    let p = opinion([26, 35, 0], [v.join(' ')], fa);
+    check('R4-A 26:35 «فقالوا أرجه» in the ear, «قالوا» in the live transcript: not right', v[0] === 'قالوا' && !p.right, p);
+    p = opinion([26, 35, 0], [v.join(' ')], v.join(' '));
+    check('R4-A control: «قالوا» in both: read right', p.right, p);
+  }
   // rule 4: «من» left out at the head of a stretch (31:16 in Hafs's count, «مثقال حبة من خردل فتكن في صخرة»)
   const a = mushaf.quran.find((x: any) => x.s === 31 && words(31, x.a).includes('خردل')).a;
   const u = words(31, a), k = u.indexOf('خردل') - 1;
