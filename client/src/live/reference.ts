@@ -831,10 +831,14 @@ export class PositionTracker {
         const k = at !== undefined && printed.length === ws.length && ws[at] === nr && !hafs.has(at) ? at : ws.findIndex((w, i) => w === nr && !hafs.has(i));
         if (k >= 0) hafs.set(k, nh);
       }
-      // pk: the printed word it is in (a printed word can normalize to two words, or to none)
+      // pk: the printed word it is in. Word for word where the two counts agree: every ayah of the eight riwayat today
+      // (test/flow_writing.ts holds it so), the two of Warsh and the one of Qaloon whose last word a waqf mark splits
+      // («مَفْعُولۖاً» 4:46, «حِوَلۖاٗ» 18:103) too, which were right only because the guess below falls on k there. An ayah
+      // where they differ (none now): by the printed words' own split, else a guess, which can leave a place out or give
+      // one twice, and the Quran-only writing (flowItems.ts) then shows a «⋯» that is no missing word (review R1 §2)
       const pk: number[] = [];
-      printed.forEach((t, i) => normalizeTranscript(t).split(' ').filter(Boolean).forEach(() => pk.push(i)));
-      const at = (k: number) => (pk.length === ws.length ? pk[k] : Math.min(printed.length - 1, Math.floor((k * printed.length) / ws.length)));
+      if (printed.length !== ws.length) printed.forEach((t, i) => normalizeTranscript(t).split(' ').filter(Boolean).forEach(() => pk.push(i)));
+      const at = (k: number) => (printed.length === ws.length ? k : pk.length === ws.length ? pk[k] : Math.min(printed.length - 1, Math.floor((k * printed.length) / ws.length)));
       ws.forEach((w0, k) => {
         let w = w0;
         const t = printed.length === ws.length ? printed[k] : undefined;
