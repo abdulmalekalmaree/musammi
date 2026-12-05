@@ -22,7 +22,7 @@ export function wordSpan(w: YouWord, key: string) {
  *  read right, «⋯» stands in its place: two words that are not neighbours are never written as if they were the ayah. */
 export function quranFlow(lines: { words?: YouWord[] }[]) {
   return (
-    <p className="line you mushaf flow">
+    <p className="line you mtext flow">
       {flowItems(lines).map((i) => ('gap' in i ? <span key={`g${i.at}`} className="dim">⋯ </span> : wordSpan(i.w, String(i.at))))}
     </p>
   );

@@ -374,9 +374,9 @@ button {
   line-height: 2.05;
 }
 
-/* the words still coming, and a stretch read right, in the mushaf's own words */
+/* the words still coming, and a stretch read right, in the mushaf's own words (class mtext, not mushaf: .mushaf is the page's flex scroller, mushaf.css, and scrambled the Quran-only writing letter by letter from 11-28 to 12-05) */
 .line.you .bright,
-.line.you.mushaf {
+.line.you.mtext {
   color: var(--parchment);
 }
 

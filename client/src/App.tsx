@@ -125,7 +125,7 @@ function shownLines(lines: Line[]): (Line & { parts?: Line[] })[] {
 /** The conversation as written: the main screen's captions, and the mushaf screen's «المحادثة» sheet. */
 function captionRows(lines: Line[]) {
   return shownLines(lines).slice(-SHOWN_LINES).map((l) => (
-    <p key={l.id} className={`line ${l.who} ${l.live ? 'live' : ''} ${!l.parts && l.m ? 'mushaf' : ''} ${l.who === 'teacher' && isRedo(l.text) ? 'redo' : ''}`}>
+    <p key={l.id} className={`line ${l.who} ${l.live ? 'live' : ''} ${!l.parts && l.m ? 'mtext' : ''} ${l.who === 'teacher' && isRedo(l.text) ? 'redo' : ''}`}>
       {l.parts
         ? l.parts.map((p) =>
             p.words
@@ -1225,7 +1225,7 @@ const History: React.FC<{ items: Past[]; onClose: () => void }> = ({ items, onCl
             {p.riwaya && <span className="past-riwaya" style={{ color: riwayaOf(p.riwaya).color }}> · {riwayaOf(p.riwaya).short}</span>}
           </summary>
           {p.lines.map((l, i) => (
-            <p key={i} className={`line ${l.who} ${l.m ? 'mushaf' : ''}`}>{l.m ?? l.text}</p>
+            <p key={i} className={`line ${l.who} ${l.m ? 'mtext' : ''}`}>{l.m ?? l.text}</p>
           ))}
         </details>
       ))}
