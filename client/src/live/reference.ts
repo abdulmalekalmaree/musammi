@@ -80,6 +80,7 @@ export const sim = (a: string, b: string) => {
  */
 export class MushafLocator {
   private words: number[] = []; // word → index in quran
+  private text: string[] = []; // …and the word itself
   private at = new Map<string, number[]>();
 
   constructor(private quran: Ayah[]) {
@@ -90,6 +91,7 @@ export class MushafLocator {
         if (!list.length) this.at.set(w, list);
         list.push(this.words.length);
         this.words.push(idx);
+        this.text.push(w);
       }
     });
   }
@@ -97,6 +99,58 @@ export class MushafLocator {
   /** The ayah, and the index in `recited` of the first word that belongs there. */
   /** `loose`: the best place even when another one comes close (the caller checks it word by word: the screen's line). */
   locate(recited: string[], skip: (a: Ayah) => boolean = () => false, loose = false): { ayah: Ayah; from: number } | null {
+    const { votes, first, score } = this.vote(recited, skip);
+    let best = -1, bestScore = 0;
+    for (const st of votes.keys()) {
+      const sc = score(st);
+      if (sc > bestScore) [best, bestScore] = [st, sc];
+    }
+    let second = 0;
+    for (const st of votes.keys()) if (Math.abs(st - best) > 8) second = Math.max(second, score(st));
+    if (bestScore < 3 || (loose ? bestScore <= second : bestScore < second * 1.5 + 1)) return null;
+    // the window may still hold words from before the jump: the place starts at the first word that fits
+    const from = first.get(best) ?? 0;
+    return { ayah: this.quran[this.words[Math.max(0, Math.min(best + from, this.words.length - 1))]], from };
+  }
+
+  /** The places a vote too close to call (locate) was split between, read word by word: the best is taken when his
+   *  words read there in order, nearly all of them as the mushaf has them, and every other place reads two words
+   *  fewer at least. A whole ayah that opens like others is then placed as soon as a word of its own is heard (12-05
+   *  03:30, Hafs: 47:1 «الذين كفروا وصدوا عن سبيل الله أضل أعمالهم», written right by Google at 11 s, opens as 47:32,
+   *  47:34, 4:167, 16:88 do: refused, the screen stayed empty 13 s and its first three words were never written, W6 §5).
+   *  A passage that reads the same in two places (the mutashabihat, a refrain) stays unplaced. */
+  locateRead(recited: string[], skip: (a: Ayah) => boolean = () => false, diffs?: HafsDiffs): { ayah: Ayah; from: number } | null {
+    const { votes, first, score } = this.vote(recited, skip);
+    const starts = [...votes.keys()].map((st) => ({ st, sc: score(st) })).filter((x) => x.sc >= 2).sort((a, b) => b.sc - a.sc);
+    const places: number[] = [];
+    for (const { st } of starts) {
+      if (places.length >= 8) break;
+      if (places.every((p) => Math.abs(p - st) > 8)) places.push(st);
+    }
+    if (!places.length || score(places[0]) < 3) return null;
+    const read = places.map((st) => {
+      let from = first.get(st) ?? 0;
+      // (the words before the first that voted, too common to vote, are the place's own when they are its words just
+      // before: «الذين» of 47:1)
+      while (from > 0 && st + from - 1 >= 0 && this.text[st + from - 1] === recited[from - 1]) from--;
+      const ayah = this.quran[this.words[Math.max(0, Math.min(st + from, this.words.length - 1))]];
+      const rest = recited.slice(from);
+      const t = new PositionTracker();
+      t.setRange(rangeFrom(this.quran, ayah.s, ayah.a, 1, 8), false, diffs);
+      t.feed(rest.join(' ') + ' ');
+      // the words followed one after the other (a word left out between two at most)
+      let run = 0;
+      for (let i = 0; i < t.hits.length; i++) if (i === 0 || (t.hits[i] > t.hits[i - 1] && t.hits[i] - t.hits[i - 1] <= 2)) run++;
+      return { ayah, from, run, ok: t.onTrack && t.exact >= rest.length * 0.75 };
+    });
+    const best = read.reduce((a, b) => (b.run > a.run ? b : a));
+    if (!best.ok || best.run < 4 || skip(best.ayah)) return null;
+    if (read.some((r) => r !== best && r.run > best.run - 2)) return null;
+    return { ayah: best.ayah, from: best.from };
+  }
+
+  /** Each word votes for the places it occurs at (the start of the recited words there). */
+  private vote(recited: string[], skip: (a: Ayah) => boolean) {
     const votes = new Map<number, number>();
     const first = new Map<number, number>(); // the first recited word that fits there
     recited.forEach((w, i) => {
@@ -110,17 +164,7 @@ export class MushafLocator {
     });
     // a dropped or merged word shifts the start by one or two
     const score = (st: number) => [-2, -1, 0, 1, 2].reduce((n, d) => n + (votes.get(st + d) ?? 0), 0);
-    let best = -1, bestScore = 0;
-    for (const st of votes.keys()) {
-      const sc = score(st);
-      if (sc > bestScore) [best, bestScore] = [st, sc];
-    }
-    let second = 0;
-    for (const st of votes.keys()) if (Math.abs(st - best) > 8) second = Math.max(second, score(st));
-    if (bestScore < 3 || (loose ? bestScore <= second : bestScore < second * 1.5 + 1)) return null;
-    // the window may still hold words from before the jump: the place starts at the first word that fits
-    const from = first.get(best) ?? 0;
-    return { ayah: this.quran[this.words[Math.max(0, Math.min(best + from, this.words.length - 1))]], from };
+    return { votes, first, score };
   }
 }
 
