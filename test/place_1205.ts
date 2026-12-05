@@ -75,6 +75,17 @@ const skip = (t: PositionTracker) => t.skipped && `${t.skipped.from.s}:${t.skipp
   check('«ولا تعثوا في الأرض» said again: followed there, no skip', pos(t) === here && !t.skipped && t.followed(m), { here, pos: pos(t), skip: skip(t), since: t.since(m) });
 }
 
+// ── 3b. 11-27 20:57, 440 s (J4 #17, P2): 29:65's «وإذا ركبوا في الفلك دعوا الله…» for 31:31's «وإذا غشيهم موج كالظلل…» ─────
+{
+  const t = at([31, 12], 31, 30);
+  const m = t.mark();
+  say(t, 'ألم تر أن الفلك تجري في البحر بنعمة الله ليريكم من آياته إن في ذلك لآيات لكل صبار شكور');
+  check('31:30 read right, «بنعمة» written for the rasm\'s «بنعمت»: every word the mushaf\'s own', t.ownSince(m) && pos(t) === '31:31:0', { pos: pos(t), since: t.since(m) });
+  say(t, 'وإذا ركبوا في الفلك دعوا الله مخلصين له الدين');
+  const r = t.since(m), w = t.wordAt(r.brk)?.text;
+  check('…then 29:65\'s wording: «في» is not taken back to 31:30\'s «في ذلك»; the first word not read is 31:31\'s second', t.ayahAt(r.brk)?.a === 31 && r.brk === t.at() - 8, { pos: pos(t), r, w });
+}
+
 // ── 4. What must stay ────────────────────────────────────────────────────────────────────────────────────────────────
 {
   // a jump ahead to a twin ending is still a skip when he has not just said those words

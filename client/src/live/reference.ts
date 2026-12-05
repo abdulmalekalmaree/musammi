@@ -226,9 +226,18 @@ export function spokenForm(printed: string): string | undefined {
 // ibdal has «ايت», «بير», «يومنون». A short word fell under every threshold on that one letter (26:9 «أَنِ اِ۪يتِ» read
 // right was never followed: 2026-11-09 22:52 on the phone and again in the 11-10 replay, where it cost a «أعد»).
 const seatFold = (w: string) => (/[ؤئ]/.test(w) ? w.replace(/ؤ/g, 'و').replace(/ئ/g, 'ي') : w);
+// The nouns the rasm writes with an open ta («بِنِعْمَتِ اِ۬للَّهِ», «رَحْمَتَ», «سُنَّتَ», «اِ۪مْرَأَتُ»…) and every transcript with «ة»
+// (normalized «ه»): the same word, said the same. 2026-11-27 20:57, 440 s: 31:30 read right, «بنعمة» written for
+// «بنعمت» was a word changed, and the real «أعد» on the next ayah sent him back to «بِنِعْمَتِ اِ۬للَّهِ» (J4 #17, P2).
+const OPEN_TA = new Set('نعمت رحمت سنت امرات شجرت لعنت معصيت كلمت بقيت قرت فطرت جنت ابنت'.split(' '));
+const openTa = (w: string) => {
+  if (!w.endsWith('ه')) return w;
+  const t = w.slice(0, -1) + 'ت'; // (with a conjunction or a preposition before it: «وبنعمت», «لسنت»)
+  return [0, 1, 2].some((n) => OPEN_TA.has(t.slice(n)) && /^[وفبل]*$/.test(t.slice(0, n))) ? t : w;
+};
 const simWord = (w: string, x: { w: string; h?: string; v?: string }) => {
-  const f = seatFold(w);
-  return Math.max(sim(w, x.w), x.h ? sim(w, x.h) : 0, x.v ? sim(w, x.v) : 0, f !== w ? sim(f, seatFold(x.w)) : 0);
+  const f = seatFold(w), o = openTa(w);
+  return Math.max(sim(w, x.w), x.h ? sim(w, x.h) : 0, x.v ? sim(w, x.v) : 0, f !== w ? sim(f, seatFold(x.w)) : 0, o !== w && o === x.w ? 1 : 0);
 };
 
 const SEATS = new Set('اءأإآئؤ'); // the hamza, its seats, the alif the transcription writes or drops («السموات»)
@@ -288,6 +297,7 @@ export const OPENINGS_VOUCH: boolean = false;
  *  spoken form; the hamza on any seat. */
 function ownSim(w: string, W: { w: string; v?: string }): number {
   const a = W.w.replace(/ءا/g, 'ا');
+  if (openTa(w) === W.w) return 1; // («بنعمة» is «بنعمت»: OPEN_TA)
   return Math.max(sim(w, a), a.includes('اا') ? sim(w, a.replace(/اا/g, 'ا')) : 0, W.v ? sim(w, W.v) : 0, sim(seatFold(w), seatFold(W.w)));
 }
 
