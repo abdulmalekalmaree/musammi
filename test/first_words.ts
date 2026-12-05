@@ -104,20 +104,19 @@ function session(mode?: 'mushaf') {
 }
 const okWords = (ws?: { ok: boolean; at?: number }[]) => (ws ?? []).filter((w) => w.ok && w.at !== undefined && w.at % 1000 !== 999).map((w) => w.at);
 
-// ── 03:54 as it happened: the first stretch written before the place is open, then open_mushaf 4:166 (Hafs's number) ──
+// ── 03:54 as it happened, now: his first stretch reads at one place of the mushaf, and the app places him there itself ──
 {
   const t = session();
   t.say(6.5); // (a cold start: the first stretch is cut at its first half-second dip after 6 s)
   t.stop();
   check('the first stretch is cut', t.has('cut').length === 1, t.events);
   t.hear('لكن الله يشهد بما ');
-  check('…and nothing of it is followed: no place is open', t.at() === null && !t.s.everFollowed, t.at());
-  const ref = await t.tool('open_mushaf', { surah: 4, ayah: 166 });
-  check('open_mushaf 4:166 with no numbering, his words read at Hafs\'s 166 (Warsh 4:165): opened there', t.has('open 4:166 asked, his words read in 4:165').length === 1 && ref.includes('[4:165]'), [t.events.slice(-3), ref.slice(0, 40)]);
-  check('…the text sent to the teacher holds his ayah', ref.includes('أَنزَلَ إِلَيْكَ'), ref.slice(0, 120));
-  check('his four words said before the place was open are followed in it', t.has('open 4:165: 4 of his words before it read there').length === 1 && t.at() === '4:165:4' && t.s.everFollowed, [t.at(), t.events.slice(-2)]);
+  check('«لكن الله يشهد بما» reads at 4:165 and nowhere else: placed there, before any open_mushaf', t.has('his words read at 4:165 and nowhere else').length === 1 && t.has('placed 4:165').length === 1 && t.at() === '4:165:4', [t.at(), t.events.slice(-3)]);
   const line = t.you.at(-1);
-  check('…and his line is written from the mushaf, its four words read', !!line && !line.done && line.text === 'لكن الله يشهد بما' && okWords(line.words).join() === '657000,657001,657002,657003', line);
+  check('…his line is written from the mushaf, its four words read', !!line && line.text === 'لكن الله يشهد بما' && okWords(line.words).join() === '657000,657001,657002,657003', line);
+  check('…and the teacher is sent the ayah\'s text', t.notes().some((x) => x.includes('أَنزَلَ إِلَيْكَ')), t.notes().map((x) => x.slice(0, 60)));
+  const ref = await t.tool('open_mushaf', { surah: 4, ayah: 166 });
+  check('open_mushaf 4:166 (Hafs\'s number) after it: his ayah, 4:165, his place kept', t.has('open 4:165: he is in it').length === 1 && ref.includes('[4:165]') && t.at() === '4:165:4', [t.events.slice(-3), ref.slice(0, 40), t.at()]);
   let r = t.reply('بسم الله، أسمعك.');
   check('«بسم الله، أسمعك» after it is not played: he has begun (unasked invite)', !r.played && r.muted.includes('unasked invite'), r);
   // the words held while the tool ran, sent at the reopen and cut at once: «أنزل إليك» written «سلام إليك»
@@ -135,22 +134,81 @@ const okWords = (ws?: { ok: boolean; at?: number }[]) => (ws ?? []).filter((w) =
   check('a «أعِد» on a word changed in the first ayah is played (not «nothing followed yet»)', r.played, [r, t.events.slice(-3)]);
 }
 
+// ── the app's own placing: a whole ayah that shares its opening with others; an opening shared by many; talk ──
+{
+  const t = session();
+  t.say(6.5);
+  t.stop();
+  t.hear('الذين كفروا وصدوا عن سبيل الله أضل أعمالهم ');
+  check('47:1 whole (03:30: nothing placed for 13 s): placed at once', t.has('placed 47:1').length === 1 && t.at() === '47:2:0', [t.at(), t.events.slice(-2)]);
+}
+{
+  const t = session();
+  t.say(6.5);
+  t.stop();
+  t.hear('تبارك الذي بيده الملك وهو على كل شيء قدير ');
+  check('67:1 whole: placed, and he stands at 67:2', t.has('placed 67:1').length === 1 && t.at() === '67:2:0', [t.at(), t.events.slice(-2)]);
+  const ref = await t.tool('open_mushaf', { surah: 67, ayah: 1 });
+  check('the teacher\'s open_mushaf 67:1 a moment later: he has just read it, his place and his words kept', t.has('open 67:1: he has just read it').length === 1 && t.at() === '67:2:0' && t.s.tracker.hits.length === 9 && ref.includes('[67:1]'), [t.at(), t.s.tracker.hits.length, t.events.slice(-2)]);
+}
+{
+  const t = session();
+  t.say(6.5);
+  t.stop(14);
+  t.hear('شغّل ثلاث آيات من ');
+  t.say(2);
+  t.stop(14);
+  t.hear('وإذ ابتلى إبراهيم ربه ');
+  check('an ayah\'s words said in a request («شغّل ثلاث آيات من | وإذ ابتلى إبراهيم ربه») place nothing', t.has('placed').length === 0 && t.at() === null, [t.at(), t.events.slice(-3)]);
+}
+{
+  const t = session();
+  t.say(6.5);
+  t.stop();
+  t.hear('يا أيها الذين آمنوا اتقوا الله ');
+  check('«يا أيها الذين آمنوا اتقوا الله» opens several ayat: not placed on it', t.has('placed').length === 0 && t.at() === null, [t.at(), t.events.slice(-2)]);
+}
+{
+  const t = session();
+  t.say(6.5);
+  t.stop();
+  t.hear('السلام عليكم ورحمة الله وبركاته ');
+  t.hear('كيف حالك يا شيخ اليوم إن شاء الله بخير ');
+  check('a greeting and talk place nothing', t.has('placed').length === 0 && t.at() === null, [t.at(), t.events.slice(-2)]);
+}
+
+// ── an opening several ayat share (the app does not place him on it): the teacher opens his ayah, and his words are read there ──
+const sadid = mushaf.quran.find((x: any) => x.s === 33 && /سديدا/.test(x.c)); // «يا أيها الذين آمنوا اتقوا الله وقولوا قولا سديدا»
+{
+  const t = session();
+  t.say(6.5);
+  t.stop();
+  t.hear('يا أيها الذين آمنوا اتقوا الله ');
+  check('«يا أيها الذين آمنوا اتقوا الله»: nothing placed, no place open', t.at() === null && !t.s.everFollowed, t.at());
+  await t.tool('open_mushaf', { surah: 33, ayah: sadid.a });
+  check('open_mushaf at his ayah: his words said before it are followed in it', t.has(`open 33:${sadid.a}:`).some((e) => e.includes('of his words before it read there')) && t.at() === `33:${sadid.a}:5` && t.s.everFollowed, [t.at(), t.events.slice(-2)]);
+  const line = t.you.at(-1);
+  check('…and his line is written from the mushaf', !!line && !line.done && line.text === 'يا أيها الذين آمنوا اتقوا الله' && okWords(line.words).length >= 4, line);
+  t.silent(); // (the tool's own generation ends with nothing said: the invitation comes in the next one)
+  const r = t.reply('بسم الله، أسمعك.');
+  check('«بسم الله، أسمعك», a generation later, is not played (unasked invite)', !r.played && r.muted.includes('unasked invite'), r);
+}
+
 // ── the stretch was closed (another cut, a silent generation) before the place was opened: its line takes its words ──
 {
   const t = session();
   t.say(6.5);
   t.stop();
-  t.hear('لكن الله يشهد بما ');
+  t.hear('يا أيها الذين آمنوا اتقوا الله ');
   t.silent();
   t.say(1.4);
   t.stop(14); // (talk's pause: nothing tells yet that he recites; its words are still to come)
   check('the first stretch is closed with nothing followed', t.you.at(-1)?.done === true && !t.you.at(-1)?.words?.length, t.you.at(-1));
-  await t.tool('open_mushaf', { surah: 4, ayah: 165 });
-  check('the Warsh number given: opened as asked', t.has('open 4:165 asked').length === 0 && t.has('open 4:165: 4 of his words before it read there').length === 1, t.events.slice(-3));
+  await t.tool('open_mushaf', { surah: 33, ayah: sadid.a });
   const line = t.you.at(-1);
-  check('the closed line is given its words (the same text, done)', !!line && line.done && line.text === 'لكن الله يشهد بما' && okWords(line.words).length === 4, line);
-  t.hear('أنزل إليك. ');
-  check('the stretch after it is followed on from there', t.at() === '4:165:6', t.at());
+  check('the closed line is given its words (the same text, done)', !!line && line.done && line.text === 'يا أيها الذين آمنوا اتقوا الله' && okWords(line.words).length >= 4, [line, t.events.slice(-2)]);
+  t.hear('وقولوا قولا سديدا ');
+  check('the stretch after it is followed on from there', t.at() === `33:${sadid.a + 1}:0`, t.at());
 }
 
 // ── an announcement is no recitation: the place is opened at its first word and the invitation plays ──
@@ -218,7 +276,7 @@ const okWords = (ws?: { ok: boolean; at?: number }[]) => (ws ?? []).filter((w) =
   t.stop();
   t.hear('إن الذين كفروا وصدوا عن سبيل الله قد ضلوا ');
   const ref = await t.tool('open_mushaf', { surah: 4, ayah: 166 });
-  check('«إن الذين كفروا وصدوا…» and open_mushaf 4:166: Warsh\'s 166 is his ayah, opened as asked, his words followed', ref.includes('[4:166]') && !ref.includes('[4:165]') && t.at() === '4:166:9', [t.at(), ref.slice(0, 30)]);
+  check('«إن الذين كفروا وصدوا عن سبيل الله قد ضلوا» and open_mushaf 4:166: Warsh\'s 166 is his ayah, his place there kept', ref.includes('[4:166]') && !ref.includes('[4:165]') && t.at() === '4:166:9' && t.has('open 4:166 asked').length === 0, [t.at(), ref.slice(0, 30), t.events.slice(-3)]);
 }
 
 // ── the answer cut by his recitation: no «answer what he says now» ──

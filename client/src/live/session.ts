@@ -3849,6 +3849,60 @@ export class RecitationSession {
     return '';
   }
 
+  /** He has just read this ayah to its end and stands at the first word of the next, and the stretch last cut, its
+   *  words already back, holds the ayah's words: the teacher's open_mushaf for it is only late (the app placed him
+   *  first, readsAtOne). Not when that stretch's words are not in yet, or are other words: he may have asked to go back
+   *  («عد إلى الموضع من سورة الشعراء», written after the call). */
+  private justRead(x: Ayah): boolean {
+    const t = this.tracker, h = t.hits;
+    if ((t.position()?.word ?? 1) !== 0 || t.lastDone()?.id !== x.id || !h.length || t.ayahAt(h[h.length - 1])?.id !== x.id) return false;
+    const own = h.slice(-12).filter((k) => t.ayahAt(k)?.id === x.id).map((k) => t.plainAt(k));
+    const said = new Set(normalizeTranscript(`${this.cuts.at(-1)?.said ?? ''}`).split(' '));
+    return own.length >= 2 && own.filter((w) => said.has(w)).length >= Math.min(3, own.length);
+  }
+
+  /** Before any word of his was followed: the locator's vote is short (the best place must beat the next by half again
+   *  and one, and a word the transcript writes otherwise than the mushaf's plain text, «لكن» for «لاكن», gives no vote),
+   *  but his words read word for word at one place of the mushaf and at no other. 2026-12-05: «لكن الله يشهد بما أنزل
+   *  إليك» (03:21, 03:54) and 47:1 whole, eight words (03:30), were refused, the placing left to the teacher's
+   *  open_mushaf (Hafs's number, the mic held 2-4 s for it, an invitation over him) or to the next ayah (13 s with an
+   *  empty screen), W6 §5. Each of the locator's best places is read by a tracker of its own: four words or more
+   *  followed in order, all of them but one at most, and no other place within one word of that. */
+  private readsAtOne(): { ayah: Ayah; from: number } | null {
+    const m = this.deps.mushaf, said = this.unplaced;
+    if (this.praying || this.exam || this.everFollowed || this.tracker.matched > 0 || said.length < 4 || !this.locator) return null;
+    // an ayah's words said in a request, or right after one, are no recitation («شغّل ثلاث آيات من | وإذ ابتلى إبراهيم ربه»)
+    if (isTalk(plain(`${Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : ''} ${this.you}`))) return null;
+    const read = (ayah: Ayah, from: number) => {
+      const rest = said.slice(from);
+      const t = new PositionTracker();
+      // (three ayat: a place read from further back must not reach the best one itself and stand as its rival)
+      t.setRange(rangeFrom(m.quran, ayah.s, ayah.a, 2, 3), false, m.diffs);
+      t.feed(rest.join(' ') + ' ');
+      const h = t.hits;
+      // the words that read there one after the other (a place where they read apart, or out of order, is no reading)
+      let run = h.length ? 1 : 0;
+      for (let i = 1, n = 1; i < h.length; i++) run = Math.max(run, (n = h[i] === h[i - 1] + 1 ? n + 1 : 1));
+      const whole = t.onTrack && t.jumps === 0 && h.every((k, i) => i === 0 || k > h[i - 1]);
+      const hits = whole ? h.length : run;
+      return { hits, reads: whole && hits >= 4 && hits >= rest.length - 1 && h[h.length - 1] - h[0] <= hits };
+    };
+    let best: { ayah: Ayah; from: number } | null = null, bestHits = 0, next = 0;
+    for (const c of this.locator.candidates(said)) {
+      // (the whole stretch from its first word, or from the first word the locator found there)
+      const whole = read(c.head, 0), part = c.from > 0 ? read(c.ayah, c.from) : whole;
+      const r = whole.reads || whole.hits >= part.hits ? { ...whole, ayah: c.head, from: 0 } : { ...part, ayah: c.ayah, from: c.from };
+      if (r.hits > bestHits) {
+        next = bestHits;
+        bestHits = r.hits;
+        best = r.reads ? { ayah: r.ayah, from: r.from } : null;
+      } else next = Math.max(next, r.hits);
+    }
+    if (!best || next > bestHits - 2) return null;
+    this.ev.onEvent(`his words read at ${best.ayah.s}:${best.ayah.a} and nowhere else (${bestHits} of ${said.length - best.from} in order; next best ${next})`);
+    return best;
+  }
+
   /** `followed`: his words followed in the open range before this chunk. */
   private findPlace(chunk: string, followed = this.tracker.matched) {
     const m = this.deps.mushaf;
@@ -3856,7 +3910,7 @@ export class RecitationSession {
     this.remember(chunk);
     this.locator ??= new MushafLocator(m.quran);
     const open = new Set(this.tracker.ayat.map((x) => x.id));
-    const found = this.locator.locate(this.unplaced, (x) => open.has(x.id));
+    const found = this.locator.locate(this.unplaced, (x) => open.has(x.id)) ?? this.readsAtOne();
     const at = found?.ayah;
     if (!found || !at) return;
     if (!this.praying && this.slipFromAnchor(at, false)) return; // a mutashabih of where he stopped: the teacher says «أعد»
@@ -4269,12 +4323,14 @@ export class RecitationSession {
           } else if (range.length && announced && (ask = await this.askBeforeOpening(range[0]))) {
             this.lastCall = { key: '', at: 0 }; // (not run: the same call after his «yes» or «oui», which count as no word heard, is no repeat «on nothing»)
             response = { result: ask };
-          } else if (range.length && !announced && cur && cur.id === range[0].id && this.tracker.ayat.includes(cur) && (this.tracker.position()?.word ?? 0) > 0) {
+          } else if (range.length && !announced && cur && this.tracker.ayat.includes(cur) && ((cur.id === range[0].id && (this.tracker.position()?.word ?? 0) > 0) || this.justRead(range[0]))) {
             // The ayah he is being followed in, opened again by the teacher with nothing announced: his place stays.
             // Opened anew, its words already read were forgotten: the 11-21 live run of his 11-19 21:08 audio, «طس» read
             // (27:1, one word followed), open_mushaf 27:1, then «تلك آيات القرآن وكتاب مبين» read right, and the «أعد» on
             // it was played, «طس» «not read».
-            this.ev.onEvent(`open ${cur.s}:${cur.a}: he is in it (word ${this.tracker.position()?.word}), his place kept`);
+            // ...or the ayah he has just read to its end, the app having placed him in it before the teacher's call came
+            // (readsAtOne: opened anew, the range forgot the whole ayah and his line went back to «in doubt»)
+            this.ev.onEvent(cur.id === range[0].id ? `open ${cur.s}:${cur.a}: he is in it (word ${this.tracker.position()?.word}), his place kept` : `open ${range[0].s}:${range[0].a}: he has just read it (now at ${cur.s}:${cur.a}), his place kept`);
             this.reciting = true;
             response = { result: formatReference(range, m.surahs, m.diffs, riwayaOf(m.key).short) };
           } else if (range.length) {
