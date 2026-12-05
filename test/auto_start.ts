@@ -124,6 +124,19 @@ function make(hiddenAtLaunch = false) {
 }
 
 {
+  console.log('\n## 3b2. auto-started, he used it by touch only (a typed request, the mushaf), then left it');
+  now = 0;
+  timers.clear();
+  const { w, page } = make();
+  w.auto.launched();
+  advance(20_000);
+  w.auto.touched();
+  page(true);
+  advance(60_000);
+  check('not ended: it is his', w.stops.length === 0 && !!w.session && w.auto.state === 'none');
+}
+
+{
   console.log('\n## 3c. a session he started with a tap, hidden and silent');
   now = 0;
   timers.clear();

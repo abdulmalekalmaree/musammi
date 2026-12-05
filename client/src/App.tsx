@@ -410,12 +410,17 @@ export const App: React.FC = () => {
   useEffect(() => {
     const auto = autoRun.current;
     const onVis = () => auto.visibility();
+    const onTouch = () => auto.touched();
     document.addEventListener('visibilitychange', onVis);
+    document.addEventListener('pointerdown', onTouch, true);
+    document.addEventListener('keydown', onTouch, true);
     const standalone = matchMedia('(display-mode: standalone)').matches;
     if ((accessKey || geminiKey) && (standalone || new URLSearchParams(location.search).has('start'))) auto.launched();
     return () => {
       auto.dispose();
       document.removeEventListener('visibilitychange', onVis);
+      document.removeEventListener('pointerdown', onTouch, true);
+      document.removeEventListener('keydown', onTouch, true);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

@@ -35,6 +35,13 @@ export class AutoStart {
     this.state = auto ? 'running' : 'none';
   }
 
+  /** He touched the screen or a key: the session is his, as if he had started it (never ended here). */
+  touched() {
+    if (this.state !== 'running') return;
+    clearTimeout(this.timer);
+    this.state = 'none';
+  }
+
   /** The page was hidden or shown. */
   visibility() {
     clearTimeout(this.timer);

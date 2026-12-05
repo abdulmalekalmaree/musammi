@@ -1195,14 +1195,17 @@ export class RecitationSession {
     return this.hiddenAt || pageHidden() ? Math.max(IDLE_MS, HIDDEN_MAX_MS) : IDLE_MS;
   }
 
+  /** Hidden, the clock counts from the moment it was hidden at the latest: «away less than 10 min» then means the same
+   *  whether the thawed page's first frame or its «visible» event comes first (Opus review of W11). */
   private idleOver(now = Date.now()): boolean {
-    return now - Math.max(this.lastActiveAt, this.lastRecitedAt) > this.idleLimit();
+    const from = Math.max(this.lastActiveAt, this.lastRecitedAt, this.praying ? 0 : this.hiddenAt);
+    return now - from > this.idleLimit();
   }
 
-  /** A voiced frame of his reached the session since it started (an auto-started session on a page put away at once
-   *  heard none: App ends it). */
+  /** He used the session since it started: a voiced frame of his reached it, or he typed or tapped a request (an
+   *  auto-started session on a page put away at once has neither: App ends it). */
   heardVoice(): boolean {
-    return this.voiceEver;
+    return this.voiceEver || this.typedAt > 0 || this.lastAskedAt > 0;
   }
 
   /** The mic's frames stopped for `gap` ms and are back: the page slept (SLEPT_MS). */

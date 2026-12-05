@@ -433,6 +433,21 @@ await run('3d. a page hidden and running (a desktop tab), silent: not ended at 3
   check('…ended as idle once ten minutes are past', s.stopped === true && m.states.some((x) => /^closed: .*3 دقائق/.test(x)), m.states.slice(-1));
 });
 
+await run('3e. silent 2.5 min on screen, then hidden 8 min and running (its frames come before «visible»): goes on when shown', async () => {
+  const m = make();
+  const { s } = m;
+  await begin(m);
+  await mic(s, 150_000);
+  page('hidden');
+  await mic(s, 480_000);
+  check('not ended while hidden: the ten minutes count from when it was hidden', !s.stopped && up(s), m.states.slice(-1));
+  page('visible');
+  await mic(s, 170_000);
+  check('…and shown again, 3 min afresh', !s.stopped, m.states.slice(-1));
+  await mic(s, 15_000);
+  check('…then ended as idle', s.stopped === true && m.states.some((x) => /^closed: .*3 دقائق/.test(x)), m.states.slice(-1));
+});
+
 // ── 4. no recovery: the session says so and lets the mic go ─────────────
 await run('4. hidden and never recovering: ended after 10 min, told in Arabic', async () => {
   const m = make();
