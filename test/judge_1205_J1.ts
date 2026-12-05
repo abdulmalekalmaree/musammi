@@ -74,6 +74,10 @@ let fails = 0;
 const OPEN: [string, string][] = [
   ['J3 «إذ قال لهم أخوهم»', 'both Google hearings write «يقال» for «إذ قال»'],
   ['J9 he begins at 26:176', 'place now right (26:176), but «كذبت … ليلة» for «كذب … ليكة»: two words changed, no ear words'],
+  // waiting for the owner's Hafs question (decision page m-hafs): W9's 7efc6a6 (a Hafs form differing by a long vowel
+  // alone is not held against him) fixes these two and is kept off the deployed branch until he answers
+  ['J1 «الرحمن الرحيم', 'needs 7efc6a6 (owner\'s Hafs decision): «مالك» for «مَلِكِ»'],
+  ['J5 «فَرِهِينَ»', 'needs 7efc6a6 (owner\'s Hafs decision): «فارهين» for «فَرِهِينَ»'],
   ['J11 «مِنَ اَجْرٍ اِنَ اَجْرِيَ»', 'the naql written «إنا جيري» / «في نجري»: no spoken form for it'],
 ];
 let openN = 0, xpass = 0;
