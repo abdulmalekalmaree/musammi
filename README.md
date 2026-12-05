@@ -235,7 +235,11 @@ sequenceDiagram
   than 4 drops in 2 minutes end the session rather than loop. Up to 75 s of mic audio is held and sent when the
   connection is back, so a short outage loses no recitation; after a longer one the teacher is told that part of it
   never arrived. The first turn after a reconnect carries a note of where things stood (prayer, exam, place).
-- **Quota**: a session ends by itself after 3 minutes with no recitation and no reply (20 minutes in prayer).
+- **Quota**: a session ends by itself after 3 minutes with no recitation and no reply (20 minutes in prayer). The
+  time the app was in the background does not count: shown again within 10 minutes, the 3 minutes start afresh;
+  away longer, the session ends without opening a new connection. A page left in the background ends after 10
+  minutes without a word. Opened as the installed app, a session starts by itself only on a page you can see; put
+  away before a word was heard, it ends 10 s later and starts again when the app is shown.
 </details>
 
 <details>
