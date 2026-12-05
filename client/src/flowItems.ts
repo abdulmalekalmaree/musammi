@@ -89,8 +89,8 @@ export function flowItems(lines: { words?: YouWord[] }[], quran?: Ayah[], shown 
       return b === a + 1 || (lastOf.get(id) === a && b === (id + 1) * 1000) ? [] : undefined;
     }
     const ra = book.rank.get(a)!, rb = book.rank.get(b)!;
+    if (rb - ra - 1 > RUN) return undefined; // (before slicing: a jump across the mushaf is tens of thousands of places)
     const gap = book.place.slice(ra + 1, rb);
-    if (gap.length > RUN) return undefined;
     const inRun = (r: number) => read(book.place[r - 1] ?? -1) || read(book.place[r + 1] ?? -1);
     if (gap.length <= SMALL || (gap.length <= SEEN && gap.every((p) => seen.has(p))) || (inRun(ra) && inRun(rb))) return gap;
     return undefined;
