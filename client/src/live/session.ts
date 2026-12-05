@@ -35,7 +35,7 @@ import { marksOf, namesAnEnd, phraseSpan, printedWords, recitationSpan, reciterO
 import { FathPlayer } from './fath';
 import { riwayaOf, type RiwayaKey } from './riwayat';
 import { frameLevel, holdsStopWord, StopListener } from './stopword';
-import { asked, askedRange, askedToPlay, askedToSee, partRange, PART_NAME, type Athman, type Played } from './requests';
+import { asked, askedRange, askedToPlay, askedToSee, partRange, PART_NAME, thinPlayRequest, type Athman, type Played } from './requests';
 import { namedPassage, passageEnd, type Passage } from './passage';
 import { QUIET, QuietGain, SALAT_GAIN } from './quiet';
 import { similarAyah, twinSlip, twinWording, warmTwins } from './similar';
@@ -419,6 +419,7 @@ const VOUCHED = /^(breath|followed|short|corrected|same breath|repeat|second ear
 // read at every cut, whatever follows it (F's rule of 11-21).
 const HEAD_DIP_MS = 500;
 const AFTER_CLIP_MS = 4000; // after the recorded fath the model may still whisper it: not played
+const RECITING_MS = 3000; // his words followed this lately: a bare «اقرأ» then is no request on its own (playMidRecitation)
 const PLAY_ASK_MS = 60000; // a request to hear, answered after the teacher asked back (which surah, which ayah)
 const ASKED_MS = 12000; // a tool's answer or an app note may be answered a generation later: a remark this soon after one is not «on nothing»
 // The correction word is a recording played by the client, not the model's voice: always the same calm word, and the
@@ -2982,7 +2983,7 @@ export class RecitationSession {
       else if (heard) this.ev.onVerdict?.('talk');
       this.lastAsked = this.you;
       this.lastAskedAt = Date.now();
-      if (askedToPlay(this.you)) this.playAskAt = this.lastAskedAt; // (a request the teacher may answer after a question back)
+      if (askedToPlay(this.you) && !(thinPlayRequest(this.you) && this.lastRecitedAt && Date.now() - this.lastRecitedAt < RECITING_MS)) this.playAskAt = this.lastAskedAt; // (a request the teacher may answer after a question back)
       if (this.seeSpent.at === -1) this.seeSpent.at = this.lastAskedAt; // (the stretch that let a show_ayah through, now lastAsked)
       const named = matched < heard * 0.5 ? namedPassage(this.you) : null; // (his own words, not recitation)
       if (named) {
@@ -4365,10 +4366,34 @@ export class RecitationSession {
     if (Date.now() - this.typedAt < ASKED_MS || Date.now() - this.nudgedAt < ASKED_MS || Date.now() - this.playAskAt < PLAY_ASK_MS) return true;
     for (let i = 0; ; i++) {
       const recent = Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : '';
-      if (askedToPlay(this.you) || askedToPlay(recent)) return true;
+      const said = [this.you, recent].filter((x) => askedToPlay(x));
+      if (said.some((x) => !thinPlayRequest(x))) return true;
+      if (said.length) return !(await this.playMidRecitation(said.includes(this.you) ? this.you : recent));
       if (i >= 24 || this.voiceSinceGen === 0) return false;
       await new Promise((r) => setTimeout(r, 50));
     }
+  }
+
+  /** He was reciting when the stretch that asks to hear came, and it is only a request verb or two («اقرأ», «شغّل»,
+   *  «زيد»: thinPlayRequest): his words followed in the mushaf less than RECITING_MS before, or he recited again after
+   *  that stretch ended. A transcription makes such a word up from his recitation (e-kou-067-wrongw, W17's live run
+   *  c.1 at 26 s: «طباقا» written «اقرأ», play_recitation(last_read), 42 s of the recorded mushaf over him). It plays
+   *  only when, within a moment, his words grow into a fuller request («اقرأ لي», «اقرأ الآية», «شغّل سورة…») or the
+   *  second ear heard a request in the same stretch. After a pause (he stopped reciting > ~2 s before) it plays as
+   *  before. Returns true when the call is not to be run. */
+  private async playMidRecitation(said: string): Promise<boolean> {
+    const after = said !== this.you && said === this.lastAsked && this.tracker.matched > this.youMatched; // recited since
+    if (!after && !(this.lastRecitedAt && Date.now() - this.lastRecitedAt < RECITING_MS)) return false;
+    for (let i = 0; i < 16; i++) {
+      if (askedToPlay(this.you) && !thinPlayRequest(this.you)) return false;
+      const ear = this.cuts.at(-1)?.ear?.heard;
+      if (ear && askedToPlay(ear.text)) return false;
+      if (ear !== undefined && i >= 4) break; // (the ear is in, and his words had a moment to grow)
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const heard = this.cuts.at(-1)?.ear?.heard?.text ?? '';
+    this.ev.onEvent(`play_recitation on «${said.trim().slice(-30)}» while he recites${heard ? ` (the second ear: «${heard.slice(-50)}»)` : ''}: not run`);
+    return true;
   }
 
   /** His words a play_recitation would answer (for the log). */

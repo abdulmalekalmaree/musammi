@@ -5,7 +5,7 @@
 // Build: client/node_modules/.bin/esbuild test/play_asked.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/play_asked.mjs
 // Run:   node /tmp/hw/play_asked.mjs   (from the repo root; exit 1 on a failure)
 import { readFileSync } from 'node:fs';
-import { askedToPlay } from '../client/src/live/requests';
+import { askedToPlay, thinPlayRequest } from '../client/src/live/requests';
 
 const asks = [
   // test/requests_parse.ts
@@ -50,6 +50,13 @@ let fails = 0;
 for (const said of asks) if (!askedToPlay(said)) { fails++; console.log(`FAIL  a request refused: «${said}»`); }
 for (const said of notAsks) if (askedToPlay(said)) { fails++; console.log(`FAIL  no request, let through: «${said}»`); }
 console.log(`${asks.length} requests, ${notAsks.length} non-requests checked`);
+// W19: a request verb alone is «thin»: not enough to play while he recites (session.ts playMidRecitation); a fuller one is
+for (const said of ['اقرأ', 'اقرأ.', 'شغّل', 'زيد', 'اقرأ اقرأ', 'اقرأها', 'واصل', 'الذي خلق سبع سماوات اقرأ'])
+  if (!thinPlayRequest(said)) { fails++; console.log(`FAIL  not thin: «${said}»`); }
+for (const said of ['اقرأ لي', 'اقرأ الآية', 'شغّل سورة الملك', 'زيد آيتين', 'اقرأ من فضلك', 'اقرأ ثلاث آيات', 'التالية', 'أعدها', 'نعم', 'اقرأ 5 آيات', 'شغل الآية التالية', 'اقرأ لي سورة الملك', 'رتل القرآن', 'شغل هذه الآية', 'اقرأ ما تيسر من وسط سورة البقرة'])
+  if (thinPlayRequest(said)) { fails++; console.log(`FAIL  thin: «${said}»`); }
+console.log(`thin among the requests: ${asks.filter((a) => thinPlayRequest(a)).map((a) => `«${a}»`).join(' ')}`);
+
 // No ayah of any riwaya, alone or with the next one, reads as a request (reciting it must not play over him). The plain
 // text (c) and the printed text (t) both.
 for (const r of ['warsh', 'qaloon', 'hafs', 'shouba', 'bazzi', 'qumbul', 'doori', 'soosi']) {

@@ -176,6 +176,25 @@ export function askedToPlay(said: string): boolean {
   return false;
 }
 
+// a request verb alone, as a transcription can make one up from a word of recitation (e-kou-067-wrongw, W17's live run
+// c.1 at 26 s: «طباقا» written «اقرأ», 42 s of the recorded mushaf played over him); with the pronoun too
+const PLAY_VERB = /^(و|ف)?(اقرا|اقراها|اقراه|قرا|اتل|اتلو|رتل|شغل|شغلها|شغله|تشغيل|زيد|زد|زيدني|اكمل|كمل|كملها|واصل|تابع|هات|هاتها|اسمع|اسمعني|سمعني|اسمعها|سمعها|عاود|عاودها|كرر|كررها|تاني)$/;
+// what makes it a fuller request when it follows the verb: for whom, what, where, how many
+const PLAY_OBJECT = /^(هذه|هذا|هاد|هادي|هادو|القران|ما|لي|ليا|لنا|علينا|عليا|الايه|الايات|ايه|ايات|الايتين|ايتين|سوره|السوره|من|الصفحه|صفحه|الحزب|حزب|الثمن|التمن|الربع|نصف|النص|مره|مرات|التاليه|المواليه|التالي|الموالي|بعدها|قبلها|السابقه|القارئ|القاري|المقطع|الجزء|جزء|اول|من فضلك|عافاك|فضلك|\d+)$/;
+
+/** His request to hear is only a request verb or two («اقرأ», «شغّل», «زيد», «اقرأ اقرأ»), nothing for whom, what or
+ *  where after it («اقرأ لي», «اقرأ الآية», «شغّل سورة…», «زيد آيتين» are fuller), and no other request among the rest
+ *  of the stretch's words. While he recites such a stretch is not enough to play (session.ts playMidRecitation). */
+export function thinPlayRequest(said: string): boolean {
+  const ws = prepare(said).split(' ').filter(Boolean);
+  const verbs = ws.flatMap((w, i) => (PLAY_VERB.test(w) ? [i] : []));
+  if (!verbs.length || verbs.length > 2) return false;
+  if (verbs.some((i) => i + 1 < ws.length && (PLAY_OBJECT.test(ws[i + 1]) || ONES[ws[i + 1]] !== undefined))) return false;
+  const rest = ws.filter((_, i) => !verbs.includes(i)).join(' ');
+  if (/(^| )(ال)?سوره( |$)/.test(rest)) return false; // («اقرأ ما تيسر من وسط سورة البقرة»)
+  return !askedToPlay(rest) && Object.keys(asked(rest)).length === 0;
+}
+
 /** play_recitation's place arguments (prompt.ts), as far as the count goes. */
 export interface PlaceArgs {
   surah?: number;
