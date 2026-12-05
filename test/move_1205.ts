@@ -206,7 +206,7 @@ async function after165(whole: boolean, then: string[], ear = false, pause = 4) 
 }
 {
   const { x, a } = await after165(true, words(4, 79), false, 4);
-  check('3 4:165 read whole, then 4 s later 4:79: a fresh start, followed as a move', !a.played && cur(x).startsWith('4:'), { a, cur: cur(x), ev: x.events.filter((e) => /moved|placed|slip|muted|أعِد/.test(e)) });
+  check('3 4:165 read whole, then 4 s later 4:79: still the slide (a pause does not make it a move), the «أعِد» played', a.played && !cur(x).startsWith('4:79'), { a, cur: cur(x), ev: x.events.filter((e) => /moved|placed|slip|muted|أعِد/.test(e)) });
 }
 {
   // a jump inside a stretch (no pause before the place's first word): not a move

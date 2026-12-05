@@ -1070,8 +1070,9 @@ export class RecitationSession {
     const a = ayahTail(from);
     if (a.split(' ').length !== 3 || a !== ayahTail(prev)) return null;
     // ...an ending of two or three ayat only («وكفى بالله شهيدا», «في المدائن حاشرين»; «على كل شيء قدير» ends dozens:
-    // nothing slides there that a move could not equally be), and no fresh start (MOVE_PAUSE_MS, an opening) before it
-    if ((tailCounts(q).get(a) ?? 0) > 3 || this.youOpening || this.pauseBefore() >= MOVE_PAUSE_MS) return null;
+    // nothing slides there that a move could not equally be). A pause does not make it a move: memory slides after a
+    // breath too; reading on there is followed (twinOf's READ_ON_WORDS), and a place he names is opened
+    if ((tailCounts(q).get(a) ?? 0) > 3) return null;
     return { from, prev };
   }
 
@@ -1095,6 +1096,23 @@ export class RecitationSession {
     // (the ayah's first word, one the locator does not count, said just before: the move begins with it)
     else if (sim(own[1] ?? '', ws[0]) >= 0.8) start = found.from > 0 && sim(own[0], this.unplaced[found.from - 1]) >= 0.8 ? found.from - 1 : found.from;
     if (start < 0) return -1;
+    // ...nor words that read at his place as well: the locator looks outside the range only, so a passage that reads
+    // like his finds its twin (n1's replays of 11-09 23:02, 196 s: 26:45 «فألقى موسى عصاه فإذا هي تلقف ما», half
+    // lost by the transcript, placed at al-Aʿraf 7:117, and two «أعِد» against al-Aʿraf). The whole mushaf must find
+    // the same place, and it must not read like the ayat around his
+    const cur = this.tracker.current(), q = this.deps.mushaf.quran;
+    if (cur && readsLike(q, cur, found.ayah)) return -1;
+    // ...nor the ayah after one that ends, or reads, like an ayah around his: he went on past a shared ending the
+    // transcript did not follow (the same run, 196 s: 26:45 «…تلقف ما يأفكون» lost, then «فوقع الحق وبطل ما كانوا يعملون»,
+    // al-Aʿraf's next ayah after its own «…تلقف ما يأفكون»: a slip into al-Aʿraf, followed there as a move)
+    const before = q[q.indexOf(found.ayah) - 1];
+    if (cur && before && before.s === found.ayah.s) {
+      const i = q.indexOf(cur);
+      const around = [q[i - 1], cur, q[i + 1], q[i + 2]].filter((x): x is Ayah => !!x && x.s === cur.s);
+      if (readsLike(q, cur, before) || around.some((x) => ayahTail(x).split(' ').length === 3 && ayahTail(x) === ayahTail(before))) return -1;
+    }
+    const all = this.locator?.locate(this.unplaced.slice(start));
+    if (!all || Math.abs(all.ayah.id - found.ayah.id) > 1) return -1;
     // ...and the stretch after that pause begins with it: not a jump inside a stretch, nor an ayah quoted inside talk
     // («ما معنى قوله تعالى …»). The stretch's words: those written since the last cut (this chunk is in `unplaced`
     // already, not yet in the cut's text)
@@ -3698,7 +3716,7 @@ export class RecitationSession {
     const start = confirmed ? this.freshMove(found) : found.from;
     if (start < 0) return;
     const left = this.tracker.current();
-    if (confirmed) this.ev.onEvent(`moved ${left ? `${left.s}:${left.a}` : '?'}→${at.s}:${at.a} (a new place, from its first word)`);
+    if (confirmed) this.ev.onEvent(`moved ${left ? `${left.s}:${left.a}` : '?'}→${at.s}:${at.a} (a new place, from its first word: «${this.unplaced.slice(start).join(' ')}»)`);
     const range = rangeFrom(m.quran, at.s, at.a, 3);
     this.exam = null;
     this.anchor = null;
