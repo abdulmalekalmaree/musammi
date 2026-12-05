@@ -17,6 +17,7 @@ import { MushafScreen, type PageControls } from './mushaf/MushafScreen';
 import { Commands } from './mushaf/Commands';
 import { IdleAudio, menuTranslationAudio } from './mushaf/idleAudio';
 import { BUILD, reloadIfStale } from './update';
+import { AutoStart } from './utils/autoStart';
 import { firstAyahOn, loadLayout, pageIndex, pageWords, wordKey, type MushafLayout } from './mushaf/layout';
 import type { HafsMark, MushafMarks } from './mushaf/MushafView';
 import type { CompactAyah } from './services/quranData';
@@ -274,6 +275,18 @@ export const App: React.FC = () => {
   const errors = useRef(0); // page errors kept with the running session (20 at most)
   const refused = useRef(false); // the server refused a save: said once
   const savedSig = useRef(''); // what the last save held, so an unchanged session is not sent again
+  const latest = useRef({ start: (_auto?: boolean) => {}, stop: () => {} }); // this render's start/stop, for listeners made once
+  // the installed app's start without a tap, and its end when the page is put away before a word (utils/autoStart.ts)
+  const autoRun = useRef<AutoStart | null>(null) as { current: AutoStart };
+  autoRun.current ??= new AutoStart({
+    start: () => latest.current.start(true),
+    stop: (event) => {
+      events.current.push(`${Math.round((Date.now() - startedAt.current) / 1000)}s ${event}`);
+      latest.current.stop();
+    },
+    session: () => session.current,
+    hidden: () => document.visibilityState === 'hidden',
+  });
   const autosave = useRef(() => {});
   autosave.current = () => {
     if (startedAt.current) save(running(), linesNow.current);
@@ -393,9 +406,22 @@ export const App: React.FC = () => {
 
   // Opened as the installed app («Hey Google, open حفظ ورش») or with ?start: start listening without a tap.
   // Chrome allows audio without a gesture for home-screen apps; elsewhere start() asks for the tap.
+  // Only on a page he can see; put away before a word, it ends and starts again when shown (utils/autoStart.ts).
   useEffect(() => {
+    const auto = autoRun.current;
+    const onVis = () => auto.visibility();
+    const onTouch = () => auto.touched();
+    document.addEventListener('visibilitychange', onVis);
+    document.addEventListener('pointerdown', onTouch, true);
+    document.addEventListener('keydown', onTouch, true);
     const standalone = matchMedia('(display-mode: standalone)').matches;
-    if ((accessKey || geminiKey) && (standalone || new URLSearchParams(location.search).has('start'))) start(true);
+    if ((accessKey || geminiKey) && (standalone || new URLSearchParams(location.search).has('start'))) auto.launched();
+    return () => {
+      auto.dispose();
+      document.removeEventListener('visibilitychange', onVis);
+      document.removeEventListener('pointerdown', onTouch, true);
+      document.removeEventListener('keydown', onTouch, true);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -758,6 +784,7 @@ export const App: React.FC = () => {
       if (!auto) setShowKey(true);
       return;
     }
+    autoRun.current.started(auto);
     setNote('');
     setLines([]);
     setHideText(false);
@@ -943,6 +970,7 @@ export const App: React.FC = () => {
     setPlayWord(null);
     setLines((prev) => prev.map((l) => ({ ...l, live: false })));
   }
+  latest.current = { start: (auto?: boolean) => void start(auto), stop };
 
   const r = riwayaOf(riwaya);
   const status =

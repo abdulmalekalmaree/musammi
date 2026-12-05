@@ -620,6 +620,8 @@ export class RecitationSession {
   private napEnd: (() => void) | null = null;
   private napUntil = 0;
   private shownAt = 0;
+  private hiddenAt = 0; // when the page was last hidden (0: shown); see idleLimit
+  private voiceEver = false; // a voiced frame of his reached the session (heardVoice)
   private lastMicAt = 0;
   private orphanAt = 0;
   private heldLost = 0;
@@ -829,6 +831,7 @@ export class RecitationSession {
     this.stopRecording = this.deps.record?.(this.stream) ?? null;
     for (const w of Object.keys(WORDS) as Word[]) this.loadWord(w);
     document.addEventListener('visibilitychange', this.onVisible);
+    this.hiddenAt = pageHidden() ? Date.now() : 0; // (a page hidden before the listener was there)
     globalThis.addEventListener?.('online', this.onOnline);
     await this.keepScreenOn();
     this.resume();
@@ -1155,7 +1158,17 @@ export class RecitationSession {
   private visibilityChanged() {
     if (this.stopped) return;
     this.ev.onEvent(document.visibilityState);
-    if (document.visibilityState !== 'visible') return;
+    if (document.visibilityState !== 'visible') {
+      this.hiddenAt ||= Date.now();
+      return;
+    }
+    // He is back: the idle clock starts again from now. The time the page was away is not «three minutes without a
+    // word» (2026-12-05 03:21: hidden at 39 s, frozen, shown again at 314 s, reconnected with its handle, and ended as
+    // idle on the very first frame, as he came back to recite). A page away longer than a hidden page is given at all
+    // (HIDDEN_MAX_MS) is not picked up again: the idle rule ends it, as before (11-20 21:33, a phone back after hours).
+    const away = this.hiddenAt ? Date.now() - this.hiddenAt : 0;
+    this.hiddenAt = 0;
+    if (away && away < HIDDEN_MAX_MS) this.lastActiveAt = Math.max(this.lastActiveAt, Date.now());
     this.keepScreenOn();
     this.outCtx?.resume().catch(() => {});
     this.micCtx?.resume().catch(() => {});
@@ -1173,6 +1186,27 @@ export class RecitationSession {
     if (this.ready && this.ws?.readyState === WebSocket.OPEN) return;
     this.dropSocket();
     void this.reconnect(why);
+  }
+
+  /** How long without recitation or talk ends the session. A hidden page (hiddenAt also covers the frames a page thawed
+   *  from a freeze delivers before its «visible» event) is given what a hidden reconnect is given: nobody is looking,
+   *  a phone's page is frozen within a minute anyway, and when he comes back the clock starts again (visibilityChanged). */
+  private idleLimit(): number {
+    if (this.praying) return PRAYER_IDLE_MS;
+    return this.hiddenAt || pageHidden() ? Math.max(IDLE_MS, HIDDEN_MAX_MS) : IDLE_MS;
+  }
+
+  /** Hidden, the clock counts from the moment it was hidden at the latest: «away less than 10 min» then means the same
+   *  whether the thawed page's first frame or its «visible» event comes first (Opus review of W11). */
+  private idleOver(now = Date.now()): boolean {
+    const from = Math.max(this.lastActiveAt, this.lastRecitedAt, this.praying ? 0 : this.hiddenAt);
+    return now - from > this.idleLimit();
+  }
+
+  /** He used the session since it started: a voiced frame of his reached it, or he typed or tapped a request (an
+   *  auto-started session on a page put away at once has neither: App ends it). */
+  heardVoice(): boolean {
+    return this.voiceEver || this.typedAt > 0 || this.lastAskedAt > 0;
   }
 
   /** The mic's frames stopped for `gap` ms and are back: the page slept (SLEPT_MS). */
@@ -1426,6 +1460,17 @@ export class RecitationSession {
         // and the first slow try on 3G was the last (the second review of 11-21, S5).
         const since = Date.now() - began;
         if ((slept || Date.now() - napAt > wait + SLEPT_MS) && since >= HIDDEN_MAX_MS) return end(LOST_MSG(since), `after ${Math.round(since / 1000)}s, ${tries} tries, the page asleep past the limit`);
+        // A session the idle rule would end on the new connection's first frame (nothing said or recited for longer than
+        // it allows, the outage silent: see the reconnected branch) is ended now, without a connection opened for it:
+        // a phone back after 14 min to 3.6 h reconnected, three times into a new context, only to end (11-19 21:53,
+        // 11-24 20:00, 11-25 22:40, 11-27 15:50). A page just shown again has its clock started anew (visibilityChanged).
+        if (this.idleOver() && this.outageVoice < UNHEARD_VOICE_MS) {
+          clearTimeout(lostTimer);
+          this.ev.onEvent(`reconnect: not tried, nothing said for ${Math.round((Date.now() - Math.max(this.lastActiveAt, this.lastRecitedAt)) / 1000)}s`);
+          this.stop();
+          this.ev.onState('closed', IDLE_MSG);
+          return;
+        }
         anew();
         i++;
         tries++;
@@ -1759,7 +1804,7 @@ export class RecitationSession {
     const gap = this.pulse(now);
     if (this.holding) return;
     if (!this.myVoice) this.record(pcm);
-    if (this.ready && now - Math.max(this.lastActiveAt, this.lastRecitedAt) > (this.praying ? PRAYER_IDLE_MS : IDLE_MS)) {
+    if (this.ready && this.idleOver(now)) {
       this.stop();
       this.ev.onState('closed', IDLE_MSG);
       return;
@@ -1786,6 +1831,7 @@ export class RecitationSession {
       this.micMax = 0;
     }
     if (this.seg.speaking && !deaf) {
+      this.voiceEver = true;
       this.voiceSinceGen += 100;
       this.stretchVoiced += 100;
       if (!this.stretchBegan) this.voiceBack(now);

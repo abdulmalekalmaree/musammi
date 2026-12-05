@@ -383,7 +383,7 @@ await run('3. a drop while hidden, no network: bounded tries, then the page is s
   check('…and the session is not ended as idle on its first frame (he recited through the outage)', !s.stopped && m.states.at(-1) === 'listening', m.states.slice(-2));
 });
 
-await run('3b. the same outage in silence (a phone left locked): reconnected when shown, then ended as idle, as before', async () => {
+await run('3b. the same outage in silence (a phone left locked): reconnected when shown, the idle clock starts again', async () => {
   const m = make();
   const { s } = m;
   await begin(m);
@@ -394,7 +394,58 @@ await run('3b. the same outage in silence (a phone left locked): reconnected whe
   net.down = false;
   page('visible');
   await mic(s, 1000);
-  check('reconnected, then the idle rule', m.events(/^reconnected/).length === 1 && s.stopped === true && m.states.some((x) => /^closed: .*3 دقائق/.test(x)), { ev: m.events(/^reconnected/), states: m.states.slice(-2) });
+  // (before 12-05 it was ended as idle on its first frame: the five minutes away counted as «3 min without a word»)
+  check('reconnected and listening, not ended as he comes back', m.events(/^reconnected/).length === 1 && !s.stopped && m.states.at(-1) === 'listening', { ev: m.events(/^reconnected/), states: m.states.slice(-2) });
+  await mic(s, 170_000);
+  check('…still there 171 s later', !s.stopped, m.states.slice(-1));
+  await mic(s, 15_000);
+  check('…and ended as idle 3 min after he came back, if he says nothing', s.stopped === true && m.states.some((x) => /^closed: .*3 دقائق/.test(x)), m.states.slice(-1));
+});
+
+await run('3c. 12-05 03:21 replayed: hidden at 39 s, 1006 at 104 s, frozen, shown at 314 s: he recites on', async () => {
+  const m = make();
+  const { s } = m;
+  await begin(m);
+  await recite(s, 30_000);
+  await mic(s, 5000);
+  page('hidden'); // 39 s
+  await mic(s, 20_000); // the hidden page still runs a little
+  net.down = true;
+  last().drop(1006); // 104 s on the phone
+  await mic(s, 16_000); // the first try fails «(page hidden)»
+  now += 190_000; // frozen: no frame, no timer
+  net.down = false;
+  page('visible'); // 314 s
+  await mic(s, 3000);
+  check('reconnected with the handle, not ended as idle', up(s) && !s.stopped && m.events(/^reconnected \(with resume handle\)/).length === 1 && !m.states.some((x) => x.startsWith('closed')), { ev: m.events(/^reconnect|^woke/), states: m.states.slice(-3) });
+  await recite(s, 60_000);
+  check('…and he is heard after it', up(s) && !s.stopped && last().audio() > 300, { audio: last().audio() });
+});
+
+await run('3d. a page hidden and running (a desktop tab), silent: not ended at 3 min while hidden; ended at 10 min', async () => {
+  const m = make();
+  const { s } = m;
+  await begin(m);
+  page('hidden');
+  await mic(s, 240_000);
+  check('hidden and silent 4 min: still on', !s.stopped && up(s), m.states.slice(-1));
+  await mic(s, 370_000);
+  check('…ended as idle once ten minutes are past', s.stopped === true && m.states.some((x) => /^closed: .*3 دقائق/.test(x)), m.states.slice(-1));
+});
+
+await run('3e. silent 2.5 min on screen, then hidden 8 min and running (its frames come before «visible»): goes on when shown', async () => {
+  const m = make();
+  const { s } = m;
+  await begin(m);
+  await mic(s, 150_000);
+  page('hidden');
+  await mic(s, 480_000);
+  check('not ended while hidden: the ten minutes count from when it was hidden', !s.stopped && up(s), m.states.slice(-1));
+  page('visible');
+  await mic(s, 170_000);
+  check('…and shown again, 3 min afresh', !s.stopped, m.states.slice(-1));
+  await mic(s, 15_000);
+  check('…then ended as idle', s.stopped === true && m.states.some((x) => /^closed: .*3 دقائق/.test(x)), m.states.slice(-1));
 });
 
 // ── 4. no recovery: the session says so and lets the mic go ─────────────
@@ -522,7 +573,7 @@ await run('6c. hidden for two minutes without sleeping (a desktop tab), then sho
   check('nothing is reconnected: the session ran all along', up(s) && sockets.length === 1 && m.events(/^reconnect/).length === 0, { sockets: sockets.length, ev: m.events(/^reconnect|^woke/) });
 });
 
-await run('6d. a sleep longer than the idle limit ends the session as idle, without a reconnect first', async () => {
+await run('6d. a sleep of four minutes (a phone put away and taken out): reconnected, the idle clock starts again', async () => {
   const m = make();
   const { s } = m;
   await begin(m);
@@ -531,8 +582,36 @@ await run('6d. a sleep longer than the idle limit ends the session as idle, with
   now += 4 * 60_000;
   page('visible');
   const n = tokens.length;
+  await mic(s, 3000, tone);
+  check('reconnected, not ended', !s.stopped && up(s) && tokens.length === n + 1 && !m.states.some((x) => x.startsWith('closed')), m.states.slice(-2));
+});
+
+await run('6e. a sleep longer than a hidden page is given (11 min) ends the session as idle, without a reconnect first', async () => {
+  const m = make();
+  const { s } = m;
+  await begin(m);
+  page('hidden');
+  await mic(s, 2000);
+  now += 11 * 60_000;
+  page('visible');
+  const n = tokens.length;
   await mic(s, 1000);
   check('ended as idle', s.stopped === true && tokens.length === n && m.states.some((x) => /^closed: .*3 دقائق/.test(x)), m.states);
+});
+
+await run('6f. 11-27 15:50 replayed: a phone back after 3.6 h, its socket closed (1006) as it wakes: ended, no connection opened', async () => {
+  const m = make();
+  const { s } = m;
+  await begin(m);
+  page('hidden');
+  await mic(s, 2000);
+  now += 12_909_000;
+  const n = tokens.length;
+  last().drop(1006); // (before the page's «visible» and its first frame)
+  await advance(10);
+  page('visible');
+  await mic(s, 3000);
+  check('ended as idle, no token asked', s.stopped === true && tokens.length === n && m.events(/^reconnect: not tried/).length === 1 && m.states.some((x) => /^closed: .*3 دقائق/.test(x)), { tokens: tokens.length - n, ev: m.events(/^reconnect/), states: m.states.slice(-2) });
 });
 
 // ── 7. nothing trying ───────────────────────────────────────────────────
