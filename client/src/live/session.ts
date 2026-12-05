@@ -29,7 +29,7 @@ import { marksOf, namesAnEnd, phraseSpan, printedWords, recitationSpan, reciterO
 import { FathPlayer } from './fath';
 import { riwayaOf, type RiwayaKey } from './riwayat';
 import { frameLevel, holdsStopWord, StopListener } from './stopword';
-import { asked, askedRange, askedToSee, partRange, PART_NAME, type Athman, type Played } from './requests';
+import { asked, askedRange, askedToPlay, askedToSee, partRange, PART_NAME, type Athman, type Played } from './requests';
 import { namedPassage, passageEnd, type Passage } from './passage';
 import { QUIET, QuietGain, SALAT_GAIN } from './quiet';
 import { similarAyah, twinSlip, twinWording, warmTwins } from './similar';
@@ -380,6 +380,7 @@ const VOUCHED = /^(breath|followed|short|corrected|same breath|repeat|second ear
 // read at every cut, whatever follows it (F's rule of 11-21).
 const HEAD_DIP_MS = 500;
 const AFTER_CLIP_MS = 4000; // after the recorded fath the model may still whisper it: not played
+const PLAY_ASK_MS = 60000; // a request to hear, answered after the teacher asked back (which surah, which ayah)
 const ASKED_MS = 12000; // a tool's answer or an app note may be answered a generation later: a remark this soon after one is not «on nothing»
 // The correction word is a recording played by the client, not the model's voice: always the same calm word, and the
 // model's addition after it (the reason, the right words) is never heard: «أعد» stays bare (user 2026-11-06).
@@ -772,6 +773,8 @@ export class RecitationSession {
   private otherTongueAt = 0; // on the page: an open_mushaf not run as an answer to talk in another language
   private otherTongueCut: unknown = null; // …and the stretch it answered: the call again after a new one is «asked again»
   private nudged = ''; // the last unanswered request the model was reminded of (once)
+  private nudgedAt = 0; // …and when (a play_recitation it brings answers his request)
+  private playAskAt = 0; // a finished stretch of his asked to hear a recitation, not yet answered by one (askedToPlay)
   private shownPage = 0; // the mushaf page he turned to last (mushaf mode): «من أول الصفحة»
   // …and when he turned to it with his place kept (openAt): reading on from that page is a move, not ayat left out
   // (hits: the tracker's words followed so far when he turned: what he reads at his own place after that undoes it)
@@ -2840,6 +2843,7 @@ export class RecitationSession {
       else if (heard) this.ev.onVerdict?.('talk');
       this.lastAsked = this.you;
       this.lastAskedAt = Date.now();
+      if (askedToPlay(this.you)) this.playAskAt = this.lastAskedAt; // (a request the teacher may answer after a question back)
       if (this.seeSpent.at === -1) this.seeSpent.at = this.lastAskedAt; // (the stretch that let a show_ayah through, now lastAsked)
       const named = matched < heard * 0.5 ? namedPassage(this.you) : null; // (his own words, not recitation)
       if (named) {
@@ -4063,6 +4067,25 @@ export class RecitationSession {
     }
   }
 
+  /** His words ask to hear a recitation (play_recitation). As for show_ayah, the call may come before his words or
+   *  before their end: looked at again for a moment (1.2 s) while his voice was heard since the last reply. A request
+   *  typed or tapped, or the app's own note on a request left unanswered (unanswered()), is one. */
+  private async askedToPlay(): Promise<boolean> {
+    // (a request not answered yet, the teacher asking back first: «اقرأ لي» → «من أي سورة؟» → «الملك»)
+    if (Date.now() - this.typedAt < ASKED_MS || Date.now() - this.nudgedAt < ASKED_MS || Date.now() - this.playAskAt < PLAY_ASK_MS) return true;
+    for (let i = 0; ; i++) {
+      const recent = Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : '';
+      if (askedToPlay(this.you) || askedToPlay(recent)) return true;
+      if (i >= 24 || this.voiceSinceGen === 0) return false;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+
+  /** His words a play_recitation would answer (for the log). */
+  private playWords(): string {
+    return `${Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : ''} ${this.you}`.trim();
+  }
+
   /** His words a show_ayah may answer: the stretch still open, else the last one (12 s), less what already let one
    *  through. */
   private unspentSee(): string {
@@ -4254,9 +4277,14 @@ export class RecitationSession {
           // every one cutting the recording before it.
           this.ev.onEvent('tool play_recitation while a recording plays: not run');
           response = { result: 'لم يُنفَّذ: التلاوة ما زالت تُتلى، ولا يصلك من القارئ شيء حتى تنتهي. اسكت، ولا تستدعِ play_recitation مرة أخرى حتى يطلب بعد انتهائها.' };
+        } else if (c.name === 'play_recitation' && !(await this.askedToPlay())) {
+          this.ev.onEvent(`play_recitation not asked for: not run («${this.playWords().slice(-60)}»)`);
+          this.lastCall = { key: '', at: 0 }; // (not run: the same call when he then asks is no repeat «on nothing»)
+          response = { result: 'لم يُنفَّذ: لم يطلب القارئ سماع شيء، بل هو يتلو أو يتكلّم. لا تشغّل التلاوة إلا إذا طلبها بكلامه («اقرأ»، «شغّل»، «أسمعني»، «حفّظني»...)، ولا تقل شيئاً وتابع الاستماع.' };
         } else if ((c.name === 'play_recitation' || (c.name === 'set_option' && String(args.name) === 'screen')) && (await this.madeUp(c.name))) {
           response = { result: 'لم يُنفَّذ: ما كُتب من طلبه كلمة أو كلمتان، والسمع الثاني لم يسمع طلباً بل تلاوةً أو كلاماً آخر، فالأرجح أن التفريغ أخطأ. لا تقل شيئاً وتابع الاستماع؛ وإن أعاد الطلب فنفّذه.' };
         } else if (c.name === 'play_recitation') {
+          this.playAskAt = 0; // (the request is answered: a play the teacher chains by itself later is no request)
           const run = args.last_read === true || String(args.last_read) === 'true' ? this.lastRead : null;
           // the call can come before the words of his request (requests test 11-09: «اقرأ لي من أول الصفحة» played one
           // ayah): his voice went out and no word came back yet → wait a moment for them
@@ -4839,6 +4867,7 @@ export class RecitationSession {
     if (!p || p === this.nudged || this.praying || this.exam || recited * 2 >= words || !REQUEST.test(p)) return;
     if (!(want.talqin || want.ayat || want.times || want.next || want.prev || want.similar || want.page)) return;
     this.nudged = p;
+    this.nudgedAt = Date.now();
     this.ev.onEvent(`unanswered request: «${p.slice(0, 50)}»`);
     const text = `(ملاحظة آلية من التطبيق: طلب القارئ «${heard.trim()}» ولم تُجبه بشيء. نفّذ طلبه الآن بـ play_recitation${want.talqin ? ' مع talqin=true' : ''}، دون كلام.)`;
     if (this.ready && !this.closing) this.send({ realtimeInput: { text } });
