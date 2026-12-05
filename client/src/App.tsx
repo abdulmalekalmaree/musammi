@@ -1109,9 +1109,8 @@ export const App: React.FC = () => {
             أ−
           </button>
           <button className="small" onClick={() => setHideText((h) => !h)}>{hideText ? 'إظهار الكتابة' : 'إخفاء الكتابة'}</button>
-          {!hideText && (
-            <button className="small" onClick={() => setQuranOnly((q) => (store.set(QURAN_ONLY_KEY, q ? 'off' : 'on'), !q))}>{quranOnly ? 'الحوار' : 'القرآن وحده'}</button>
-          )}
+          {/* always there (disabled while the writing is hidden): the bar keeps its places (12-05 03:31 recording) */}
+          <button className="small" disabled={hideText} onClick={() => setQuranOnly((q) => (store.set(QURAN_ONLY_KEY, q ? 'off' : 'on'), !q))}>{quranOnly ? 'الحوار' : 'القرآن وحده'}</button>
           <button className="small" onClick={() => setTextSize((x) => TEXT_SIZES[Math.min(TEXT_SIZES.length - 1, TEXT_SIZES.indexOf(x) + 1)])} aria-label="تكبير الخط" disabled={textSize === TEXT_SIZES[TEXT_SIZES.length - 1]}>
             أ+
           </button>

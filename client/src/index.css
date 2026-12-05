@@ -521,6 +521,22 @@ button {
 .small:disabled {
   opacity: 0.35;
 }
+/* One row that never wraps or spills: «إخفاء الكتابة» broke onto two lines, or on one line pushed «أ−» off a 393 px
+   screen (12-05 02:43 and 03:31 recordings). The small buttons keep their width, «إنهاء» gives way. */
+.bottom .small {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 0 11px;
+}
+.bottom {
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+.bottom .end {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 140px;
+}
 
 .end {
   min-width: 140px;

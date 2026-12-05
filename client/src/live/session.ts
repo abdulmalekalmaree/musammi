@@ -29,7 +29,7 @@ import { marksOf, namesAnEnd, phraseSpan, printedWords, recitationSpan, reciterO
 import { FathPlayer } from './fath';
 import { riwayaOf, type RiwayaKey } from './riwayat';
 import { frameLevel, holdsStopWord, StopListener } from './stopword';
-import { asked, askedRange, partRange, PART_NAME, type Athman, type Played } from './requests';
+import { asked, askedRange, askedToSee, partRange, PART_NAME, type Athman, type Played } from './requests';
 import { namedPassage, passageEnd, type Passage } from './passage';
 import { QUIET, QuietGain, SALAT_GAIN } from './quiet';
 import { similarAyah, twinSlip, twinWording, warmTwins } from './similar';
@@ -3797,6 +3797,14 @@ export class RecitationSession {
     this.send({ realtimeInput: { text: `(ملاحظة آلية من التطبيق: يبدو أن القارئ انتقل في سورة ${name} من نحو الآية ${from.a} إلى نحو الآية ${to.a} وترك ما بينهما؛ تحقّق بالنص المرجعي. ${ask})` } });
   }
 
+  /** His words ask to see an ayah (show_ayah). The call can come before his words: wait a moment for them, as for
+   *  play_recitation. */
+  private async askedToSee(): Promise<boolean> {
+    for (let i = 0; i < 24 && !this.you.trim() && this.voiceSinceGen > 0 && this.heardWords === 0; i++) await new Promise((r) => setTimeout(r, 50));
+    const said = this.you || (Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : '');
+    return askedToSee(said);
+  }
+
   private async onTools(calls: { id: string; name: string; args?: any }[]) {
     const epoch = this.connEpoch;
     const responses = [];
@@ -3926,6 +3934,9 @@ export class RecitationSession {
             setTimeout(() => warmTwins(m.quran), 300); // (the similar-passage check's word counts: not at his first slip)
             response = { result: formatReference(range, m.surahs, m.diffs, riwayaOf(m.key).short) };
           } else response = { error: `لا توجد هذه الآية في مصحف ${riwayaOf(m.key).short}` };
+        } else if (c.name === 'show_ayah' && !(await this.askedToSee())) {
+          this.ev.onEvent('show_ayah not asked for: not run');
+          response = { result: 'لم يطلب القارئ رؤية الآية، بل هو يتلو: لم يُعرض شيء. لا تستدعها إلا إذا طلبها، ولا تقل شيئاً.' };
         } else if (c.name === 'show_ayah') {
           const s = Number(args.surah) || this.current?.s;
           const a = Number(args.ayah) || this.current?.a;

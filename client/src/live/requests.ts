@@ -116,6 +116,15 @@ export function asked(said: string): Asked {
   return out;
 }
 
+/** Did he ask to see an ayah («أرني الآية», «أين هي؟», «وريني», «اعرضها», «أظهر الكتابة»)? show_ayah runs only then
+ *  (12-05 03:21: he recited 4:166 and the model put its card on the screen 13 s in, unasked). */
+export function askedToSee(said: string): boolean {
+  const t = prepare(said);
+  // not the Quran's own words, or reciting them would ask: «أرنا» (2:128), «أين» (6:22), «أعرض» (7:199), «اكتب لنا»
+  // (7:156), «أرى» (8:48)
+  return /(^| )(و|ف)?(ارني|اريني|وريني|وريلي|ورينا|ورني|فين|وين|اظهر|اظهرها|اظهري|اعرضها|اعرضلي|اكتبها|اكتبلي|نشوف|نشوفها|شوف|اشوف|اراها|الصفحه|المصحف)( |$)|(^| )اين (هي|الايه|هو|هذه|هاد)( |$)/.test(t);
+}
+
 /** play_recitation's place arguments (prompt.ts), as far as the count goes. */
 export interface PlaceArgs {
   surah?: number;
