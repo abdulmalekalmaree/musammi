@@ -361,6 +361,18 @@ const LATIN_OPENINGS = ['بسم الله الرحمن الرحيم', 'اعوذ �
 // got three in 12 s, 22:30 four greetings on nothing. Judged on the reply's first words, like every mute.
 const INVITE_WORDS = new Set(['بسم', 'باسم', 'الله', 'الرحمن', 'الرحيم', 'تفضل', 'تفضلي', 'انا', 'معك', 'اسمعك', 'اسمع', 'خذ', 'وقتك', 'ابدا', 'بالراحه', 'هيا', 'يلا', 'متى', 'شئت', 'في', 'انتظارك', 'لك']);
 const INVITE_MS = 60000;
+// His words said before their place was open (the talk screen, no last place: open_mushaf comes after his first stretch):
+// a stretch closed with nothing followed takes its words on the screen when its place is opened this soon after
+const FIRST_WORDS_MS = 20000;
+// Words written while an answer plays are his interruption only if the mic held this many frames at a voice's level
+// since the answer began: else they were said before it and written late (the held frames go out at the reopen)
+const SPOKE_OVER_LEVEL = 0.012, SPOKE_OVER_FRAMES = 3;
+// «وعليكم السلام…»: the answer to a greeting, and the greeting it answers as the transcript writes it
+const GREETS_BACK = /^و?عليكم السلام/;
+const GREETED = /سلام (و?رحمه الله )?علي/;
+// the teacher's own small words (an invitation, a greeting) come back through the mic as his, up to this long after
+// they were played (the held frames are sent at the next reopen, and their words come back at the cut after it)
+const SMALL_ECHO_MS = 8000;
 const VOICE_GAIN = 0.8;
 const SOFT_GAIN = 0.45; // «أعِد»، «أحسنت»: a quiet word over the recitation
 const WORD_GAIN = 0.6; // the recorded correction word (client/public/voice/)
@@ -732,6 +744,12 @@ export class RecitationSession {
   };
 
   private you = '';
+  // his last finished stretch when no word of it was followed and it was no talk: its line takes its words if its place is opened next (firstWordsRead)
+  private unread: { text: string; at: number } | null = null;
+  private firstReadAt = 0; // when a place the teacher opened on hearing him was last found to hold the words he had just said (firstWordsRead)
+  private micLoud = 0; // mic frames at a voice's level since the answer now playing began (spoke over it, or its words were said before)
+  // what the teacher said lately and was heard (played, or cut by his voice): its echo is not his words (smallEcho, spokeOver)
+  private saidLately: { text: string; at: number }[] = [];
   private teacher = '';
   private voiced = false; // this turn has real Arabic words (not a silent <no speech> clip)
   private pending: string[] = []; // audio held until we know the turn is voiced
@@ -1478,6 +1496,10 @@ export class RecitationSession {
               this.switching = false; // so that reopen() below opens the new connection's turn
               const first = !this.everUp;
               this.everUp = true;
+              // the second ear listens from the session's first second: warmed only once a place was open, it had no whole
+              // reading of the stretches he began with, and a «أعِد» on them could not be checked (12-05 03:21, 20 s: the
+              // false «أعِد» on «أنزله بعلمه والملائكة», the ear connected at the open_mushaf of 11 s, W6)
+              if (first) this.deps.ear?.warm?.();
               if (fresh) {
                 if (!first) this.refMissing = true; // a new context has no mushaf text until a note or open_mushaf gives it
                 this.promptStale = '';
@@ -1991,6 +2013,7 @@ export class RecitationSession {
     const lifted = this.lifted;
     const cut = this.seg.feed(lifted ? Int16Array.from(lifted, (v) => Math.max(-1, Math.min(1, v)) * 0x7fff) : pcm, 16000, deaf);
     this.ev.onLevel(this.seg.level);
+    if (this.spoken && this.seg.level >= SPOKE_OVER_LEVEL) this.micLoud++;
     this.reportLink(now);
     this.micMax = Math.max(this.micMax, this.seg.level);
     if (++this.micFrames % 300 === 0) {
@@ -2245,6 +2268,14 @@ export class RecitationSession {
     // ...nor an invitation in answer to a mere «طيب» / «نعم» / «خلاص»: he asked for nothing and is about to go on
     // (11-09 22:52 and its replay: «تفضّل، أسمعك» over the first words of his recitation; user: no invitation unasked)
     if (!redo && isInvite(norm) && onlyNod(this.heardText)) return 'unasked invite';
+    // ...nor to his recitation: he has begun, and the mushaf opened on his words is no announcement (the prompt: «إذا بدأتُ
+    // بتلاوة فنفّذ بلا تحية ولا تفضّل ولا دعوة للبدء»; 12-05 03:54: «بسم الله، أسمعك» at 10 s over 4:166, after open_mushaf)
+    // (…the place just opened on his own words, read there: the invitation can come a generation after them)
+    if (!redo && isInvite(norm) && (this.overRecitation() || Date.now() - this.firstReadAt < ASKED_MS)) return 'unasked invite';
+    // a greeting answered to words that hold none, while he recites («سلام إليك» for «أنزل إليك»: «وعليكم السلام ورحمة الله»)
+    // (a bare «سلام» said alone is one)
+    if (!redo && GREETS_BACK.test(norm) && (this.reciting || this.overRecitation()) && !GREETED.test(normalizeTranscript(`${this.lastAsked} ${this.you} ${this.heardText}`)) && !/^(ال)?سلام$/.test(normalizeTranscript(this.heardText)))
+      return 'unasked greeting';
     if (!redo && isPraise(norm) && this.praiseOverRecitation()) return 'unasked praise';
     if (this.praying) return redo ? (this.stretchWasRight() ? 'breath' : this.earMute()) : this.noFath || !this.tracker.isNear(first) ? 'not a fath' : '';
     // (the second ear last: what the first transcript can vouch for needs no second reading)
@@ -2280,6 +2311,8 @@ export class RecitationSession {
       this.pending = [];
     } else {
       this.startTurnAudio(cleanSpoken(this.teacher));
+      if (this.spoken?.text) this.saidLately = [...this.saidLately.slice(-2), { text: this.spoken.text, at: Date.now() }];
+      this.micLoud = 0;
       if (this.outCtx) this.spoken = { text: this.teacher, t0: Math.max(this.outCtx.currentTime, this.playEnd) };
       this.pending.forEach((d) => this.play(d));
       this.pending = [];
@@ -2350,6 +2383,14 @@ export class RecitationSession {
     if (this.recitedLast) return true;
     const heard = this.heardOf(this.you);
     return heard >= 2 && this.tracker.matched - this.youMatched >= heard * 0.6;
+  }
+
+  /** What he has said since the teacher last spoke is recitation: two words or more, no word of talk among them, and
+   *  half of them or more followed in the mushaf. What the teacher says then is said over a recitation. (With nothing
+   *  written since, nothing is known: his voice that Google wrote no word of may be a question.) */
+  private overRecitation(): boolean {
+    if (isTalk(plain(this.you || this.lastAsked))) return false;
+    return this.heardWords >= 2 && (this.tracker.matched - this.heardFrom) * 2 >= this.heardWords;
   }
 
   /** The teacher's words are the mushaf's from the place a fath would start at: its first words, two at least. */
@@ -2847,6 +2888,8 @@ export class RecitationSession {
         this.ev.onEvent(`passage named: ${named.to !== undefined ? `to ayah ${named.to}` : `${named.count} ayat`}${named.from !== undefined ? ` from ${named.from}` : ''}`);
       }
       if (STANDING.test(plain(this.you)) && namesAnEnd(this.you)) this.standing = this.you; // «في كل مرة آيتين»
+      // no word of it followed, and no talk: if its place is opened next and it is read there, its line takes its words (firstWordsRead)
+      this.unread = heard >= 2 && matched === 0 && !this.talkedLast && !named && !isTalk(plain(this.you)) ? { text: this.you.trim(), at: Date.now() } : null;
       const first = this.tracker.ayahAt(this.youFrom);
       const end = this.tracker.ayahAt(this.tracker.at() - 1);
       if (matched > 0 || this.recitedLast) {
@@ -2880,16 +2923,15 @@ export class RecitationSession {
    *  right is written from the mushaf, fully vowelled; a mistake stays as heard). */
   /** His line as the mushaf writes it: from the first to the last word his stretch reached, each followed or not;
    *  the ayah's number after its last word. Empty when nothing of the stretch was followed. */
-  private youWords(): YouWord[] {
+  private youWords(hits = this.tracker.hits.slice(Math.min(this.youHits, this.tracker.hits.length)), youFrom = this.youFrom, onTrack = this.youOnTrack): YouWord[] {
     const t = this.tracker;
-    const hits = t.hits.slice(Math.min(this.youHits, t.hits.length));
     if (!hits.length) return [];
     const got = new Set(hits);
     const to = Math.max(...hits) + 1;
     let from = Math.min(...hits);
     // words left out between his last stretch and this one are shown in place too, in doubt, as inside a stretch (user
     // 2026-11-09: «في الكلمات الساقطة يظهرها ويلونها بما يوحي أنه لم يسمعها بيقين»)
-    if (this.youOnTrack && from > this.youFrom && from - this.youFrom <= GAP_SHOWN) from = this.youFrom;
+    if (onTrack && from > youFrom && from - youFrom <= GAP_SHOWN) from = youFrom;
     const out: YouWord[] = [];
     for (let k = from; k < to; k++) {
       const w = t.wordAt(k);
@@ -2899,6 +2941,61 @@ export class RecitationSession {
       if (w.num) out.push({ t: w.num, ok: true, ...(p && { at: p.id * 1000 + 999 }) });
     }
     return out;
+  }
+
+  /** The words he said before the teacher opened their place have just been read in it (heardBeforeOpen: on the talk
+   *  screen with no last place, his first stretch is written before the mushaf is open). 2026-12-05 03:54: «لكن الله يشهد
+   *  بما» written at 8 s, open_mushaf at 9 s: nothing told the app he was reciting, «بسم الله، أسمعك» then «وعليكم السلام»
+   *  were played over him, and his first four words were never written. The rest of the session is told what the
+   *  tracker now knows: he is reciting (the guards on what the teacher says over a recitation, the cut at his breath),
+   *  and his line is written from the mushaf: the stretch still open, or the one just closed with nothing followed
+   *  (App fills its words in). `m`, `hits`: the tracker when the place was opened, before those words. */
+  private firstWordsRead(m: ReturnType<PositionTracker['mark']>, hits: number) {
+    const t = this.tracker;
+    this.everFollowed = true;
+    this.lastRecitedAt = this.firstReadAt = Date.now();
+    this.recitedLast = true;
+    this.talkedLast = false;
+    this.cutMatched = true;
+    this.voiceUnmatched = 0;
+    this.cutWords += t.hits.length - hits;
+    if (this.heardText) this.heardFrom = m.matched;
+    const prior = this.unread && Date.now() - this.unread.at < FIRST_WORDS_MS ? this.unread : null;
+    this.unread = null;
+    if (this.you.trim() && !isTalk(plain(this.you))) {
+      this.youFrom = m.at;
+      this.youMatched = m.matched;
+      this.youHits = hits;
+      this.youOnTrack = false;
+      const followed = this.youWords();
+      if (!followed.length) return;
+      const words = [...this.openingWords(), ...followed];
+      this.ev.onYou(this.you.trim(), false, undefined, words);
+      this.ev.onVerdict?.(words.some((w) => !w.ok || w.d) ? 'doubt' : 'right');
+    } else if (prior) {
+      const words = this.youWords(t.hits.slice(hits), m.at, false);
+      if (words.length) this.ev.onYou(prior.text, true, undefined, words);
+    }
+  }
+
+  /** The words just written are the teacher's own small words coming back through the mic: an invitation or a greeting
+   *  heard in the last SMALL_ECHO_MS (or still playing), two words or more at the head of a stretch, every one of them
+   *  a word of it, and not the mushaf's next words. 2026-12-05 03:54: «بسم الله، أسمعك» played at 10 s and cut by his
+   *  voice; «بسم الله.» written as his at 15 s with no voice of his in the recording (the teacher's sound at 9.3–9.8 s of
+   *  it), followed as 4:166's «الله» five words behind him, and it stopped the answer then playing («stopped by voice»:
+   *  the echo guard knows only the answer playing now, and a stopped one not at all). */
+  private smallEcho(t: string): boolean {
+    const ws = normalizeTranscript(t).split(' ').filter((w) => w.length >= 2);
+    if (ws.length < 2 || ws.length > 6 || this.you.trim()) return false;
+    if (normalizeTranscript(this.tracker.nextWords(ws.length)) === ws.join(' ')) return false;
+    const now = Date.now();
+    const said = [...this.saidLately.filter((x) => now - x.at < SMALL_ECHO_MS).map((x) => x.text), ...(this.spoken ? [this.spoken.text] : [])];
+    return said.some((x) => {
+      const norm = normalizeTranscript(cleanSpoken(x));
+      if (!isInvite(norm) && !GREETS_BACK.test(norm)) return false;
+      const own = new Set(norm.split(' '));
+      return ws.every((w) => own.has(w));
+    });
   }
 
   /** At the cut: the words followed, or, when none was and he was reciting on track before, the transcript as heard
@@ -2994,7 +3091,12 @@ export class RecitationSession {
     if (!sc) return;
     if (sc.inputTranscription?.text) {
       const t: string = sc.inputTranscription.text;
-      if (ARABIC.test(t)) {
+      // the teacher's own invitation or greeting, heard again through the mic: not his words (smallEcho)
+      const echo = ARABIC.test(t) && this.smallEcho(t);
+      if (echo) this.ev.onEvent(`echo of the teacher's own words, not his: «${t.trim()}»`);
+      if (echo) {
+        if (/بسم/.test(normalizeTranscript(t))) this.openedAt = Date.now(); // (were it his basmala after all, its tail is still the opening's)
+      } else if (ARABIC.test(t)) {
         this.ev.onHeard();
         this.cutsUnheard = 0;
         if (!this.you) {
@@ -3091,7 +3193,11 @@ export class RecitationSession {
           if (last && last.cut === this.cutCount) last.words += got; // another chunk of the same stretch
           else this.paced = [...this.paced.filter((p) => Date.now() - p.at < 90_000), { at: Date.now(), cut: this.cutCount, words: got, voiced: this.cutVoiced }];
         }
-        if (this.longAnswer() && this.spokeOver(t)) {
+        // (words written now with no voice on the mic since the answer began were said before it: the frames held while
+        // the turn was closed go out at the reopen and come back late. 12-05 03:54: «أنزل إليك», said at 8-9.6 s, written at
+        // 11 s over «بسم الله، أسمعك», and the invitation's echo written at 13 s over the next answer: «stopped by voice»
+        // twice, the recording silent from 8.6 s on, W6)
+        if (this.longAnswer() && this.spokeOver(t) && this.micLoud >= SPOKE_OVER_FRAMES) {
           this.bargeIn();
           this.seg.credit(500); // his words before the stop belong to this stretch
         }
@@ -4183,7 +4289,9 @@ export class RecitationSession {
             const i = m.quran.indexOf(range[0]);
             this.tracker.setRange(back ? [...m.quran.slice(i - back, i), ...range] : range, false, m.diffs);
             if (back) this.tracker.startAt(range[0], 0);
+            const opened = { m: this.tracker.mark(), hits: this.tracker.hits.length };
             if (!announced) this.heardBeforeOpen(range[0]);
+            if (this.tracker.hits.length > opened.hits) this.firstWordsRead(opened.m, opened.hits); // (the screen and the guards know it)
             this.expectedDone();
             this.refUntil = back + range.length - 1;
             this.reciting = true;
@@ -4896,7 +5004,9 @@ export class RecitationSession {
 
   /** Transcribed words of the reciter over the answer: not the teacher's own words coming back, not «طيب»/«نعم». */
   private spokeOver(chunk: string): boolean {
-    const own = new Set(normalizeTranscript(cleanSpoken(this.spoken?.text ?? '')).split(' '));
+    // (and the answer before it, heard a moment ago: its echo comes back with the held frames, a stretch late)
+    const lately = this.saidLately.filter((x) => Date.now() - x.at < SMALL_ECHO_MS).map((x) => x.text);
+    const own = new Set(normalizeTranscript(cleanSpoken([this.spoken?.text ?? '', ...lately].join(' '))).split(' '));
     return normalizeTranscript(chunk)
       .split(' ')
       .some((w) => w.length >= 2 && !own.has(w) && !BACKCHANNEL.has(w));
@@ -4913,9 +5023,13 @@ export class RecitationSession {
       const part = Math.max(0, Math.min(1, (ctx.currentTime - s.t0) / Math.max(0.1, this.playEnd - s.t0)));
       heard = words.slice(0, Math.round(words.length * part)).join(' ');
     }
+    const cutNorm = normalizeTranscript(cleanSpoken(s?.text ?? ''));
     this.stopPlayback();
     this.ev.onEvent(`stopped by voice${heard ? ' after «…' + heard.slice(-30) + '»' : ''}`);
     if (!heard) return;
+    // He recites over it, or what was cut is an invitation or a greeting: nothing to go on with, and «answer what he says
+    // now» makes the teacher answer his recitation (12-05 03:54: «وعليكم السلام» to «…أنزل إليك», written «سلام إليك»)
+    if (isInvite(cutNorm) || GREETS_BACK.test(cutNorm) || this.overRecitation()) return;
     const note = `(ملاحظة آلية من التطبيق: قاطعك القارئ، فلم يسمع من جوابك إلا: «${heard}». أجبه عمّا يقوله الآن، وإن طلب أن تكمل فأكمل من بعد ذلك ولا تُعِد ما سمعه.)`;
     if (this.ready && !this.closing) this.send({ realtimeInput: { text: note } });
     else this.noteOnReopen = note;
@@ -4932,6 +5046,7 @@ export class RecitationSession {
     }
     this.playing = [];
     this.playEnd = 0;
+    if (this.spoken?.text) this.saidLately = [...this.saidLately.slice(-2), { text: this.spoken.text, at: Date.now() }];
     this.spoken = null;
     this.ev.onSpeaking(false);
   }
