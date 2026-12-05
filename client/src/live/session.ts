@@ -2052,10 +2052,6 @@ export class RecitationSession {
     this.lastActiveAt = Date.now();
     if (!redo && isInvite(normalizeTranscript(cleanSpoken(this.teacher)))) this.lastInviteAt = Date.now();
     if (redo) this.redoPlayedAt = Date.now();
-    // (he will read it again: the next stretch keeps recitation's short pauses even when the words that got the «أعد»
-    // were followed nowhere, as a slip into another surah's wording is; cut at the talk pause, the verdict on his
-    // reread came late. FX3's note on J3-9)
-    if (redo && !this.exam) this.reciting = true;
     if (redo && this.sayWord(redo)) {
       // the recorded word plays; the model's audio for this turn (the word, and anything after it) is dropped
       this.wordPlayed = redo;
