@@ -391,6 +391,38 @@ const INVITE_MS = 60000;
 // His words said before their place was open (the talk screen, no last place: open_mushaf comes after his first stretch):
 // a stretch closed with nothing followed takes its words on the screen when its place is opened this soon after
 const FIRST_WORDS_MS = 20000;
+// What he says before reciting that is no ayah's: the greeting («السلام عليكم ورحمة الله تعالى وبركاته», whole or cut
+// short; «سلام عليكم» alone is the mushaf's, 6:54, 13:24…) and the isti'adha (the mushaf's own is «فاستعذ بالله…», 16:98;
+// «أعوذ بالله أن أكون…» is 2:67). Taken out of the words kept to find his place, however the transcript was cut into
+// chunks; one still being said, at the end of the words, is left until it is whole or other words follow it.
+// Session 2026-12-05 15:56 (his words: «it still removes my first phrase and don't count it»): greeting, isti'adha,
+// «يا أيها الذين آمنوا أطيعوا الله ورسوله»; the greeting's five words stood before the phrase, so it read at no single
+// place (readsAtOne asks for all the words but one) and, when the teacher opened 8:20, not there either.
+const FORMULAS: { words: string[]; skip: Set<string>; min: number; whole: number }[] = [
+  { words: ['السلام', 'عليكم', 'ورحمه', 'الله', 'وبركاته'], skip: new Set(['تعالي']), min: 2, whole: 5 },
+  { words: ['سلام', 'عليكم', 'ورحمه', 'الله', 'وبركاته'], skip: new Set(['تعالي']), min: 4, whole: 5 },
+  { words: ['اعوذ', 'بالله', 'من', 'الشيطان', 'الرجيم'], skip: new Set(['السميع', 'العليم']), min: 4, whole: 5 },
+];
+function notAyahWords(ws: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < ws.length; ) {
+    let end = -1;
+    for (const f of FORMULAS) {
+      if (ws[i] !== f.words[0]) continue;
+      let j = i + 1, k = 1, last = j;
+      while (j < ws.length && k < f.words.length) {
+        if (ws[j] === f.words[k]) [k, last] = [k + 1, j + 1];
+        else if (!f.skip.has(ws[j])) break;
+        j++;
+      }
+      // (cut short at the very end of the words: he may still be saying it)
+      if (k >= f.whole || (k >= f.min && last < ws.length)) end = Math.max(end, last);
+    }
+    if (end > 0) i = end;
+    else out.push(ws[i++]);
+  }
+  return out;
+}
 // Words written while an answer plays are his interruption only if the mic held this many frames at a voice's level
 // since the answer began: else they were said before it and written late (the held frames go out at the reopen)
 const SPOKE_OVER_LEVEL = 0.012, SPOKE_OVER_FRAMES = 3;
@@ -1056,11 +1088,18 @@ export class RecitationSession {
     for (let k = 0; t.ayahAt(k); k++) if (t.ayahAt(k)!.id === at.id) { start = k; break; }
     if (start < 0) return;
     const m0 = t.mark(), reached = t.reached;
-    t.feed(recent + ' ');
-    const got = t.hits.length - before.hits;
-    const first = t.hits[before.hits] ?? -1;
-    if (got >= 3 && !t.skipped && first >= start && first - start <= 2 && t.ayahAt(t.at() - 1)?.id === at.id && t.unfollowedSince(before) <= 1) {
-      this.ev.onEvent(`open ${at.s}:${at.a}: ${got} of his words before it read there`);
+    // (read from their first word, else from each later one: words said before the ayah's, talk or the end of another
+    // ayah, are not this ayah's and are left out; the words taken are held to the same test either way)
+    const ws = recent.trim().split(' ');
+    for (let i = 0; i + 3 <= ws.length; i++) {
+      t.feed(ws.slice(i).join(' ') + ' ');
+      const got = t.hits.length - before.hits;
+      const first = t.hits[before.hits] ?? -1;
+      if (!(got >= 3 && !t.skipped && first >= start && first - start <= 2 && t.ayahAt(t.at() - 1)?.id === at.id && t.unfollowedSince(before) <= 1)) {
+        t.restore(before);
+        continue;
+      }
+      this.ev.onEvent(`open ${at.s}:${at.a}: ${got} of his words before it read there${i ? ` (after ${i} that are not its words)` : ''}`);
       // the stretches that held them begin at the place opened: the marks taken before it are of no range, or of
       // another (a guard reading from them found the ayah's first words passed over, from the range's head)
       this.stretchFrom = this.lastCut = m0;
@@ -1072,7 +1111,6 @@ export class RecitationSession {
       this.reveal(true);
       return;
     }
-    t.restore(before);
   }
 
   /** open_mushaf to a place that reads like the ayah he stopped in, before he moved on from it, neither announced
@@ -3626,7 +3664,9 @@ export class RecitationSession {
   private remember(chunk: string) {
     // (24 words: 14 dropped the first words of an ayah left unplaced while the next one came, and the tracker was fed
     // from its fourth word: «الذين كفروا وصدوا» of 47:1 never written, 12-05 03:30, W6 §5)
-    this.unplaced = [...this.unplaced, ...normalizeTranscript(chunk).split(' ').filter((w) => w.length >= 2)].slice(-24);
+    // (a greeting and the isti'adha are no ayah's words: left in, they stood before his first phrase, which then read
+    // at no single place and was not read at the place the teacher opened: 12-05 15:56, notAyahWords)
+    this.unplaced = notAyahWords([...this.unplaced, ...normalizeTranscript(chunk).split(' ').filter((w) => w.length >= 2)]).slice(-24);
   }
 
   // ── mushaf mode ────────────────────────────────────────────────────────
@@ -4028,7 +4068,15 @@ export class RecitationSession {
     for (const c of this.locator.candidates(said)) {
       // (the whole stretch from its first word, or from the first word the locator found there)
       const whole = read(c.head, 0), part = c.from > 0 ? read(c.ayah, c.from) : whole;
-      const r = whole.reads || whole.hits >= part.hits ? { ...whole, ayah: c.head, from: 0 } : { ...part, ayah: c.ayah, from: c.from };
+      let r = whole.reads || whole.hits >= part.hits ? { ...whole, ayah: c.head, from: 0 } : { ...part, ayah: c.ayah, from: c.from };
+      // ...or the whole stretch from the first word of the ayah its first found word is in: the head is counted back
+      // one transcript word for one of the mushaf's, and «يا أيها», two words written for one («يَٰٓأَيُّهَا»), put it
+      // at the end of the ayah before (12-05 15:56: «يا أيها الذين آمنوا أطيعوا الله ورسوله», 8:20 and nowhere else,
+      // read from 8:19 with a leap into 8:20: not placed)
+      if (!r.reads && c.from > 0 && c.head.id !== c.ayah.id) {
+        const own = read(c.ayah, 0);
+        if (own.reads && own.hits >= r.hits) r = { ...own, ayah: c.ayah, from: 0 };
+      }
       if (r.hits > bestHits) {
         next = bestHits;
         bestHits = r.hits;
