@@ -141,7 +141,9 @@ const events = (x: { events: string[] }, re: RegExp) => x.events.filter((e) => r
   check('J3-4 «بقية الله خير لكم» after 29:36: the real «أعد» is played', r.played, { r });
   now += 5000;
   await x.s.onTools([{ id: '1', name: 'open_mushaf', args: { surah: 11, ayah: 86 } }]);
-  check('J3-4 open_mushaf 11:86 5 s after the «أعد»: not opened (as in the session)', events(x, /^slip 11:86/).length === 1, events(x, /^slip|^tool/));
+  // (11:86 is the Kufi number of «بقية الله خير لكم»: since W4 (12-05) the ayah his words read in, Warsh 11:85, is the one
+  // refused; either way not opened)
+  check('J3-4 open_mushaf 11:86 5 s after the «أعد»: not opened (as in the session)', events(x, /^slip 11:8[56] /).length === 1, events(x, /^slip|^tool/));
   now += 20000;
   x.s.you = 'بقية الله خير لكم إن كنتم مؤمنين وما أنا عليكم بحفيظ'; // (his words since: more of the slip, no surah named)
   await x.s.onTools([{ id: '2', name: 'open_mushaf', args: { surah: 11, ayah: 86, numbering: 'riwaya', announced: true } }]);

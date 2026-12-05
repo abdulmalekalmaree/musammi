@@ -536,6 +536,20 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(s);
 }
 
+/** An ayah's last three words, as the mushaf's plain text has them. */
+const ayahTail = (x: Ayah) => normalizeTranscript(x.c || x.t).split(' ').filter((w) => w && !/^[\d٠-٩]+$/.test(w)).slice(-3).join(' ');
+const tails = new WeakMap<Ayah[], Map<string, number>>();
+/** How many ayat of the mushaf end with each three words (endSlide). */
+function tailCounts(q: Ayah[]): Map<string, number> {
+  let m = tails.get(q);
+  if (!m) {
+    m = new Map();
+    for (const x of q) m.set(ayahTail(x), (m.get(ayahTail(x)) ?? 0) + 1);
+    tails.set(q, m);
+  }
+  return m;
+}
+
 export class RecitationSession {
   private ws: WebSocket | null = null;
   private resumeHandle: string | null = null;
@@ -587,6 +601,7 @@ export class RecitationSession {
   private stretchMark: { reached: number; matched: number; seen: number; exact: number; trail?: number } | null = null; // the tracker when the stretch closed
   private lastCut: ReturnType<PositionTracker['mark']> | null = null; // the tracker at the last cut, and at the one before it,
   private hitsBefore: number | null = null; // the tracker's hits before the chunk now being placed (endSlide)
+  private chunkNow = ''; // the chunk now being placed (freshMove)
   private stretchFrom: ReturnType<PositionTracker['mark']> | null = null; // where the stretch just closed began
   private judgedTo: ReturnType<PositionTracker['mark']> | null = null; // the tracker when the model's last «أعد» ended
   private expected: { k: number; of: Ayah[] } | null = null; // the word a played «أعد» sent him back to (onExpected), until read
@@ -925,7 +940,8 @@ export class RecitationSession {
    *  he gave with nothing recited, or words that read in the ayah asked for, leave the call as it is. */
   private async heardNear(at: { s: number; a: number }): Promise<{ s: number; a: number }> {
     const q = this.deps.mushaf.quran;
-    const heard = [...new Set(normalizeTranscript(`${this.unplaced.join(' ')} ${this.cuts.at(-1)?.said ?? ''} ${this.you}`).split(' ').filter((w) => w.length >= 2).slice(-10))];
+    // (the words not placed anywhere, else the stretch's: not the words of his place, which would draw the open back to it)
+    const heard = [...new Set((this.unplaced.length ? this.unplaced.join(' ') : normalizeTranscript(this.cuts.at(-1)?.said || this.you)).split(' ').filter((w) => w.length >= 2).slice(-10))];
     if (heard.length < 3) return at;
     const score = (x: Ayah) => {
       const own = normalizeTranscript(x.c || x.t).split(' ');
@@ -947,6 +963,9 @@ export class RecitationSession {
       if (n > bestScore || (n === bestScore && best && hafs && x.a === hafs.a)) [best, bestScore] = [x, n];
     }
     if (!best || bestScore < 3 || bestScore <= 2 * own) return at;
+    // the ayah he is followed in, or has just finished: the teacher opens the next one as he goes on, not his own again
+    const t = this.tracker;
+    if (t.current()?.id === best.id || t.lastDone()?.id === best.id) return at;
     this.ev.onEvent(`open ${at.s}:${at.a} asked, his words read in ${best.s}:${best.a} (${bestScore} of ${heard.length} words, ${own} there): opened there`);
     return { s: best.s, a: best.a };
   }
@@ -957,7 +976,7 @@ export class RecitationSession {
    *  of them or more are followed from the ayah's first words on, all inside it, with nothing passed over. */
   private heardBeforeOpen(at: Ayah) {
     const t = this.tracker;
-    const recent = this.unplaced.length ? this.unplaced.join(' ') : normalizeTranscript(`${this.cuts.at(-1)?.said ?? ''} ${this.you}`);
+    const recent = this.unplaced.length ? this.unplaced.join(' ') : normalizeTranscript(this.cuts.at(-1)?.said || this.you);
     if (recent.trim().split(' ').length < 3) return;
     const before = t.save();
     let start = -1;
@@ -1048,9 +1067,12 @@ export class RecitationSession {
     if (left > 4) return null;
     const prev = q[q.indexOf(target) - 1];
     if (!from || !prev || prev.s !== target.s || prev === from || target === from) return null;
-    const tail = (x: Ayah) => normalizeTranscript(x.c || x.t).split(' ').filter((w) => w && !/^[\d٠-٩]+$/.test(w)).slice(-3).join(' ');
-    const a = tail(from);
-    return a.split(' ').length === 3 && a === tail(prev) ? { from, prev } : null;
+    const a = ayahTail(from);
+    if (a.split(' ').length !== 3 || a !== ayahTail(prev)) return null;
+    // ...an ending of two or three ayat only («وكفى بالله شهيدا», «في المدائن حاشرين»; «على كل شيء قدير» ends dozens:
+    // nothing slides there that a move could not equally be), and no fresh start (MOVE_PAUSE_MS, an opening) before it
+    if ((tailCounts(q).get(a) ?? 0) > 3 || this.youOpening || this.pauseBefore() >= MOVE_PAUSE_MS) return null;
+    return { from, prev };
   }
 
   /** A stretch that follows nothing at his place, found by the locator outside the range, while his place is confirmed:
@@ -1068,10 +1090,16 @@ export class RecitationSession {
     const ws = this.unplaced.slice(found.from);
     if (ws.length < 4) return -1;
     const own = normalizeTranscript(found.ayah.c || found.ayah.t).split(' ').filter(Boolean);
-    if (sim(own[0] ?? '', ws[0]) >= 0.8) return found.from;
+    let start = -1;
+    if (sim(own[0] ?? '', ws[0]) >= 0.8) start = found.from;
     // (the ayah's first word, one the locator does not count, said just before: the move begins with it)
-    if (sim(own[1] ?? '', ws[0]) >= 0.8) return found.from > 0 && sim(own[0], this.unplaced[found.from - 1]) >= 0.8 ? found.from - 1 : found.from;
-    return -1;
+    else if (sim(own[1] ?? '', ws[0]) >= 0.8) start = found.from > 0 && sim(own[0], this.unplaced[found.from - 1]) >= 0.8 ? found.from - 1 : found.from;
+    if (start < 0) return -1;
+    // ...and the stretch after that pause begins with it: not a jump inside a stretch, nor an ayah quoted inside talk
+    // («ما معنى قوله تعالى …»). The stretch's words: those written since the last cut (this chunk is in `unplaced`
+    // already, not yet in the cut's text)
+    const n = normalizeTranscript(`${this.cuts.at(-1)?.said ?? ''} ${this.chunkNow}`).split(' ').filter((w) => w.length >= 2).length;
+    return start <= Math.max(0, this.unplaced.length - n) + 1 ? start : -1;
   }
 
   /** The silence before the stretch now coming back as words (the cut before it, when his voice came back after it:
@@ -2969,9 +2997,9 @@ export class RecitationSession {
           // ...or after a slip into a similar passage, whatever was followed before: reading on there is a move
           // (and with his place confirmed: a slip there is recorded as one (twinOf), a new place begun at an ayah's first
           // word is followed (findPlace, freshMove); 12-05 03:21)
-          this.hitsBefore = before.hits;
+          [this.hitsBefore, this.chunkNow] = [before.hits, ayahWords];
           if (ayahWords.trim() && !talkBack && (this.praying || !this.exam)) this.findPlace(ayahWords, before.matched);
-          this.hitsBefore = null;
+          [this.hitsBefore, this.chunkNow] = [null, ''];
         }
         // his words read at his place again: the slip into the similar passage is over (what was heard of it too)
         if (got >= 2 && this.twin) {
@@ -3658,7 +3686,9 @@ export class RecitationSession {
     const twin = this.praying ? '' : this.twinOf(at, false, followed);
     if (twin) {
       if (this.twin !== was) this.ev.onEvent(`slip ${at.s}:${at.a} (${twin}): not placed`);
-      this.reciting = true; // recitation, though not his place's: what he says next is cut at his breath, not as talk
+      // recitation, though not his place's: what he says next is cut at his breath, not as talk (not where findPlace
+      // was not asked before 12-05, a confirmed place with no slip recorded: the stretches' timing stays as it was)
+      if (!(this.tracker.ayat.length && this.tracker.matched >= 6 && !was)) this.reciting = true;
       return;
     }
     // (his place is confirmed: from here only the place he read on at after a slip there is followed; any other move
@@ -3982,7 +4012,7 @@ export class RecitationSession {
         } else if (c.name === 'open_mushaf') {
           let at = { s: Number(args.surah), a: Number(args.ayah) || 1 };
           if (args.numbering === 'hafs') at = (await this.deps.fromHafs(at.s, at.a)) ?? at;
-          else at = await this.heardNear(at);
+          else if (!(args.announced === true || String(args.announced) === 'true')) at = await this.heardNear(at);
           const range = rangeFrom(m.quran, at.s, at.a);
           const anchor = this.anchor;
           const announced = args.announced === true || String(args.announced) === 'true';

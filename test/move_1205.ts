@@ -75,6 +75,7 @@ function session(at: [number, number, number?] | null, withEar = false) {
   };
   const silent = () => s.handle({ serverContent: { generationComplete: true } });
   const quiet = (sec: number) => { for (let i = 0; i < sec * 10; i++) frame(new Float32Array(1600)); };
+  const hear = async (text: string) => { now += 60; s.handle({ serverContent: { inputTranscription: { text: text + ' ' } } }); await tick(); };
   const reply = async (said: string) => {
     const p0 = events.filter((e) => e.startsWith('«أعِد» on')).length, m0 = events.filter((e) => e.startsWith('muted')).length;
     s.handle({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'AAAA' } }] } } });
@@ -97,7 +98,7 @@ function session(at: [number, number, number?] | null, withEar = false) {
     s.toolAt = 0;
     return JSON.stringify(sent.at(-1)?.toolResponse?.functionResponses?.[0]?.response ?? sent.at(-1) ?? '');
   };
-  return { s, events, read, silent, quiet, reply, tool, teacher, notes };
+  return { s, events, read, silent, quiet, hear, reply, tool, teacher, notes };
 }
 const cur = (x: any) => { const c = x.s.tracker.current(); return c ? `${c.s}:${c.a}` : ''; };
 
@@ -130,6 +131,14 @@ const cur = (x: any) => { const c = x.s.tracker.current(); return c ? `${c.s}:${
   check('1 control: numbering=hafs 4:166 → 4:165', cur(x) === '4:165', { cur: cur(x) });
 }
 
+{
+  // 12-05 03:54 (S5 in W6.md): «لكن الله يشهد بما», open_mushaf 4:166 (no numbering): 4:166 was saved as his place
+  const x = session(null);
+  await x.read(4, null, 'لكن الله يشهد بما');
+  await x.tool('open_mushaf', { surah: 4, ayah: 166 });
+  check('1 03:54: «لكن الله يشهد بما», open_mushaf 4:166: 4:165 opened, his four words read there', cur(x) === '4:165' && x.s.tracker.position()?.word === 4, { cur: cur(x), pos: x.s.tracker.position()?.word, ev: x.events.filter((e) => /^open/.test(e)) });
+}
+
 // ── 2. The session as it went (no ear: none answered in time at 20 s) ─────────────────────────────────────────────────
 {
   const x = session(null, true);
@@ -145,7 +154,10 @@ const cur = (x: any) => { const c = x.s.tracker.current(); return c ? `${c.s}:${
   await x.read(5, { text: 'من يطع الرسول فقد طاع الله', stretches: 1 }, 'من يطع', 'الرسول فقد أطاع الله.');
   const b = await x.reply('أعِد');
   check('2 30 s: 4:165 finished, then «من يطع الرسول…» (4:79, after 4:78 that ends as 4:165 does): the «أعِد» stays', b.played, { b, ev: x.events.filter((e) => /أعِد|muted|second|slip|placed|move/.test(e)) });
-  await x.read(5, null, 'ومن تولى فما أرسلناك عليهم حفيظا.');
+  // (his place is confirmed: the slip changes no timing, the stretch is cut at the talk pauses, 1.3 s)
+  await x.read(5, null);
+  x.quiet(1.5);
+  await x.hear('ومن تولى فما أرسلناك عليهم حفيظا.');
   check('2 …he reads on there: followed at 4:79', /^4:(79|80)$/.test(cur(x)), { cur: cur(x), ev: x.events.slice(-6) });
 }
 
@@ -189,8 +201,22 @@ async function after165(whole: boolean, then: string[], ear = false, pause = 4) 
   check('3 control: 36:13 begun at its third word (no ayah\'s beginning): not followed there', !cur(x).startsWith('36:'), { a, cur: cur(x), ev: x.events.filter((e) => /moved|placed|slip|muted|أعِد/.test(e)) });
 }
 {
-  const { x, a } = await after165(true, words(4, 79));
-  check('3 4:165 read whole, then 4:79 (after 4:78, which ends as 4:165 does): a slide, the «أعِد» played', a.played && !cur(x).startsWith('4:79'), { a, cur: cur(x), ev: x.events.filter((e) => /moved|placed|slip|muted|أعِد/.test(e)) });
+  const { x, a } = await after165(true, words(4, 79), false, 1.1);
+  check('3 4:165 read whole, then 1.1 s later 4:79 (after 4:78, which ends as 4:165 does): a slide, the «أعِد» played', a.played && !cur(x).startsWith('4:79'), { a, cur: cur(x), ev: x.events.filter((e) => /moved|placed|slip|muted|أعِد/.test(e)) });
+}
+{
+  const { x, a } = await after165(true, words(4, 79), false, 4);
+  check('3 4:165 read whole, then 4 s later 4:79: a fresh start, followed as a move', !a.played && cur(x).startsWith('4:'), { a, cur: cur(x), ev: x.events.filter((e) => /moved|placed|slip|muted|أعِد/.test(e)) });
+}
+{
+  // a jump inside a stretch (no pause before the place's first word): not a move
+  const x = session([4, 163]);
+  await x.read(9, null, words(4, 163, 164).join(' '));
+  x.silent();
+  x.quiet(3.4);
+  await x.read(9, null, [...words(4, 165).slice(0, 6), ...words(36, 13)].join(' '));
+  const a = await x.reply('أعِد');
+  check('3 control: after a 4 s pause, 4:165\'s first six words and 36:13 in one stretch: not followed as a move', !cur(x).startsWith('36:'), { a, cur: cur(x), ev: x.events.filter((e) => /moved|placed|slip|muted|أعِد/.test(e)) });
 }
 {
   const { x, a } = await after165(true, words(4, 167));
