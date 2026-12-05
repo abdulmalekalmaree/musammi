@@ -3895,6 +3895,12 @@ export class RecitationSession {
    *  open_mushaf (Hafs's number, the mic held 2-4 s for it, an invitation over him) or to the next ayah (13 s with an
    *  empty screen), W6 §5. Each of the locator's best places is read by a tracker of its own: four words or more
    *  followed in order, all of them but one at most, and no other place within one word of that. */
+  /** His words are a request, or just after one («شغّل ثلاث آيات من | وإذ ابتلى إبراهيم ربه»): an ayah's words in it are
+   *  no recitation and place nothing. */
+  private inRequest(): boolean {
+    return isTalk(plain(`${Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : ''} ${this.you}`));
+  }
+
   private readsAtOne(): { ayah: Ayah; from: number } | null {
     const m = this.deps.mushaf, said = this.unplaced;
     if (this.praying || this.exam || this.everFollowed || this.tracker.matched > 0 || said.length < 4 || !this.locator) return null;
@@ -3939,7 +3945,7 @@ export class RecitationSession {
     const open = new Set(this.tracker.ayat.map((x) => x.id));
     // (a vote too close to call is read word by word at the places it was split between: a whole ayah that opens as
     // others do is placed once a word of its own is heard, W6 §5)
-    const found = this.locator.locate(this.unplaced, (x) => open.has(x.id)) ?? this.locator.locateRead(this.unplaced, (x) => open.has(x.id), m.diffs) ?? this.readsAtOne(); // (W15: his first words at one place only)
+    const found = this.locator.locate(this.unplaced, (x) => open.has(x.id)) ?? (this.inRequest() ? null : this.locator.locateRead(this.unplaced, (x) => open.has(x.id), m.diffs)) ?? this.readsAtOne(); // (W15: his first words at one place only)
     const at = found?.ayah;
     if (!found || !at) return;
     if (!this.praying && this.slipFromAnchor(at, false)) return; // a mutashabih of where he stopped: the teacher says «أعد»
