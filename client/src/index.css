@@ -448,6 +448,14 @@ button {
   border-top: 4px solid var(--ink);
 }
 
+/* on the conversation screen the card keeps to half the stage and scrolls: a long ayah (2:255) ran under the bottom
+   bar, its words over «إنهاء» and the size buttons, and the writing below it had no room at all */
+.stage > .card {
+  flex-shrink: 0;
+  max-height: 50%;
+  overflow-y: auto;
+}
+
 .card-title {
   font-size: 0.85rem;
   color: #6e6280;
@@ -543,6 +551,26 @@ button {
   min-width: 4.2em;
   max-width: 140px;
   padding: 0 min(10px, 2.4vw);
+}
+/* a toggle as wide as its longer label (App.tsx twoWay): a tap no longer moves «أ+» and squeezes «إنهاء» */
+.two-way {
+  display: inline-grid;
+}
+.two-way > span {
+  grid-area: 1 / 1;
+}
+.two-way > [aria-hidden='true'] {
+  visibility: hidden;
+}
+/* on a narrow phone (360 px) the four small buttons at their widest left «إنهاء» 35 px: they draw closer instead */
+@media (max-width: 400px) {
+  .bottom {
+    gap: 4px;
+  }
+  .bottom .small {
+    padding: 0 8px;
+    font-size: 0.9rem;
+  }
 }
 
 .end {

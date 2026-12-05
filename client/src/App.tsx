@@ -138,6 +138,17 @@ function captionRows(lines: Line[]) {
   ));
 }
 
+/** A toggle's label, as wide as its longer one: both are laid in the same cell, the other one unseen, so that a tap does
+ *  not change the button's width and move the bar's other buttons («القرآن وحده» ↔ «الحوار» shrank «إنهاء» by 38 px). */
+function twoWay(on: boolean, whenOn: string, whenOff: string) {
+  return (
+    <span className="two-way">
+      <span aria-hidden={!on}>{whenOn}</span>
+      <span aria-hidden={on}>{whenOff}</span>
+    </span>
+  );
+}
+
 function loadOptions(): Options {
   try {
     return JSON.parse(store.get(OPTIONS_KEY) || '{}');
@@ -1136,9 +1147,9 @@ export const App: React.FC = () => {
           <button className="small" onClick={() => setTextSize((x) => TEXT_SIZES[Math.max(0, TEXT_SIZES.indexOf(x) - 1)])} aria-label="تصغير الخط" disabled={textSize === TEXT_SIZES[0]}>
             أ−
           </button>
-          <button className="small" onClick={() => setHideText((h) => !h)}>{hideText ? 'إظهار الكتابة' : 'إخفاء الكتابة'}</button>
+          <button className="small" onClick={() => setHideText((h) => !h)}>{twoWay(hideText, 'إظهار الكتابة', 'إخفاء الكتابة')}</button>
           {/* always there (disabled while the writing is hidden): the bar keeps its places (12-05 03:31 recording) */}
-          <button className="small" disabled={hideText} onClick={() => setQuranOnly((q) => (store.set(QURAN_ONLY_KEY, q ? 'off' : 'on'), !q))}>{quranOnly ? 'الحوار' : 'القرآن وحده'}</button>
+          <button className="small" disabled={hideText} onClick={() => setQuranOnly((q) => (store.set(QURAN_ONLY_KEY, q ? 'off' : 'on'), !q))}>{twoWay(quranOnly, 'الحوار', 'القرآن وحده')}</button>
           <button className="small" onClick={() => setTextSize((x) => TEXT_SIZES[Math.min(TEXT_SIZES.length - 1, TEXT_SIZES.indexOf(x) + 1)])} aria-label="تكبير الخط" disabled={textSize === TEXT_SIZES[TEXT_SIZES.length - 1]}>
             أ+
           </button>
