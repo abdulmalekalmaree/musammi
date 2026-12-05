@@ -741,6 +741,7 @@ export class RecitationSession {
   private youMatched = 0;
   private lastRead: ReadRun | null = null; // the ayat he read last in one run
   private lastAsked = ''; // his last finished stretch: a request comes in it or in the one still open
+  private seeSpent = ''; // his words that let the last show_ayah through (they let no second one through)
   private lastAskedAt = 0;
   private typedAt = 0; // a request typed or tapped on the screen (say): its words are his own, no transcript's
   private redoAt: { k: number; of: Ayah[]; at: number; hits: number; m: ReturnType<PositionTracker['mark']> } | null = null; // the word the last played «أعد» sent him back to (answersRedo)
@@ -3797,12 +3798,26 @@ export class RecitationSession {
     this.send({ realtimeInput: { text: `(ملاحظة آلية من التطبيق: يبدو أن القارئ انتقل في سورة ${name} من نحو الآية ${from.a} إلى نحو الآية ${to.a} وترك ما بينهما؛ تحقّق بالنص المرجعي. ${ask})` } });
   }
 
-  /** His words ask to see an ayah (show_ayah). The call can come before his words: wait a moment for them, as for
-   *  play_recitation. */
+  /** His words ask to see an ayah (show_ayah). The call can come before his words, or before the end of them («من
+   *  فضلك» written, «أرني الآية» 50 ms later): looked at again for a moment (1.2 s, as play_recitation waits) while
+   *  his voice was heard since the last reply. A request shows one ayah: the words that let one through do not let a
+   *  second through (the 12 s lastAsked window, W5/Codex 12-05); only what he says after them counts. */
   private async askedToSee(): Promise<boolean> {
-    for (let i = 0; i < 24 && !this.you.trim() && this.voiceSinceGen > 0 && this.heardWords === 0; i++) await new Promise((r) => setTimeout(r, 50));
-    const said = this.you || (Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : '');
-    return askedToSee(said);
+    for (let i = 0; ; i++) {
+      if (askedToSee(this.unspentSee())) {
+        this.seeSpent = this.you.trim() ? this.you : this.lastAsked;
+        return true;
+      }
+      if (i >= 24 || this.voiceSinceGen === 0) return false;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+
+  /** His words a show_ayah may answer: the stretch still open, else the last one (12 s), less what already let one
+   *  through. */
+  private unspentSee(): string {
+    const said = this.you.trim() ? this.you : Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : '';
+    return this.seeSpent && said.startsWith(this.seeSpent) ? said.slice(this.seeSpent.length) : said;
   }
 
   private async onTools(calls: { id: string; name: string; args?: any }[]) {
@@ -3936,6 +3951,7 @@ export class RecitationSession {
           } else response = { error: `لا توجد هذه الآية في مصحف ${riwayaOf(m.key).short}` };
         } else if (c.name === 'show_ayah' && !(await this.askedToSee())) {
           this.ev.onEvent('show_ayah not asked for: not run');
+          this.lastCall = { key: '', at: 0 }; // (not run: the same call when he then asks is no repeat «on nothing»)
           response = { result: 'لم يطلب القارئ رؤية الآية، بل هو يتلو: لم يُعرض شيء. لا تستدعها إلا إذا طلبها، ولا تقل شيئاً.' };
         } else if (c.name === 'show_ayah') {
           const s = Number(args.surah) || this.current?.s;

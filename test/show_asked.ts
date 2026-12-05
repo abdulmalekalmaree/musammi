@@ -45,6 +45,15 @@ const cases: [string, boolean][] = [
   ['في أي صورة ما شاء ركبك', false],
   ['أين ما كنتم تعبدون', false],
   ['افتح', false],
+  // Codex 12-05 on bdd7675: negations, and two phrasings missed
+  ['ما بغيتش نشوف الآية', false],
+  ['لا أريد أن أرى الآية', false],
+  ['أغلق المصحف', false],
+  ['خبي الكتابة عافاك', false],
+  ['ما تورينيش الآية', false],
+  ['اعرض لي الآية', true],
+  ['كتب ليا هاد الآية', true],
+  ['اكتب هذه الآية', true],
 ];
 let fails = 0;
 for (const [said, want] of cases) {
