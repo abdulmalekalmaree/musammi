@@ -534,6 +534,13 @@ export class PositionTracker {
    *  for «طس»), and salat's rules are never loosened (owner; the second review of 2026-11-21, M1: each of them had
    *  muted the «سبحان الله» as «breath»). Then none of them is applied: the tracker reads as it did before them. */
   strict = false;
+  /** Words of the mushaf another transcription of the same audio wrote as the mushaf has them (the second ear's reading
+   *  is given the first hearing's, ear.ts): a word this one wrote at such a place as a word that only looks like it is
+   *  not held against him (since()). Empty for the session's own tracker. */
+  held: Set<number> = new Set();
+  /** …and the mushaf's word pairs, when given: a word of this transcript that pairs with its neighbour as another place's
+   *  wording is held against him all the same (heldAt). */
+  heldPairs: Set<string> | null = null;
   /** A stretch followed further back than the word loop looks (placeStretch: «a deliberate return»), whose first word
    *  was also the word due at his place: his place then, where that stretch's words begin on the trail, and the word he
    *  had to go back to then. A return to an ayah behind him and a slip into it, when it opens like the words due, read
@@ -1334,18 +1341,35 @@ export class PositionTracker {
    *  mushaf passed over between two words heard one after the other, each as the mushaf has it, one to three words apart
    *  (-1: none): this transcript's own witness that he left it out. Not across a cut (`cuts`: the trail at the cuts since
    *  the mark): a word is lost there by the transcription itself. */
-  heardSince(m: { trail?: number }, cuts: number[] = []): { words: number; reach: number; passed: number; head: string } {
+  heardSince(m: { trail?: number }, cuts: number[] = []): { words: number; reach: number; passed: number; head: string; own: number[]; near: { k: number; said: string }[] } {
     const from = m.trail ?? this.trail.length;
     let reach = 0, passed = -1;
+    const own: number[] = [], near = this.longerSince(m);
     for (let i = from; i < this.trail.length; i++) {
       const k = this.trail[i];
       const off = (j: number) => this.loose.has(j) && !this.forgiven(j);
+      if (k >= 0 && this.exactly(this.said[i], k)) own.push(k);
       if (k < 0 || off(i)) continue;
       reach = Math.max(reach, k + 1);
       const p = i > from ? this.trail[i - 1] : -1;
       if (passed < 0 && p >= 0 && !off(i - 1) && k > p + 1 && k <= p + 4 && !cuts.includes(i)) passed = p + 1;
     }
-    return { words: this.trail.length - from, reach, passed, head: this.said[from] ?? '' };
+    return { words: this.trail.length - from, reach, passed, head: this.said[from] ?? '', own, near };
+  }
+
+  /** Since the mark: the words followed at a word of the mushaf that hold a letter more than that word has, written or
+   *  spoken («وإنا» for «وإن», «لنظنك» for «نظنك»), each with its place. The transcription's own spellings of a word are
+   *  not among them: they change a letter or drop one («تراءى» for «ترٰءا», «أولو» for «أولوا», «إسرائيل» for «إسرٰءيل»).
+   *  Such a word, written alike by two transcriptions of the same audio, is what he said (ear.ts). */
+  longerSince(m: { trail?: number }): { k: number; said: string }[] {
+    const out: { k: number; said: string }[] = [];
+    for (let i = m.trail ?? this.trail.length; i < this.trail.length; i++) {
+      const k = this.trail[i], w = this.said[i];
+      if (k < 0 || this.exactly(w, k) || this.forgiven(i)) continue;
+      const W = this.words[k];
+      if (w.length > Math.max(W.w.length, W.v?.length ?? 0, W.h?.length ?? 0)) out.push({ k, said: w });
+    }
+    return out;
   }
 
   /** The mushaf's word k as the transcript is matched against it (letters only), '' past the range. */
@@ -1415,6 +1439,65 @@ export class PositionTracker {
       else n = 0;
     }
     return '';
+  }
+
+  /** Words of the mushaf left out between the mark and `upTo` on the trail and never read (at any time since the range
+   *  was opened): two words at least, fourteen at most, passed over between two words heard one after the other, each as
+   *  the mushaf has it; [first, last + 1], or null. What a reading of the stretches after `upTo` cannot vouch for
+   *  (ear.ts; 2026-11-27 20:48, 31:14: «…فلا تطعهما | إلي مرجعكم…», then back to «واتبع سبيل من أناب إلي ثم إلي
+   *  مرجعكم…»: «وصاحبهما في الدنيا معروفا» was never said, and the second ear, which heard the last two stretches
+   *  right, took the «أعِد» back). */
+  leftOutSince(m: { trail?: number }, upTo = Infinity): [number, number] | null {
+    const off = (j: number) => this.loose.has(j) && !this.forgiven(j);
+    const read = new Set<number>();
+    this.trail.forEach((k, i) => k >= 0 && !off(i) && read.add(k));
+    for (let i = (m.trail ?? this.trail.length) + 1; i < Math.min(upTo, this.trail.length); i++) {
+      const p = this.trail[i - 1], k = this.trail[i];
+      if (p < 0 || k < 0 || off(i - 1) || off(i) || k - p < 3 || k - p > 15) continue;
+      const un: number[] = [];
+      for (let w = p + 1; w < k; w++) if (!read.has(w) && this.words[w].w.length >= 2) un.push(w);
+      if (un.length >= 2) return [un[0], un[un.length - 1] + 1];
+    }
+    return null;
+  }
+
+  /** The word written at trail place i, followed at the mushaf's word k in a near form, is not held against him: another
+   *  transcription wrote the mushaf's own word there (`held`), this one's form is not the mushaf's word with a ta, waw,
+   *  alif or ya more or less at one end (gender, number, person: his slip as likely as the transcription's), and it makes
+   *  with neither neighbour a pair that stands elsewhere in the mushaf (another place's wording). */
+  private heldAt(i: number, k: number): boolean {
+    if (!this.held.has(k)) return false;
+    const a = this.said[i] ?? '', b = this.words[k].w;
+    const ends = (x: string, y: string) => x.length === y.length + 1 && (('تواي'.includes(x[0]) && x.slice(1) === y) || ('تواي'.includes(x[x.length - 1]) && x.slice(0, -1) === y));
+    if (ends(a, b) || ends(b, a)) return false;
+    const P = this.heldPairs;
+    if (P && ((this.said[i + 1] && P.has(`${a} ${this.said[i + 1]}`)) || (i > 0 && this.said[i - 1] && P.has(`${this.said[i - 1]} ${a}`)))) return false;
+    return true;
+  }
+
+  /** The longest leap ahead since the mark: how many words of the mushaf lie between two words heard one after the
+   *  other, both followed, the second further on (the word heard just before the mark counts as the first). 0: none,
+   *  or the word before the leap was followed nowhere. A leap of his own from where he was being followed (session.ts
+   *  newJump). */
+  leapSince(m: { trail?: number }): number {
+    let most = 0;
+    for (let i = Math.max(1, m.trail ?? this.trail.length); i < this.trail.length; i++) {
+      const p = this.trail[i - 1], k = this.trail[i];
+      if (p >= 0 && k > p) most = Math.max(most, k - p - 1);
+    }
+    return most;
+  }
+
+  /** `words` end with the mushaf's words k and k + 1 letter for letter, in a spelling a transcript gives them (`exactly`
+   *  takes a word of nine letters with one changed: «فسيكفيكم» for «فسيكفيكهم»; session.ts answersRedo). */
+  endsOwn(words: string[], k: number): boolean {
+    const n = words.length, A = this.words[k], B = this.words[k + 1];
+    return n >= 2 && !!A && !!B && ownSim(words[n - 2], A) === 1 && ownSim(words[n - 1], B) === 1;
+  }
+
+  /** `words` hold the mushaf's words k and k + 1, one after the other, as the mushaf has them. */
+  holds(words: string[], k: number): boolean {
+    return words.some((w, i) => i + 1 < words.length && this.exactly(w, k) && this.exactly(words[i + 1], k + 1));
   }
 
   /** How many words of the range from `at` (0–2) a reading that ends in `words` holds as the mushaf has them, right after
@@ -1615,7 +1698,7 @@ export class PositionTracker {
         pass = 0; // he went back: another run (k = p - 1 is the last word again: a stutter, a doubled word)
         back = true;
       }
-      if (this.loose.has(i) && !this.forgiven(i)) lose(k);
+      if (this.loose.has(i) && !this.forgiven(i) && !this.heldAt(i, k)) lose(k);
       else {
         if (back) lost.delete(k);
         if (k === brk && back) brk = -1; // gone back to and read right this time (the due word after an added one is no mending)
