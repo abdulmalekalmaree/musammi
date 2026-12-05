@@ -615,7 +615,11 @@ export const App: React.FC = () => {
   /** The orb's colour: right and doubt hold until the next stretch, the «أعد» flashes and clears. */
   function onVerdict(v: Verdict) {
     clearTimeout(verdictTimer.current);
-    setVerdict(v);
+    // «doubt» is no verdict on his reading: a word the transcript lost or the tracker did not follow (32% of his lines
+    // with mushaf words since 11-20, 187 of 591, a «أعد» after 14 of them; a mistake is the teacher's «أعد», which is 'redo'). Shown as
+    // «كلمة لم أتابعها في المصحف» and a cooled ring, it told him of a mistake while he recited right (12-05 02:43, his
+    // screen recording; W6 §6). The owner wants no mistake shown: it now shows as a right stretch, on both screens.
+    setVerdict(v === 'doubt' ? 'right' : v);
     if (v === 'redo') verdictTimer.current = setTimeout(() => setVerdict(''), 1500);
   }
 
@@ -988,7 +992,7 @@ export const App: React.FC = () => {
     state === 'connecting' ? 'جارٍ الاتصال…'
     : state === 'reconnecting' ? 'لحظة، أستأنف الجلسة…'
     : state === 'lost' ? LOST_STATUS
-    : state === 'listening' ? (mushaf ? `يُتلى: ${mushaf} — المس للإيقاف` : link === 'stalled' ? 'الشبكة بطيئة، صوتك لم يصل بعد' : speaking ? 'الشيخ يتكلّم' : praying ? 'معك في صلاتك' : link === 'unheard' ? 'لا تصلني كلماتك: قرّب الهاتف أو ارفع صوتك' : verdict === 'doubt' ? 'كلمة لم أتابعها في المصحف' : link === 'sending' ? 'صوتك يصلني' : 'أستمع إليك')
+    : state === 'listening' ? (mushaf ? `يُتلى: ${mushaf} — المس للإيقاف` : link === 'stalled' ? 'الشبكة بطيئة، صوتك لم يصل بعد' : speaking ? 'الشيخ يتكلّم' : praying ? 'معك في صلاتك' : link === 'unheard' ? 'لا تصلني كلماتك: قرّب الهاتف أو ارفع صوتك' : link === 'sending' ? 'صوتك يصلني' : 'أستمع إليك')
     : 'اضغط وتكلّم';
 
   // while the connection is lost the screen says so in full (the status line is one short line, cut on the mushaf screen)
