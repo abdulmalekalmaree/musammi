@@ -434,11 +434,12 @@ Date.now = realNow;
   // the stretch before, sent again at once when the next one opens (~4 KB a frame), is no sign of a slow link by itself
   // (it was: 45 % of the stretches of a live run went unvouched, 11-10); a socket already behind is
   const ear = new LiveEar(async () => ({ token: 'tok', model: 'models/x' }));
+  const big = (k: string) => k + 'A'.repeat(4300);
+  ear.feed(big('z'), true); // (a frame of the stretch under way before it listens)
   ear.warm();
   await tick();
   const ws = sockets.at(-1)!;
   ws.up();
-  const big = (k: string) => k + 'A'.repeat(4300);
   const final = (text: string) => ws.say({ serverContent: { inputTranscription: { text }, generationComplete: true } });
   for (let i = 0; i < 3; i++) ear.feed(big('a' + i), true);
   let p = ear.cut();
@@ -461,6 +462,20 @@ Date.now = realNow;
   final('قال كلا');
   const hd = await p;
   check('…a socket already more than ~2 s behind: the stretch is not sent again, a frame is held back, no opinion', hd === null, { hd, buffered: ws.bufferedAmount });
+  ear.close();
+}
+{
+  // warmed before the stretch's first frame (the session's start, 12-05): that stretch is whole, and heard
+  const ear = new LiveEar(async () => ({ token: 'tok', model: 'models/x' }));
+  ear.warm();
+  await tick();
+  const ws = sockets.at(-1)!;
+  ws.up();
+  for (let i = 0; i < 3; i++) ear.feed('f' + i, true);
+  const p = ear.cut();
+  ws.say({ serverContent: { inputTranscription: { text: 'لكن الله يشهد' }, generationComplete: true } });
+  const h = await p;
+  check('warmed before his first frame: the first stretch is heard (it was «not whole»: null)', h?.text === 'لكن الله يشهد', h);
   ear.close();
 }
 {

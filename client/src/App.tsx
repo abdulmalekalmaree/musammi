@@ -575,7 +575,9 @@ export const App: React.FC = () => {
         return [...rest, { ...last, text, live: !done, m, words: ws }];
       }
       // the stretch's final text arrives after the teacher's reply already closed its line
-      if (done && prev.slice(-3).some((l) => l.who === 'you' && (l.text === text || l.text.endsWith(' ' + text)))) return prev;
+      // (…or its place was opened after it was written, and it is read there now: the line takes its words, session.firstWordsRead)
+      if (done && prev.slice(-3).some((l) => l.who === 'you' && (l.text === text || l.text.endsWith(' ' + text))))
+        return ws ? prev.map((l, i) => (i >= prev.length - 3 && l.who === 'you' && l.text === text && !l.words ? { ...l, m, words: ws } : l)) : prev;
       return [...(done ? rewritten(prev, ws) : prev), { id: ++lineId.current, who: 'you' as const, text, live: !done, m, words: ws }];
     });
   }
@@ -988,11 +990,13 @@ export const App: React.FC = () => {
   latest.current = { start: (auto?: boolean) => void start(auto), stop };
 
   const r = riwayaOf(riwaya);
+  // «صوتك يصلني» alone only once his place is known (a place opened, found or resumed: `position`): until then the app
+  // hears him and follows nothing yet, and the line says so (12-05 03:54: «appears ready when not really ready»)
   const status =
     state === 'connecting' ? 'جارٍ الاتصال…'
     : state === 'reconnecting' ? 'لحظة، أستأنف الجلسة…'
     : state === 'lost' ? LOST_STATUS
-    : state === 'listening' ? (mushaf ? `يُتلى: ${mushaf} — المس للإيقاف` : link === 'stalled' ? 'الشبكة بطيئة، صوتك لم يصل بعد' : speaking ? 'الشيخ يتكلّم' : praying ? 'معك في صلاتك' : link === 'unheard' ? 'لا تصلني كلماتك: قرّب الهاتف أو ارفع صوتك' : link === 'sending' ? 'صوتك يصلني' : 'أستمع إليك')
+    : state === 'listening' ? (mushaf ? `يُتلى: ${mushaf} — المس للإيقاف` : link === 'stalled' ? 'الشبكة بطيئة، صوتك لم يصل بعد' : speaking ? 'الشيخ يتكلّم' : praying ? 'معك في صلاتك' : link === 'unheard' ? 'لا تصلني كلماتك: قرّب الهاتف أو ارفع صوتك' : link === 'sending' ? (mushafMode || position ? 'صوتك يصلني' : 'صوتك يصلني · لم أحدّد موضعك بعد') : 'أستمع إليك')
     : 'اضغط وتكلّم';
 
   // while the connection is lost the screen says so in full (the status line is one short line, cut on the mushaf screen)

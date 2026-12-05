@@ -237,6 +237,7 @@ export class LiveEar implements Ear {
   private awaiting: Cut | null = null; // activityEnd sent: its final is awaited, and nothing goes out meanwhile
   private queue: (Frame | Cut)[] = []; // frames and cuts not yet sent, in order
   private whole = true; // no frame of the stretch being said was lost
+  private missed = false; // a frame of the stretch being said came while it was not listening
   private cur: string[] = []; // the frames of the stretch being said, as sent
   private voicedAt = -1; // the first of them with his voice
   private prev: string[] | null = null; // the stretch before it, whole: sent again ahead of the next one
@@ -252,7 +253,10 @@ export class LiveEar implements Ear {
       if (Date.now() < this.retryAt) return;
       this.fails = MAX_FAILS - 1; // one try
     }
-    if (!this.wanted) this.whole = false; // the stretch under way began before it listened
+    // the stretch under way began before it listened (not when it is warmed before the stretch's first frame, as at the
+    // session's start: its first stretch was «not whole» for nothing, and a «أعِد» on it could not be checked)
+    if (!this.wanted && this.missed) this.whole = false;
+    this.missed = false;
     this.wanted = true;
     if (!this.ws && !this.connecting) void this.connect();
   }
@@ -269,7 +273,10 @@ export class LiveEar implements Ear {
   }
 
   feed(data: string | null, voiced = true) {
-    if (!this.wanted) return;
+    if (!this.wanted) {
+      this.missed = true;
+      return;
+    }
     if (data === null) return this.spoil();
     this.queue.push({ data, voiced });
     if (this.queue.length > QUEUE_MAX) {
@@ -282,7 +289,10 @@ export class LiveEar implements Ear {
   }
 
   cut(): Promise<Heard | null> {
-    if (!this.wanted) return Promise.resolve(null);
+    if (!this.wanted) {
+      this.missed = false; // (the next stretch begins here)
+      return Promise.resolve(null);
+    }
     return new Promise((done) => {
       this.queue.push({ done, text: '', stretches: 1, whole: true });
       this.pump();

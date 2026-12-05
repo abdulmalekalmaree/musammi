@@ -182,6 +182,33 @@ export class MushafLocator {
     const score = (st: number) => [-2, -1, 0, 1, 2].reduce((n, d) => n + (votes.get(st + d) ?? 0), 0);
     return { votes, first, score };
   }
+
+  /** The places `recited` may be read at, best first by `locate`'s own count (the words of it found there, a word or two
+   *  out of line allowed), with no margin asked between them and two found words enough: the caller reads each one word
+   *  by word (session.readsAtOne). `ayah`, `from`: as `locate` gives them (the first word found, and its ayah); `head`:
+   *  the ayah the stretch's first word falls in when all of it is read there. */
+  candidates(recited: string[], skip: (a: Ayah) => boolean = () => false, max = 6): { ayah: Ayah; from: number; head: Ayah; score: number }[] {
+    const votes = new Map<number, number>();
+    const first = new Map<number, number>();
+    recited.forEach((w, i) => {
+      const hits = this.at.get(w);
+      if (!hits || hits.length > 300) return;
+      for (const k of hits) {
+        if (skip(this.quran[this.words[k]])) continue;
+        votes.set(k - i, (votes.get(k - i) ?? 0) + 1);
+        if (!first.has(k - i)) first.set(k - i, i);
+      }
+    });
+    const score = (st: number) => [-2, -1, 0, 1, 2].reduce((n, d) => n + (votes.get(st + d) ?? 0), 0);
+    const all = [...votes.keys()].map((st) => ({ st, sc: score(st) })).filter((x) => x.sc >= 2).sort((a, b) => b.sc - a.sc || (votes.get(b.st) ?? 0) - (votes.get(a.st) ?? 0));
+    const out: { st: number; sc: number }[] = [];
+    for (const x of all) {
+      if (out.length >= max) break;
+      if (!out.some((y) => Math.abs(y.st - x.st) <= 8)) out.push(x);
+    }
+    const at = (k: number) => this.quran[this.words[Math.max(0, Math.min(k, this.words.length - 1))]];
+    return out.map(({ st, sc }) => ({ ayah: at(st + (first.get(st) ?? 0)), from: first.get(st) ?? 0, head: at(st), score: sc }));
+  }
 }
 
 /**
