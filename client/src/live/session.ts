@@ -972,7 +972,10 @@ export class RecitationSession {
     if (!best || bestScore < 3 || bestScore <= 2 * own) return at;
     // the ayah he is followed in, or has just finished: the teacher opens the next one as he goes on, not his own again
     const t = this.tracker;
-    if (t.current()?.id === best.id || t.lastDone()?.id === best.id) return at;
+    // ...unless the number asked is that ayah's own in Hafs's count and he is inside it: the teacher names the ayah he is
+    // reciting, which the app placed him in from his first words (locateRead, W18 12-05): his place stays
+    const same = !!hafs && hafs.s === best.s && hafs.a === best.a && t.current()?.id === best.id;
+    if (!same && (t.current()?.id === best.id || t.lastDone()?.id === best.id)) return at;
     this.ev.onEvent(`open ${at.s}:${at.a} asked, his words read in ${best.s}:${best.a} (${bestScore} of ${heard.length} words, ${own} there): opened there`);
     return { s: best.s, a: best.a };
   }
@@ -3784,11 +3787,14 @@ export class RecitationSession {
     const range = rangeFrom(m.quran, at.s, at.a, 3);
     this.exam = null;
     this.anchor = null;
+    const none = !this.tracker.matched; // (no word of his followed before: his first place)
     this.tracker.setRange(range, false, m.diffs);
     this.tracker.strict = this.praying;
     const m0 = this.tracker.mark(), reached = this.tracker.reached;
     this.tracker.feed(this.unplaced.slice(start).join(' ') + ' ');
-    if (confirmed || was) {
+    // ...and so his first place, found from his words (W18 12-05: placed at 4:165 from «لكن الله يشهد بما أنزل إليك»,
+    // the «أعِد» on his right «أنزله بعلمه والملائكة» found nothing of his stretch read: move_1205 §2)
+    if (confirmed || was || none) {
       // the stretches the next «أعِد» judges begin at the new place: the marks taken before it are of the range he left
       // (from them every guard found the words read here a leap, and the second ear judged them against his old place)
       this.stretchFrom = this.lastCut = m0;
