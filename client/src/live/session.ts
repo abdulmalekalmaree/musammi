@@ -303,6 +303,7 @@ const UNHEARD_CUTS = 4; // stretches cut and sent with no word back since: the m
 // the last generation means the reply answers him, not nothing. A breath or the echo of «أعد» stays well under it.
 const UNHEARD_VOICE_MS = 2000;
 const FATH_VOICE_MS = 400; // «افتح» is half a second of voice; a breath is under this
+const STALE_END = 'turn end of the answer before this cut: the turn stays closed'; // (staleTurnEnd; kept with the session)
 const UNFOLLOWED = '(تلاوة لم أتابعها)'; // recitation followed nowhere in the mushaf: never Google's letters
 const UNWRITTEN = '(كلامٌ لم يُكتب)'; // his line on the screen when he spoke and Google wrote nothing
 const BACK_AYAT = 5; // ayat kept behind his place when a range is opened where he goes on from
@@ -613,8 +614,12 @@ export class RecitationSession {
   // answer to the stretch just cut: reopening on it sent the activityStart before the model had answered, and Google
   // then wrote nothing of what he read next (W6 12-05: 44 of 44 such stretches in the 289 logged runs, against 10 % of
   // the others; his 12-05 03:21 session, 20 s: «وكفى بالله شهيدا» never written, a false «أعِد» at 30 s).
+  // tailDone: that generation's end has been handled (its generationComplete); textSinceEnd: a text went out since
+  // the last activityEnd (a note, his typed words): an answer interrupted then was interrupted by it, not by a start.
   private turnNo = 0;
   private tailFor: number | null = null;
+  private tailDone = false;
+  private textSinceEnd = false;
   private drops: number[] = []; // when the connection dropped lately
   private refath = false; // a fath was asked and not yet heard when the connection dropped
   private silentAtDrop = 0;
@@ -1839,7 +1844,10 @@ export class RecitationSession {
     const text = (obj as { realtimeInput?: { text?: string } })?.realtimeInput?.text;
     // a note that may be answered opens the «asked» window; one that wants no reply does not (see SILENT_NOTE)
     if (text && !SILENT_NOTE.test(text)) this.noteAt = Date.now();
-    if ((obj as { realtimeInput?: { activityEnd?: unknown } })?.realtimeInput?.activityEnd) this.turnNo++;
+    if ((obj as { realtimeInput?: { activityEnd?: unknown } })?.realtimeInput?.activityEnd) {
+      this.turnNo++;
+      this.textSinceEnd = false;
+    } else if (text && this.closing) this.textSinceEnd = true;
     const s = JSON.stringify(obj);
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(s.includes('ے') ? s.replaceAll('ے', 'ي') : s);
@@ -2857,20 +2865,35 @@ export class RecitationSession {
     return true;
   }
 
-  /** The end of a generation, as it arrives (see turnNo): is this the turnComplete of a generation that ended before
-   *  the last cut? Then it says nothing about the stretch just cut, and the turn stays closed until that stretch is
-   *  answered (its own generationComplete, the 1.5 s of no output, or the cut's hard timer), the mic held meanwhile as
-   *  between any two stretches. The «أعِد» of the old generation was played at its generationComplete, as before. */
-  private staleTurnEnd(sc: { generationComplete?: boolean; turnComplete?: boolean; interrupted?: boolean }): boolean {
-    // (a generation cut short has no generationComplete. Interrupted while the turn is closed: by the activityStart
-    // before this cut, nothing is sent after an activityEnd that could; so it answered the turn before)
-    if (sc.interrupted && this.tailFor === null) this.tailFor = this.closing ? this.turnNo - 1 : this.turnNo;
-    if (sc.generationComplete && !sc.turnComplete) this.tailFor = this.turnNo;
-    if (!sc.turnComplete) return false;
-    const stale = !sc.generationComplete && this.tailFor !== null && this.turnNo > this.tailFor && this.closing;
+  /** The end of a generation, as it arrives (see turnNo): is it the end of an answer older than the last cut? Then it
+   *  says nothing about the stretch just cut, and the turn stays closed until that stretch is answered (its own
+   *  generationComplete, the 1.5 s of no output, or the cut's hard timer), the mic held meanwhile as between any two
+   *  stretches. 'drop': nothing more to do with it (the answer's end was handled at its generationComplete, or it was
+   *  cut short before it said anything: no answer at all, the words heard so far are still to be answered); 'closed':
+   *  the answer's end is handled as ever (what it said, a «أعِد» and its facts), only the turn is not reopened: an answer
+   *  cut short after it began to speak, or one whose end waited for the second ear (earDecide) past his next cut
+   *  (turn: the turn it arrived in). A «أعِد» is played when it arrives, as before. */
+  private staleTurnEnd(sc: { generationComplete?: boolean; turnComplete?: boolean; interrupted?: boolean }, turn = this.turnNo): '' | 'drop' | 'closed' {
+    // (a generation cut short has no generationComplete. Interrupted while the turn is closed, no text sent since the
+    // cut: by the activityStart before that cut, nothing else sent could; so it was answering the turn before)
+    if (sc.interrupted && this.tailFor === null) {
+      this.tailFor = this.closing && !this.textSinceEnd ? this.turnNo - 1 : this.turnNo;
+      this.tailDone = false;
+    }
+    if (sc.generationComplete) {
+      this.tailFor = sc.turnComplete ? null : turn;
+      this.tailDone = true;
+      if (turn >= this.turnNo || !this.closing) return '';
+      this.ev.onEvent(STALE_END);
+      return 'closed';
+    }
+    if (!sc.turnComplete) return '';
+    const stale = this.tailFor !== null && this.turnNo > this.tailFor && this.closing;
+    const done = this.tailDone;
     this.tailFor = null;
-    if (stale) this.ev.onEvent('turn end of the answer before this cut: the turn stays closed');
-    return stale;
+    if (!stale) return '';
+    this.ev.onEvent(STALE_END);
+    return done || !(this.voiced || this.muted || this.genHadAudio || this.pending.length || cleanSpoken(this.teacher)) ? 'drop' : 'closed';
   }
 
   private reopen() {
@@ -3330,14 +3353,16 @@ export class RecitationSession {
         else this.voice(redo);
       }
     }
-    if (this.staleTurnEnd(sc)) return;
+    const stale = this.staleTurnEnd(sc, msg.endTurn);
+    if (stale === 'drop') return;
     if (sc.generationComplete || sc.turnComplete) {
       if (this.earWait) {
         // taken up when the «أعِد» is decided (earDecide): the turn stays closed meanwhile, the mic held as between stretches
-        this.earWait.ended.push({ serverContent: { generationComplete: sc.generationComplete, turnComplete: sc.turnComplete } });
+        // (endTurn: the turn it ended in; he may cut another before it is taken up: staleTurnEnd)
+        this.earWait.ended.push({ serverContent: { generationComplete: sc.generationComplete, turnComplete: sc.turnComplete }, endTurn: this.turnNo });
         return;
       }
-      this.answered = true;
+      if (!stale) this.answered = true;
       const said = cleanSpoken(this.teacher);
       if (!this.voiced && !this.muted && said) {
         const norm = normalizeTranscript(said);
@@ -3455,6 +3480,7 @@ export class RecitationSession {
         }, this.toolWaitMs);
       } else {
         this.afterTool = false;
+        if (stale) return; // (the stretch cut since is still to be answered: the turn, and what is kept for its answer, stay)
         this.reopen();
         if (!said && !toolAsked) this.unanswered(heardNow, recitedNow);
         this.askRiwaya();

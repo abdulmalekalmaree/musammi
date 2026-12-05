@@ -265,14 +265,68 @@ const STALE = 'turn end of the answer before this cut';
   check('7. a turnComplete alone that ends the answer to this cut opens the turn', a.startsWith('start') && !s.closing, a);
 }
 {
-  // 8. a new connection forgets the turnComplete the old one owed
-  const { s, reads, srv, heard, says, out } = session();
-  reads(20);
+  // 8. an answer cut short by the timer's reopen after it began to speak: its «أعِد» was played, its end is handled
+  //    (what it said, the facts of the «أعِد»), the turn stays closed, and the next answer is judged afresh
+  const { s, events, teacher, mic, reads, srv, heard, says, out } = session();
+  reads(30);
+  out();
   heard('لكن الله يشهد بما أنزل إليك ');
+  reads(30);
+  s.whyMute = () => '';
+  says('أعِد'); // the late answer begins…
+  for (let i = 0; i < 400 && s.closing; i++) advance(10); // …the cut's 5 s timer opens the turn
+  srv({ interrupted: true });
+  advance(10);
+  s.onMic(quiet.slice());
+  const a = out();
+  srv({ turnComplete: true });
+  const b = out();
+  check('8. an answer cut short after its «أعِد»: the turn stays closed behind the owed cut', a.endsWith('end') && b === '' && s.closing && events.some((e) => e.startsWith(STALE)), [a, b]);
+  check('8. …its end is handled: said once, nothing of it left for the next answer', teacher.length === 1 && !s.voiced && !s.muted && s.teacher === '' && events.some((e) => /^gen heard=\d+ said=4/.test(e)), { teacher, voiced: s.voiced, muted: s.muted, ev: events.slice(-3) });
+  s.whyMute = () => 'breath';
+  says('أعِد');
+  srv({ generationComplete: true });
+  check('8. …and the next answer is judged on its own (muted here), then opens the turn', teacher.length === 1 && events.some((e) => e.startsWith('muted (breath)')) && out().startsWith('start') && !s.closing, events.slice(-3));
+}
+{
+  // 9. a «أعِد» that waits for the second ear while he recites on (the turn open): its end, taken up after his next
+  //    cut, opens nothing
+  const { s, events, mic, reads, srv, heard, says, out } = session();
+  reads(20);
+  out();
+  heard('لكن الله يشهد بما أنزل إليك ');
+  advance(5000);
+  out();
+  mic(loud, 20);
+  s.whyMute = () => '';
+  says('أعِد');
+  s.earWait = { timer: 0, ended: [], at: Date.now() }; // (as when the ear's words of the stretch are a moment away)
+  srv({ generationComplete: true });
+  check('9. the answer\'s end waits for the second ear', s.earWait?.ended.length === 1);
+  reads(0);
+  const a = out();
+  srv({ turnComplete: true });
+  check('9. his cut, then that answer\'s turnComplete: dropped', /^audio×\d+ end$/.test(a) && out() === '' && s.closing && s.earWait?.ended.length === 1, a);
+  s.earMute = () => 'second ear: followed';
+  s.earDecide();
+  const b = out();
+  check('9. the «أعِد» decided after the cut: its end handled, no activityStart', b === '' && s.closing && events.some((e) => e.startsWith('muted (second ear')), { sent: b, ev: events.slice(-4) });
   says('<no speech>');
   srv({ generationComplete: true });
-  check('8. a generation ended, its turnComplete to come', s.tailFor !== null);
+  check('9. the cut stretch\'s own answer opens the turn', out() === 'start' && !s.closing);
+}
+{
+  // 10. a note sent with the turn closed cuts the answer short: that turnComplete is this cut's, as before
+  const { s, events, reads, srv, heard, out } = session();
+  reads(20);
   out();
+  heard('السلام عليكم ');
+  s.send({ realtimeInput: { text: '(ملاحظة آلية من التطبيق: …)' } });
+  out();
+  srv({ interrupted: true });
+  srv({ turnComplete: true });
+  const a = out();
+  check('10. an answer interrupted by a note sent since the cut: its turnComplete opens the turn, as before', a.startsWith('start') && !s.closing && !events.some((e) => e.startsWith(STALE)), a);
 }
 
 console.log(fails ? `${fails} FAILED` : 'all passed');
