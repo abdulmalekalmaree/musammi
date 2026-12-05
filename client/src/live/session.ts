@@ -3407,7 +3407,9 @@ export class RecitationSession {
   }
 
   private remember(chunk: string) {
-    this.unplaced = [...this.unplaced, ...normalizeTranscript(chunk).split(' ').filter((w) => w.length >= 2)].slice(-14);
+    // (24 words: 14 dropped the first words of an ayah left unplaced while the next one came, and the tracker was fed
+    // from its fourth word: «الذين كفروا وصدوا» of 47:1 never written, 12-05 03:30, W6 §5)
+    this.unplaced = [...this.unplaced, ...normalizeTranscript(chunk).split(' ').filter((w) => w.length >= 2)].slice(-24);
   }
 
   // ── mushaf mode ────────────────────────────────────────────────────────
@@ -3750,7 +3752,9 @@ export class RecitationSession {
     this.remember(chunk);
     this.locator ??= new MushafLocator(m.quran);
     const open = new Set(this.tracker.ayat.map((x) => x.id));
-    const found = this.locator.locate(this.unplaced, (x) => open.has(x.id));
+    // (a vote too close to call is read word by word at the places it was split between: a whole ayah that opens as
+    // others do is placed once a word of its own is heard, W6 §5)
+    const found = this.locator.locate(this.unplaced, (x) => open.has(x.id)) ?? this.locator.locateRead(this.unplaced, (x) => open.has(x.id), m.diffs);
     const at = found?.ayah;
     if (!found || !at) return;
     if (!this.praying && this.slipFromAnchor(at, false)) return; // a mutashabih of where he stopped: the teacher says «أعد»
