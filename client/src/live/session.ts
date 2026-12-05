@@ -105,11 +105,13 @@ export interface SessionEvents {
   onPlayWord?: (at: WordAt | null) => void; // the word the recording is at
 }
 
-/** A generation of the model: the turn it answers (the count of activityEnd sent when it began) and whether its
- *  generationComplete has come. */
+/** A generation of the model: the turn it answers (the count of activityEnd sent when it began), whether its
+ *  generationComplete has come, whether it was cut short («interrupted»), and when its last message came. */
 interface GenOf {
   turn: number;
   ended: boolean;
+  cut?: boolean;
+  at?: number;
 }
 
 /** A printed word of the mushaf: the ayah's id and the word (0-based, tokens with letters). */
@@ -314,7 +316,15 @@ const FATH_VOICE_MS = 400; // «افتح» is half a second of voice; a breath i
 const STALE_END = 'turn end of the answer before this cut: the turn stays closed'; // (staleTurnEnd; kept with the session)
 // No answer begins this soon after a cut: in 4,249 answers of the logged live runs the first message of one came
 // 0.42 s after the activityEnd at the least; the four that came sooner (0.02-0.20 s) were the answer to the turn before.
+// (As the client sees it, so the link's round trip is in it: 20 ms where that was measured. On a slower link an old
+// message is that much later, and so is a new answer: the window grows by the round trip, measured from each
+// activityStart to the «interrupted» it brings; the smallest of the last four, so that a stall of the page, which
+// makes one look long, cannot widen it.)
 const MIN_ANSWER_MS = 300;
+const LINK_MAX_MS = 700;
+// The longest silence inside one generation, before its end, was 1.55 s in 25,345 (none over 2 s): output after more
+// than this, the generation before never ended (no generationComplete, no turnComplete), is a new generation's.
+const GEN_GAP_MS = 3000;
 const UNFOLLOWED = '(تلاوة لم أتابعها)'; // recitation followed nowhere in the mushaf: never Google's letters
 const UNWRITTEN = '(كلامٌ لم يُكتب)'; // his line on the screen when he spoke and Google wrote nothing
 const BACK_AYAT = 5; // ayat kept behind his place when a range is opened where he goes on from
@@ -626,8 +636,11 @@ export class RecitationSession {
   // activityStart before the model had answered, and Google then wrote nothing of what he read next (W6 12-05: 44 of
   // 44 such stretches in the 289 logged runs, against 10 % of the others; his 12-05 03:21 session, 20 s: «وكفى بالله
   // شهيدا» never written, a false «أعِد» at 30 s). endSeen: the generation the end message being handled belongs to.
+  // startAt: the last activityStart not yet answered by an «interrupted»; linkMs: the last four such delays.
   private turnNo = 0;
   private endAt = 0;
+  private startAt = 0;
+  private linkMs: number[] = [];
   private gen: GenOf | null = null;
   private endSeen: GenOf | null = null;
   private drops: number[] = []; // when the connection dropped lately
@@ -1857,7 +1870,7 @@ export class RecitationSession {
     if ((obj as { realtimeInput?: { activityEnd?: unknown } })?.realtimeInput?.activityEnd) {
       this.turnNo++;
       this.endAt = Date.now();
-    }
+    } else if ((obj as { realtimeInput?: { activityStart?: unknown } })?.realtimeInput?.activityStart) this.startAt = Date.now();
     const s = JSON.stringify(obj);
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(s.includes('ے') ? s.replaceAll('ے', 'ي') : s);
@@ -2875,14 +2888,28 @@ export class RecitationSession {
     return true;
   }
 
-  /** A message of the model's answer arrives: the first one of a generation (after the turnComplete of the one before;
-   *  or new output after a generationComplete whose turnComplete never came) says which turn it answers: the last one
-   *  closed. Or the one before it, when that cut is under MIN_ANSWER_MS old: no answer begins that fast, so the message
-   *  was already on its way when he was cut, or it is the «interrupted» of the answer that the reopen before this cut
-   *  cut short. (Whatever was sent since the cut, a note or his typed words, changes nothing to that.) */
+  /** A message of the model's answer arrives: the first one of a generation says which turn it answers: the last one
+   *  closed. Or the one before it, when that cut is too fresh for an answer (MIN_ANSWER_MS and the link's round trip):
+   *  the message was already on its way when he was cut, or it is the «interrupted» of the answer that the reopen
+   *  before this cut cut short. (Whatever was sent since the cut, a note or his typed words, changes nothing to that.)
+   *  A generation begins after the turnComplete of the one before; and, should that never come, with output after a
+   *  generationComplete, after an «interrupted» (one cut short says no more), or after GEN_GAP_MS of silence: an old
+   *  tag is never carried over to a later answer, which would keep the turn closed on its end. */
   private genBegins(sc: { modelTurn?: unknown; outputTranscription?: unknown; generationComplete?: boolean; turnComplete?: boolean; interrupted?: boolean }) {
-    const begins = sc.modelTurn || sc.outputTranscription || sc.generationComplete ? !this.gen || this.gen.ended : (sc.interrupted || sc.turnComplete) && !this.gen;
-    if (begins) this.gen = { turn: this.closing && Date.now() - this.endAt < MIN_ANSWER_MS ? this.turnNo - 1 : this.turnNo, ended: false };
+    const now = Date.now(), g = this.gen;
+    const output = !!(sc.modelTurn || sc.outputTranscription || sc.generationComplete);
+    if (!output && !sc.interrupted && !sc.turnComplete) return;
+    if (sc.interrupted && this.startAt) {
+      // (the first «interrupted» after an activityStart is that start's doing: the round trip)
+      if (now - this.startAt < 3000) this.linkMs = [...this.linkMs.slice(-3), now - this.startAt];
+      this.startAt = 0;
+    }
+    if (output ? !g || g.ended || g.cut || now - (g.at ?? now) > GEN_GAP_MS : !g) {
+      const fresh = MIN_ANSWER_MS + Math.min(LINK_MAX_MS, this.linkMs.length ? Math.min(...this.linkMs) : 0);
+      this.gen = { turn: this.closing && now - this.endAt < fresh ? this.turnNo - 1 : this.turnNo, ended: false };
+    }
+    this.gen!.at = now;
+    if (sc.interrupted) this.gen!.cut = true;
   }
 
   /** The end of a generation (generationComplete, turnComplete): is it the end of an answer to a turn before the last

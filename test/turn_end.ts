@@ -472,5 +472,79 @@ const STALE = 'turn end of the answer before this cut';
   check('14. the cut stretch\'s own answer, cut short by a note: its turnComplete opens the turn', b.startsWith('start') && !s.closing, { sent: b, ev: events.slice(-3) });
 }
 
+// ── after the second Opus review ──
+{
+  // 15. a slow link (the «interrupted» of each activityStart comes 300 ms after it): the old answer's end, on its way,
+  //     arrives 350 ms after the owed cut and is still not that stretch's; an answer 800 ms after a cut is its own
+  const { s, events, mic, reads, srv, heard, says, out, wait } = session();
+  for (let k = 0; k < 2; k++) {
+    reads(20);
+    heard('لكن الله يشهد بما أنزل إليك ');
+    wait(800);
+    says('<no speech>');
+    srv({ generationComplete: true });
+    wait(300);
+    srv({ interrupted: true });
+    srv({ turnComplete: true });
+  }
+  check('15. two turns on a slow link: each answer 800 ms after its cut opened the turn', !s.closing && !events.some((e) => e.startsWith(STALE)), events.slice(-3));
+  reads(20);
+  out();
+  heard('لكن الله يشهد بما أنزل إليك ');
+  s.handle({ voiceActivity: { type: 'ACTIVITY_END' } });
+  mic(loud, 8);
+  mic(quiet, 5);
+  for (let i = 0; i < 100 && s.closing; i++) advance(10); // the 1.5 s timer opens the turn
+  advance(10);
+  s.onMic(quiet.slice()); // the owed cut
+  const a = out();
+  wait(350);
+  srv({ generationComplete: true }); // the first answer's end, a round trip late
+  srv({ interrupted: true });
+  srv({ turnComplete: true });
+  const b = out();
+  check('15. the old answer\'s end 350 ms after the owed cut, on a 300 ms link: no activityStart', a.endsWith('end') && b === '' && s.closing && events.some((e) => e.startsWith(STALE)), [a, b]);
+  wait(450);
+  says('<no speech>');
+  srv({ generationComplete: true });
+  check('15. the cut stretch\'s own answer, 800 ms after its cut, opens the turn', out().startsWith('start') && !s.closing);
+}
+{
+  // 16. an «interrupted» whose turnComplete never comes: the next answer is its own generation, and opens its turn
+  const { s, mic, reads, srv, heard, says, out, wait } = session();
+  reads(20);
+  out();
+  heard('لكن الله يشهد بما أنزل إليك ');
+  advance(5000); // no answer: the timer opens the turn
+  srv({ interrupted: true }); // …and nothing after it
+  mic(loud, 10);
+  reads(0);
+  out();
+  wait(700);
+  says('<no speech>');
+  srv({ generationComplete: true });
+  const a = out();
+  check('16. after an «interrupted» left without its turnComplete, the next cut\'s answer opens the turn', a.startsWith('start') && !s.closing, a);
+}
+{
+  // 17. an answer that never ended (no generationComplete, no turnComplete): output more than 3 s later is a new
+  //     generation's, and its end opens the turn it answers
+  const { s, mic, reads, srv, heard, says, out, wait } = session();
+  reads(20);
+  out();
+  heard('لكن الله يشهد بما أنزل إليك ');
+  wait(700);
+  says('<no speech>'); // an answer begins and never ends
+  advance(5000); // the cut's timer opens the turn
+  mic(loud, 10);
+  reads(0);
+  out();
+  wait(700);
+  says('<no speech>');
+  srv({ generationComplete: true });
+  const a = out();
+  check('17. after an answer that never ended, the next cut\'s answer opens the turn', a.startsWith('start') && !s.closing, a);
+}
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);
