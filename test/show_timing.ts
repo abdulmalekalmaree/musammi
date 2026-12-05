@@ -72,6 +72,17 @@ for (const mode of [undefined, 'mushaf'] as const) {
     call({ surah: 4, ayah: 168 });
     await answer();
     check(`${where}: …he asks again: shown`, shows() === 2, { shows: shows() });
+    // the very same words in a new stretch: a new request
+    s.finishYou();
+    hear('أرني الآية ');
+    call({ surah: 4, ayah: 169 });
+    await answer();
+    check(`${where}: …«أرني الآية» again in a new stretch: shown`, shows() === 3, { shows: shows() });
+    // and that stretch, finished, lets no second through
+    s.finishYou();
+    call({ surah: 4, ayah: 170 });
+    await answer();
+    check(`${where}: …that stretch finished: no second`, shows() === 3, { shows: shows() });
   }
   {
     // reciting: refused, and the refusal leaves no «repeat» behind

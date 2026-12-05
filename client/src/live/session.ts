@@ -741,7 +741,7 @@ export class RecitationSession {
   private youMatched = 0;
   private lastRead: ReadRun | null = null; // the ayat he read last in one run
   private lastAsked = ''; // his last finished stretch: a request comes in it or in the one still open
-  private seeSpent = ''; // his words that let the last show_ayah through (they let no second one through)
+  private seeSpent = { text: '', at: 0 }; // his words that let the last show_ayah through (no second one): at = their stretch's lastAskedAt, -1 while it is open
   private lastAskedAt = 0;
   private typedAt = 0; // a request typed or tapped on the screen (say): its words are his own, no transcript's
   private redoAt: { k: number; of: Ayah[]; at: number; hits: number; m: ReturnType<PositionTracker['mark']> } | null = null; // the word the last played «أعد» sent him back to (answersRedo)
@@ -2619,6 +2619,7 @@ export class RecitationSession {
       else if (heard) this.ev.onVerdict?.('talk');
       this.lastAsked = this.you;
       this.lastAskedAt = Date.now();
+      if (this.seeSpent.at === -1) this.seeSpent.at = this.lastAskedAt; // (the stretch that let a show_ayah through, now lastAsked)
       const named = matched < heard * 0.5 ? namedPassage(this.you) : null; // (his own words, not recitation)
       if (named) {
         this.passage = { ...named, of: this.tracker.ayat, hits: this.tracker.hits.length };
@@ -3805,7 +3806,7 @@ export class RecitationSession {
   private async askedToSee(): Promise<boolean> {
     for (let i = 0; ; i++) {
       if (askedToSee(this.unspentSee())) {
-        this.seeSpent = this.you.trim() ? this.you : this.lastAsked;
+        this.seeSpent = this.you.trim() ? { text: this.you, at: -1 } : { text: this.lastAsked, at: this.lastAskedAt };
         return true;
       }
       if (i >= 24 || this.voiceSinceGen === 0) return false;
@@ -3816,8 +3817,10 @@ export class RecitationSession {
   /** His words a show_ayah may answer: the stretch still open, else the last one (12 s), less what already let one
    *  through. */
   private unspentSee(): string {
-    const said = this.you.trim() ? this.you : Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : '';
-    return this.seeSpent && said.startsWith(this.seeSpent) ? said.slice(this.seeSpent.length) : said;
+    const open = !!this.you.trim();
+    const said = open ? this.you : Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : '';
+    const spent = this.seeSpent.at === (open ? -1 : this.lastAskedAt) && said.startsWith(this.seeSpent.text);
+    return spent ? said.slice(this.seeSpent.text.length) : said;
   }
 
   private async onTools(calls: { id: string; name: string; args?: any }[]) {

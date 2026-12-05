@@ -67,6 +67,7 @@ function session(key = 'warsh', mode?: 'mushaf') {
   check('«افتح المصحف» asks no fath', faths() === 0, events.filter((e) => e.startsWith('fath')));
   hear('افتح ');
   check('«افتح» alone still does', faths() === 1, events.filter((e) => e.startsWith('fath')));
+  hear('أرني الآية '); // (show_ayah runs only on a request to see, bdd7675)
   await tool('show_ayah', { surah: 25, ayah: 17 });
   check('show_ayah on the conversation is a card', cards.length === 1 && shown.length === 0, { cards: cards.length, shown });
   let r = await tool('set_option', { name: 'screen', value: 'mushaf' });
@@ -76,6 +77,7 @@ function session(key = 'warsh', mode?: 'mushaf') {
   check('…a handover due at the next quiet moment (the connection now counts as 450 s old)', Date.now() - s.connectedAt >= 450_000, { age: Date.now() - s.connectedAt });
   hear('افتح ');
   check('on the page «افتح» asks no fath', faths() === 1, events.filter((e) => e.startsWith('fath')));
+  hear('أين هي؟ '); // (show_ayah runs only on a request to see, bdd7675)
   await tool('show_ayah', { surah: 25, ayah: 17 });
   check('show_ayah on the page turns to it', shown.length === 1 && cards.length === 1, { cards: cards.length, shown });
   r = await tool('set_option', { name: 'screen', value: 'الكلام' });
