@@ -9,7 +9,8 @@
 //   to seconds after a spoken answer); one cut short by the next activityStart ends with «interrupted», then
 //   turnComplete. The turn reopens on the first of them. The turnComplete that trails behind is not an answer to a
 //   stretch cut meanwhile (an owed cut falls on the first mic frame after the reopen, 10 ms after it): the turn stays
-//   closed for that stretch's own answer (staleTurnEnd).
+//   closed for that stretch's own answer. Every generation is known by the turn it began in (genBegins), and an end
+//   that belongs to a turn before the last cut reopens nothing (staleTurnEnd).
 // - After a tool call (open_mushaf, exam_question) the spoken answer («تفضّل») comes in a later
 //   generation, so the stretch stays closed until a generation with audio completes (or 8 s).
 // - A stretch ends at a short pause while reciting and at a longer one while talking, so talking is not
@@ -102,6 +103,13 @@ export interface SessionEvents {
   onPlace?: (at: WordAt) => void; // the next word to recite moved: the page follows
   onShow?: (ayahId: number, recording: boolean) => void; // turn to this ayah's page and show it (show_ayah, a recording)
   onPlayWord?: (at: WordAt | null) => void; // the word the recording is at
+}
+
+/** A generation of the model: the turn it answers (the count of activityEnd sent when it began) and whether its
+ *  generationComplete has come. */
+interface GenOf {
+  turn: number;
+  ended: boolean;
 }
 
 /** A printed word of the mushaf: the ayah's id and the word (0-based, tokens with letters). */
@@ -304,6 +312,9 @@ const UNHEARD_CUTS = 4; // stretches cut and sent with no word back since: the m
 const UNHEARD_VOICE_MS = 2000;
 const FATH_VOICE_MS = 400; // «افتح» is half a second of voice; a breath is under this
 const STALE_END = 'turn end of the answer before this cut: the turn stays closed'; // (staleTurnEnd; kept with the session)
+// No answer begins this soon after a cut: in 4,249 answers of the logged live runs the first message of one came
+// 0.42 s after the activityEnd at the least; the four that came sooner (0.02-0.20 s) were the answer to the turn before.
+const MIN_ANSWER_MS = 300;
 const UNFOLLOWED = '(تلاوة لم أتابعها)'; // recitation followed nowhere in the mushaf: never Google's letters
 const UNWRITTEN = '(كلامٌ لم يُكتب)'; // his line on the screen when he spoke and Google wrote nothing
 const BACK_AYAT = 5; // ayat kept behind his place when a range is opened where he goes on from
@@ -608,18 +619,17 @@ export class RecitationSession {
   private everFollowed = false; // a word of his followed in the mushaf since the session started
   private switching = false; // a handover is under way
   private answered = false; // the model finished a generation since the last cut
-  // The turnComplete that trails a generation's end. turnNo: the activityEnd sent so far (each closes a turn);
-  // tailFor: the turn the last generation ended on (generationComplete, or «interrupted») while its turnComplete is
-  // still to come. A turnComplete that arrives when a later turn has been closed is that old generation's, not the
-  // answer to the stretch just cut: reopening on it sent the activityStart before the model had answered, and Google
-  // then wrote nothing of what he read next (W6 12-05: 44 of 44 such stretches in the 289 logged runs, against 10 % of
-  // the others; his 12-05 03:21 session, 20 s: «وكفى بالله شهيدا» never written, a false «أعِد» at 30 s).
-  // tailDone: that generation's end has been handled (its generationComplete); textSinceEnd: a text went out since
-  // the last activityEnd (a note, his typed words): an answer interrupted then was interrupted by it, not by a start.
+  // Whose answer is ending. turnNo: the activityEnd sent so far (each closes a turn), endAt: when the last one went;
+  // gen: the generation in progress, from its first message to its turnComplete: the turn it answers (the last one
+  // closed when it began: genBegins) and whether its end has come (generationComplete). An end of a generation that
+  // answers a turn before the last cut is not the answer to the stretch just cut: reopening on it sent the
+  // activityStart before the model had answered, and Google then wrote nothing of what he read next (W6 12-05: 44 of
+  // 44 such stretches in the 289 logged runs, against 10 % of the others; his 12-05 03:21 session, 20 s: «وكفى بالله
+  // شهيدا» never written, a false «أعِد» at 30 s). endSeen: the generation the end message being handled belongs to.
   private turnNo = 0;
-  private tailFor: number | null = null;
-  private tailDone = false;
-  private textSinceEnd = false;
+  private endAt = 0;
+  private gen: GenOf | null = null;
+  private endSeen: GenOf | null = null;
   private drops: number[] = []; // when the connection dropped lately
   private refath = false; // a fath was asked and not yet heard when the connection dropped
   private silentAtDrop = 0;
@@ -1533,7 +1543,7 @@ export class RecitationSession {
               // Open the first stretch (or resume after a reconnect, flushing what was held).
               this.closing = true;
               this.noteTurnUntil = 0; // (a note's turn, if one was waiting, went with the old connection)
-              this.tailFor = null; // (…and so did a turnComplete still to come)
+              this.gen = null; // (…and so did the generation in progress, its turnComplete never to come)
               this.reopen();
               // after a drop (the context may lack the last moments), or a handover into a new context: where we are
               if (!first && (!handover || fresh)) this.afterReconnect(handover && fresh);
@@ -1846,8 +1856,8 @@ export class RecitationSession {
     if (text && !SILENT_NOTE.test(text)) this.noteAt = Date.now();
     if ((obj as { realtimeInput?: { activityEnd?: unknown } })?.realtimeInput?.activityEnd) {
       this.turnNo++;
-      this.textSinceEnd = false;
-    } else if (text && this.closing) this.textSinceEnd = true;
+      this.endAt = Date.now();
+    }
     const s = JSON.stringify(obj);
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(s.includes('ے') ? s.replaceAll('ے', 'ي') : s);
@@ -2865,35 +2875,39 @@ export class RecitationSession {
     return true;
   }
 
-  /** The end of a generation, as it arrives (see turnNo): is it the end of an answer older than the last cut? Then it
-   *  says nothing about the stretch just cut, and the turn stays closed until that stretch is answered (its own
-   *  generationComplete, the 1.5 s of no output, or the cut's hard timer), the mic held meanwhile as between any two
-   *  stretches. 'drop': nothing more to do with it (the answer's end was handled at its generationComplete, or it was
-   *  cut short before it said anything: no answer at all, the words heard so far are still to be answered); 'closed':
-   *  the answer's end is handled as ever (what it said, a «أعِد» and its facts), only the turn is not reopened: an answer
-   *  cut short after it began to speak, or one whose end waited for the second ear (earDecide) past his next cut
-   *  (turn: the turn it arrived in). A «أعِد» is played when it arrives, as before. */
-  private staleTurnEnd(sc: { generationComplete?: boolean; turnComplete?: boolean; interrupted?: boolean }, turn = this.turnNo): '' | 'drop' | 'closed' {
-    // (a generation cut short has no generationComplete. Interrupted while the turn is closed, no text sent since the
-    // cut: by the activityStart before that cut, nothing else sent could; so it was answering the turn before)
-    if (sc.interrupted && this.tailFor === null) {
-      this.tailFor = this.closing && !this.textSinceEnd ? this.turnNo - 1 : this.turnNo;
-      this.tailDone = false;
+  /** A message of the model's answer arrives: the first one of a generation (after the turnComplete of the one before;
+   *  or new output after a generationComplete whose turnComplete never came) says which turn it answers: the last one
+   *  closed. Or the one before it, when that cut is under MIN_ANSWER_MS old: no answer begins that fast, so the message
+   *  was already on its way when he was cut, or it is the «interrupted» of the answer that the reopen before this cut
+   *  cut short. (Whatever was sent since the cut, a note or his typed words, changes nothing to that.) */
+  private genBegins(sc: { modelTurn?: unknown; outputTranscription?: unknown; generationComplete?: boolean; turnComplete?: boolean; interrupted?: boolean }) {
+    const begins = sc.modelTurn || sc.outputTranscription || sc.generationComplete ? !this.gen || this.gen.ended : (sc.interrupted || sc.turnComplete) && !this.gen;
+    if (begins) this.gen = { turn: this.closing && Date.now() - this.endAt < MIN_ANSWER_MS ? this.turnNo - 1 : this.turnNo, ended: false };
+  }
+
+  /** The end of a generation (generationComplete, turnComplete): is it the end of an answer to a turn before the last
+   *  cut? Then it says nothing about the stretch just cut, and the turn stays closed until that stretch is answered
+   *  (its own generationComplete, the 1.5 s of no output, or the cut's hard timer), the mic held meanwhile as between
+   *  any two stretches. 'drop': nothing more to do with it (a turnComplete whose generationComplete has come, or of an
+   *  answer cut short before it said anything: no answer at all, the words heard so far are still to be answered);
+   *  'closed': the answer's end is handled as ever (what it said, a «أعِد» and its facts), only the turn is not reopened:
+   *  a generationComplete, or the turnComplete of an answer cut short after it began to speak. A «أعِد» is played when it
+   *  arrives, as before. of: the generation of an end that waited for the second ear (earDecide), as it was when the
+   *  message arrived: the generation in progress now is another one, and is left alone. */
+  private staleTurnEnd(sc: { generationComplete?: boolean; turnComplete?: boolean }, of?: GenOf): '' | 'drop' | 'closed' {
+    if (!sc.generationComplete && !sc.turnComplete) return '';
+    let g = of;
+    if (!g && this.gen) {
+      g = { ...this.gen };
+      if (sc.generationComplete) this.gen.ended = true;
+      if (sc.turnComplete) this.gen = null;
     }
-    if (sc.generationComplete) {
-      this.tailFor = sc.turnComplete ? null : turn;
-      this.tailDone = true;
-      if (turn >= this.turnNo || !this.closing) return '';
-      this.ev.onEvent(STALE_END);
-      return 'closed';
-    }
-    if (!sc.turnComplete) return '';
-    const stale = this.tailFor !== null && this.turnNo > this.tailFor && this.closing;
-    const done = this.tailDone;
-    this.tailFor = null;
-    if (!stale) return '';
-    this.ev.onEvent(STALE_END);
-    return done || !(this.voiced || this.muted || this.genHadAudio || this.pending.length || cleanSpoken(this.teacher)) ? 'drop' : 'closed';
+    this.endSeen = g ?? null;
+    if (!g || g.turn >= this.turnNo || !this.closing) return '';
+    const said = this.voiced || this.muted || this.genHadAudio || this.pending.length || cleanSpoken(this.teacher);
+    const how = sc.generationComplete || (!g.ended && said) ? 'closed' : 'drop';
+    if (how === 'drop' || !this.earWait) this.ev.onEvent(STALE_END); // (one kept for the second ear says so when it is taken up)
+    return how;
   }
 
   private reopen() {
@@ -3150,6 +3164,7 @@ export class RecitationSession {
 
     const sc = msg.serverContent;
     if (!sc) return;
+    if (!msg.endOf) this.genBegins(sc); // (not an end taken up after the second ear's wait: its generation is known)
     if (sc.inputTranscription?.text) {
       const t: string = sc.inputTranscription.text;
       // the teacher's own invitation or greeting, heard again through the mic: not his words (smallEcho)
@@ -3353,13 +3368,13 @@ export class RecitationSession {
         else this.voice(redo);
       }
     }
-    const stale = this.staleTurnEnd(sc, msg.endTurn);
+    const stale = this.staleTurnEnd(sc, msg.endOf);
     if (stale === 'drop') return;
     if (sc.generationComplete || sc.turnComplete) {
       if (this.earWait) {
         // taken up when the «أعِد» is decided (earDecide): the turn stays closed meanwhile, the mic held as between stretches
-        // (endTurn: the turn it ended in; he may cut another before it is taken up: staleTurnEnd)
-        this.earWait.ended.push({ serverContent: { generationComplete: sc.generationComplete, turnComplete: sc.turnComplete }, endTurn: this.turnNo });
+        // (endOf: the generation it ends, as it is now; he may cut another turn before it is taken up: staleTurnEnd)
+        this.earWait.ended.push({ serverContent: { generationComplete: sc.generationComplete, turnComplete: sc.turnComplete }, endOf: this.endSeen ?? { turn: this.turnNo, ended: false } });
         return;
       }
       if (!stale) this.answered = true;
