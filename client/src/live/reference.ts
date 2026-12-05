@@ -1118,7 +1118,9 @@ export class PositionTracker {
         if (best >= this.ptr && best <= this.ptr + 2) inOrder++;
         this.hits.push(best);
         this.heardFarsh(w, best);
-        if (best > this.ptr) this.jumps++;
+        // (the first word followed in a range opened with no place given is where he began, no words passed over: 1:2
+        // said first, 1:1 before the place opened, made the stretch after it «unfollowed», J1 J1, 11-22 23:10)
+        if (best > this.ptr && (this.matched > 0 || this.placeGiven)) this.jumps++;
         this.ptr = best + 1;
         this.matched++;
         // the word he had to go back to, read right: his place is his place again (the second «افتح» of 23:02 gave the
