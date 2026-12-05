@@ -23,10 +23,17 @@ const play = (seg: PauseSegmenter, script: [number, number][], from = 0) => {
   for (const [r, k] of script) for (let i = 0; i < k; i++, n++) if (seg.feed(frame(r))) cuts.push(n);
   return cuts;
 };
-const DEF = { ...NOISE };
+const DEF = { ...NOISE, on: true }; // (the rules are tested switched on; they ship off, see pauses.ts)
 const set = (o: Partial<typeof NOISE>) => Object.assign(NOISE, DEF, o);
 /** 6 s of his voice at `r` in phrases of 1 s with real pauses: his level is known after it. */
 const warm = (seg: PauseSegmenter, r: number) => play(seg, Array.from({ length: 6 }, () => [[r, 10], [0.0005, 5]] as [number, number][]).flat());
+
+// 0. As shipped the switch is off: the old segmenter.
+{
+  const seg = new PauseSegmenter();
+  warm(seg, 0.026);
+  check('shipped off: the lines are the old ones, his level is still measured', NOISE.on === false && seg.line === 0.012 && seg.gate === 0 && Math.abs(seg.ownLevel - 0.026) < 0.002, [NOISE.on, seg.line, seg.ownLevel]);
+}
 
 // 1. A quiet voice (12-05 03:21, level 0.026): «يَشْهَدُونَ» has 200 ms at 0.008 inside it. The old line (0.012) cut it in two.
 {
@@ -188,7 +195,7 @@ const warm = (seg: PauseSegmenter, r: number) => play(seg, Array.from({ length: 
   check('off: the other fields change nothing', a.join() === b.join() && a.length > 0, [a, b]);
 }
 
-set({});
+Object.assign(NOISE, DEF, { on: false });
 if (fails) {
   console.log(`${fails} FAILED`);
   process.exit(1);

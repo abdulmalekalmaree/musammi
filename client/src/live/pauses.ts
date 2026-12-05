@@ -26,8 +26,11 @@ export const TALK_PAUSES: PauseOptions = { pauseMs: 1300, maxStretchMs: 20000, d
 // - 79 of 1409 cuts closed a stretch with no speech in it at all (knocks, the phone handled, sounds and voices far
 //   from the mic): each a turn of noise for the model to answer.
 // `on: false` is the segmenter as it was (the same cuts on every recording, frame for frame).
+// OFF for now: offline it puts the cuts at his pauses (W2.md), but in 20 live runs on his four quiet clips of 12-05
+// the false «أعد» did not get fewer (other causes make them), and twice a short quiet stretch that is now cut on
+// its own was written «افتح سورة» by Google and the fath played over him. To be switched on only with more live runs.
 export const NOISE = {
-  on: true,
+  on: false,
   // His own level: a slow log-average of the loud frames from the third in a row on (a knock teaches nothing), about
   // 5 s of voice; known after `warm` such frames (1.5 s). Until then every line is the old one.
   alpha: 0.02,
@@ -137,21 +140,21 @@ export class PauseSegmenter {
     return false;
   }
 
-  /** His own level (RMS); 0 until it is known, and with NOISE off. */
+  /** His own level (RMS); 0 until it is known. Measured with NOISE off too (the session's «mic max» event names it). */
   get ownLevel(): number {
-    return NOISE.on && this.ownN >= NOISE.warm ? Math.exp(this.own) : 0;
+    return this.ownN >= NOISE.warm ? Math.exp(this.own) : 0;
   }
 
   /** The line between voice and silence: 0.012, lower for a quiet voice (NOISE.kq). */
   get line(): number {
-    const own = NOISE.kq > 0 ? this.ownLevel : 0;
+    const own = NOISE.on && NOISE.kq > 0 ? this.ownLevel : 0;
     return own ? Math.min(0.012, Math.max(NOISE.lo, own * NOISE.kq)) : 0.012;
   }
 
   /** The room's line: 2.5 × the floor, held under a share of his own level (NOISE.kf). */
   get roomLine(): number {
     const room = this.floor * 2.5;
-    const own = NOISE.kf > 0 ? this.ownLevel : 0;
+    const own = NOISE.on && NOISE.kf > 0 ? this.ownLevel : 0;
     if (!own) return room;
     let low = Infinity;
     for (const v of this.recent) if (v < low) low = v;
@@ -160,7 +163,7 @@ export class PauseSegmenter {
 
   /** A loud frame under this is not at his own level (NOISE.k); 0: his level is not known yet. */
   get gate(): number {
-    return NOISE.k > 0 ? Math.min(NOISE.cap, this.ownLevel * NOISE.k) : 0;
+    return NOISE.on && NOISE.k > 0 ? Math.min(NOISE.cap, this.ownLevel * NOISE.k) : 0;
   }
 
   /** The reciter barged in over the teacher: the voice heard while deaf counts for the stretch. */
