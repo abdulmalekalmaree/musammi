@@ -4,7 +4,7 @@ import { RecitationSession, type MushafData, type OptionName, type Options, type
 import { RIWAYAT, riwayaOf, type RiwayaKey } from './live/riwayat';
 import { recordMic } from './live/recorder';
 import { LiveEar } from './live/ear';
-import { loadRiwaya, setRiwaya, type SurahMeta } from './services/quranData';
+import { loadRiwaya, loadedQuran, setRiwaya, type SurahMeta } from './services/quranData';
 import { generateTestExam, type TestQuestion } from './services/testGenerator';
 import { earTokenWithOwnKey, listenTokenWithOwnKey, loadGeminiKey, saveGeminiKey, tokenWithOwnKey } from './services/geminiKey';
 import { KeySheet } from './KeySheet';
@@ -1072,7 +1072,7 @@ export const App: React.FC = () => {
           <p className="faint hidden-note">الكتابة مخفية في هذه الجلسة</p>
         ) : lines.length > 0 ? (
           <div className="captions" ref={captions} aria-live="polite">
-            {quranOnly ? quranFlow(lines) : captionRows(lines)}
+            {quranOnly ? quranFlow(lines, loadedQuran(riwaya)) : captionRows(lines)}
           </div>
         ) : (
           !active && (

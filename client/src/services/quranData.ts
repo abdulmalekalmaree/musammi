@@ -83,6 +83,11 @@ export function loadRiwaya(key: RiwayaKey): Promise<RiwayaData> {
   return cache.get(key)!;
 }
 
+/** The riwaya's ayat when they are loaded already (the Quran-only writing, written at each render). */
+export function loadedQuran(key: RiwayaKey): CompactAyah[] | undefined {
+  return loaded.get(key)?.quran;
+}
+
 /** Switch the riwaya used by the exam generator and lookups below. */
 export async function setRiwaya(key: RiwayaKey): Promise<RiwayaData> {
   const d = await loadRiwaya(key);

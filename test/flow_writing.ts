@@ -1,5 +1,7 @@
-// The Quran-only writing (client/src/flowItems.ts): words that are not neighbours in the mushaf are never written side
-// by side. The lines are the saved ones of 2026-11-29 18:20 (32:1) and 2026-11-30 00:22 (2:123, 2:124) on index-CHmzdCWb.
+// The Quran-only writing (client/src/flowItems.ts, owner 2026-12-05: «I don't need mistakes to be written at all»; «if
+// something is not really heard for some reason it can be considered correct; I like the smooth thing on Tarteel»):
+// no mark; the mushaf's words between two read right written as read right when the gap is a loss, a new line where
+// he moved; every word from the mushaf. The lines are saved ones (11-19 → 12-05; the session and place on each case).
 // Build: client/node_modules/.bin/esbuild test/flow_writing.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/flow.mjs
 // Run:   node /tmp/hw/flow.mjs   (from the repo root; exit 1 on a failure)
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
@@ -10,52 +12,117 @@ const check = (label: string, ok: boolean, info: unknown) => {
   console.log(`${ok ? 'OK  ' : 'FAIL'} ${label} ${JSON.stringify(info)}`);
   fails += +!ok;
 };
+const base = 'client/public/riwayat';
+const warsh: any[] = JSON.parse(readFileSync(`${base}/warsh/quran.json`, 'utf8'));
 const W = (t: string, ok: boolean, at?: number) => ({ t, ok, at });
-const text = (lines: any[]) => flowItems(lines).map((i) => ('gap' in i ? '⋯' : i.w.t)).join(' ');
+/** The screen: its lines joined by « / » (a new line), each its words. */
+const text = (lines: any[], quran: any[] | null = warsh) =>
+  flowItems(lines, quran ?? undefined).map((i) => ('brk' in i ? '/' : i.w.t)).join(' ');
+const printedWords = (x: { t: string }) => x.t.split(/\s+/).filter((w) => /[\u0621-\u064A\u0671-\u06D3]/.test(w)); // (no sajda or hizb sign, no number)
+/** The mushaf's words of ayah id from word `from` to word `to` (inclusive; its number after its last word). */
+const M = (id: number, from: number, to?: number) => {
+  const x = warsh.find((y) => y.id === id)!, ws = printedWords(x);
+  const end = to ?? ws.length - 1;
+  return [...ws.slice(from, end + 1), ...(end === ws.length - 1 ? [x.a.toLocaleString('ar-EG')] : [])].join(' ');
+};
+/** A saved line, compact: «~» before a place not followed; a number place (…999) is written as it is. */
+const L = (...xs: (number | string)[]) => ({
+  words: xs.map((x) => {
+    if (typeof x === 'string') return W(x, false); // a word with no place: «(تلاوة لم أتابعها)», talk found elsewhere
+    const at = Math.abs(x), id = Math.floor(at / 1000), k = at % 1000;
+    const t = k === 999 ? warsh.find((y) => y.id === id)!.a.toLocaleString('ar-EG') : printedWords(warsh.find((y) => y.id === id)!)[k];
+    return W(t, x > 0 || k === 999, at);
+  }),
+});
+const no = (s: string) => !s.includes('⋯');
 
-// 32:1 → «تنزيل ⋯ لا ريب فيه ⋯ العالمين ١», not «تنزيل لا ريب فيه العالمين»
+// 12-05 02:42, 12:110-111 read right (two whisper models agree): the live transcript lost «نصرنا فنجي من نشاء» (cut
+// «هنا»), «يرد بأسنا», and «حتى» at a line's head. Before: «⋯ إِذَا … جَآءَهُمْ ⋯ وَلَا ⋯ عَنِ …». Now: the ayah whole.
+const s0242 = [
+  L(1708001, 1708002, 1708003, 1708004, 1708005, 1708006, 1708007),
+  L(1708008),
+  L('(تلاوة لم أتابعها)'),
+  L(-1708009, -1708010, -1708011, -1708012, 1708013),
+  L(-1708014, -1708015, 1708016, 1708017, 1708018, 1708999),
+  L(1709000, 1709001, 1709002, 1709003, 1709004, 1709005, 1709006),
+  L(-1709007, 1709008, 1709009),
+];
+check('12-05 02:42 12:110 whole, on into 12:111, no mark', text(s0242) === `${M(1708, 0)} ${M(1709, 0, 9)}`, text(s0242));
+// the opening word or two before a line's first words read right are written; not more, not for a lone word
+check('a line from an ayah\'s 2nd word, read on: its opening word written', text([L(3478001, 3478002)]) === M(3478, 0, 2), 0);
+check('a line from an ayah\'s 4th word: from there', text([L(3478003, 3478004)]) === M(3478, 3, 4), 0);
+check('a lone 2nd word: alone', text([L(3478001)]) === M(3478, 1, 1), 0);
+// 12-05 02:43, the same: «أن|هم» split over a cut (not followed)
+const s0243 = [L(1708000, 1708001), L(1708002, 1708003, 1708004), L(-1708005, 1708006, 1708007, 1708008), L(1708009)];
+check('12-05 02:43 a word split over a cut: written', text(s0243) === M(1708, 0, 9), text(s0243));
+
+// 11-29 18:20, 32:1: «اُ۬لْكِتَٰبِ» and «مِن رَّبِّ» not followed between words read right: written, the ayah reads on
 const sajda = [
-  { words: [W('(تلاوة لم أتابعها)', false)] },
-  { words: [W('تَنزِيلُ', true, 3498001)] },
-  { words: [W('اُ۬لْكِتَٰبِ', false, 3498002), W('لَا', true, 3498003), W('رَيْبَ', true, 3498004), W('فِيهِ', true, 3498005)] },
-  { words: [W('مِن', false, 3498006), W('رَّبِّ', false, 3498007), W('اِ۬لْعَٰلَمِينَۖ', true, 3498008), W('١', true, 3498999)] },
-  { words: [W('أَمْ', true, 3499000), W('يَقُولُونَ', true, 3499001)] },
+  L('(تلاوة لم أتابعها)'),
+  L(3498001),
+  L(-3498002, 3498003, 3498004, 3498005),
+  L(-3498006, -3498007, 3498008, 3498999),
+  L(3499000, 3499001),
 ];
-check('32:1 gaps where a word was not read right', text(sajda) === '⋯ تَنزِيلُ ⋯ لَا رَيْبَ فِيهِ ⋯ اِ۬لْعَٰلَمِينَۖ ١ أَمْ يَقُولُونَ', text(sajda));
+check('11-29 32:1 the words not followed between: written', text(sajda) === `${M(3498, 1)} ${M(3499, 0, 1)}`, text(sajda));
 
-// 2:123 followed from its sixth word only, then 2:124 from its sixteenth: a gap before each
+// 11-30 00:22: 2:123 followed from its sixth word (the basmala: no place, not written), then after talk 2:124 from its
+// sixteenth: he moved (15 words never recited): a new line, no mark; «طَهِّرَا» not followed inside: written
 const baqara = [
-  { words: [W('بِسْمِ اِ۬للَّهِ', true), W('فَأَتَمَّهُنَّۖ', true, 130005), W('قَالَ', true, 130006), W('عَهْدِيَ', false, 130017), W('اَ۬لظَّٰلِمِينَۖ', true, 130018), W('١٢٣', true, 130999)] },
-  { words: [W('أَن', true, 131015), W('طَهِّرَا', false, 131016), W('بَيْتِيَ', true, 131017)] },
+  { words: [W('بِسْمِ اِ۬للَّهِ', true), ...L(130005, 130006, 130007, 130008, 130009, 130010, 130011, 130012, 130013).words] },
+  L('(تلاوة لم أتابعها)'),
+  L(131015, -131016, 131017, 131018, 131019, 131020, 131021, 131999),
 ];
-check('2:123 a gap before a word that does not open the ayah, and between far words', text(baqara) === '⋯ فَأَتَمَّهُنَّۖ قَالَ ⋯ اَ۬لظَّٰلِمِينَۖ ١٢٣ ⋯ أَن ⋯ بَيْتِيَ', text(baqara));
+check('11-30 2:123 → 2:124 from its 16th word: a new line', text(baqara) === `${M(130, 5, 13)} / ${M(131, 15)}`, text(baqara));
 
-// read wrong first, right later: no gap left; whole ayat in a row: no gap at all
-const again = [...sajda, { words: [W('اُ۬لْكِتَٰبِ', true, 3498002), W('مِن', true, 3498006), W('رَّبِّ', true, 3498007), W('الٓمِّٓ', true, 3498000)] }];
-check('a word read right later closes its gap', !text(again).includes('⋯'), text(again));
-check('nothing followed: nothing written', flowItems([{ words: [W('(تلاوة لم أتابعها)', false)] }, {}]).length === 0, 0);
+// 11-27 20:48, 31:14: he left out «وصاحبهما في الدنيا معروفا» and said it after («أعد»): the mushaf's words, never his
+const luqman = [L(...Array.from({ length: 13 }, (_, k) => 3478000 + k)), L(3478017, 3478018, 3478019, 3478020, 3478021)];
+check('11-27 31:14 a phrase left out (4 words) between runs: the mushaf\'s words', text(luqman) === M(3478, 0, 21), text(luqman));
 
-// the ayah's last word not read right (its number is written ok all the same): a gap before the number (review R1 §1)
-const fasila = [
-  { words: [W('فِيهِ', true, 3498005), W('مِن', true, 3498006), W('رَّبِّ', true, 3498007), W('اِ۬لْعَٰلَمِينَۖ', false, 3498008), W('١', true, 3498999)] },
-  { words: [W('أَمْ', true, 3499000)] },
-];
-check('32:1 the last word missed: a gap before the number', text(fasila) === '⋯ فِيهِ مِن رَّبِّ ⋯ ١ أَمْ', text(fasila));
-const half = [{ words: [W('الٓمِّٓ', true, 3498000), W('تَنزِيلُ', true, 3498001), W('اُ۬لْكِتَٰبِ', false, 3498002), W('اِ۬لْعَٰلَمِينَۖ', false, 3498008), W('١', true, 3498999)] }];
-check('32:1 its first two words only: no two-word ayah', text(half) === 'الٓمِّٓ تَنزِيلُ ⋯ ١', text(half));
-// the last word not known (a number alone in its line): a gap
-const alone = [{ words: [W('رَّبِّ', true, 3498007)] }, { words: [W('١', true, 3498999)] }];
-check('an ayah whose last word is not known: a gap before its number', text(alone) === '⋯ رَّبِّ ⋯ ١', text(alone));
-// the last word read wrong, then right in a later line: the number is its neighbour again
-const later = [...fasila, { words: [W('اِ۬لْعَٰلَمِينَۖ', true, 3498008)] }];
-check('the last word read right later closes the gap', text(later) === '⋯ فِيهِ مِن رَّبِّ اِ۬لْعَٰلَمِينَۖ ١ أَمْ', text(later));
+// lone words caught from talk or another ayah bridge nothing long: 11-21 11:37 («بما» 16:88, «من» 16:89 for 47:2),
+// 12-05 03:21 («الله» 4:165 from 4:79 «أطاع الله», then 4:165 from «أنزله»), 11-19 22:13 («خير» 27:91 for «خبير»)
+const lone = [L(1994010), L(1995007)];
+check('11-21 two lone words 9 apart: no ayah made of them', text(lone) === `${M(1994, 10, 10)} / ${M(1995, 7, 7)}`, text(lone));
+const s0321 = [L('يَشْهَدُ', 'بِمَآ'), L(657006, 657007, 657008), L(657001), L(571005, 571006, 571007, 571008, 571009, 571010, 571011, 571999)];
+check('12-05 03:21 a lone word 4 words before a run: a new line', text(s0321) === `${M(571, 5)} / ${M(657, 1, 1)} / ${M(657, 6, 8)}`, text(s0321));
+const khabir = [L(3243014, 3243015, 3243016, 3243017, 3243999), L(-3244000), L(3244004)];
+check('11-19 27:90 → a lone «خير» of 27:91: a new line', text(khabir) === `${M(3243, 14)} / ${M(3244, 4, 4)}`, text(khabir));
+
+// 11-19 21:08, 26:158 → 26:160: 26:159 (5 words) said, not followed: written between two runs
+const shuara = [L(3085006, 3085007, 3085008, 3085009, 3085999), L('(تلاوة لم أتابعها)'), L(3087000, 3087001, 3087002, 3087003, 3087999)];
+check('11-19 26:159 lost whole between two runs: written', text(shuara) === `${M(3085, 6)} ${M(3086, 0)} ${M(3087, 0)}`, text(shuara));
+// 11-27 15:50 29:10, 22 words not followed («ولئن جاء نصر من ربك …» in the transcript): too long to vouch for, a new line
+const far = [L(3478000, 3478001), L(3478025, 3478026)];
+check('a run of 22 words never followed: a new line', text(far) === `${M(3478, 0, 1)} / ${M(3478, 25, 26)}`, text(far));
+check('9 words between two runs: a new line', text([L(3478000, 3478001), L(3478011, 3478012)]) === `${M(3478, 0, 1)} / ${M(3478, 11, 12)}`, 0);
+check('8 words between two runs: written', text([L(3478000, 3478001), L(3478010, 3478011)]) === M(3478, 0, 11), 0);
+
+// read wrong first, right later: once, in place; nothing followed: nothing written; the last word not followed: written
+const again = [...sajda, L(3498000, 3498002, 3498006, 3498007)];
+check('a word read right later: once, in its place', text(again) === `${M(3498, 0)} ${M(3499, 0, 1)}`, text(again));
+check('nothing followed: nothing written', flowItems([L('(تلاوة لم أتابعها)'), {}], warsh).length === 0, 0);
+const fasila = [L(3498005, 3498006, 3498007, -3498008, 3498999), L(3499000)];
+check('32:1 its last word not followed: written, then the number', text(fasila) === `${M(3498, 5)} ${M(3499, 0, 0)}`, text(fasila));
+const half = [L(3498000, 3498001, -3498002, -3498008, 3498999)];
+check('32:1 its first two words only: no number', text(half) === M(3498, 0, 1), text(half));
+
+// Codex review C1 (2026-12-05): two pieces of one word on one place (one right, one not; both right), a place no piece
+// had: the mushaf's word, once, whole; no false line break
+const piece = [{ words: [W('مِن', true, 3498006), W('رَّ', false, 3498007), W('بِّ', true, 3498007), W('اِ۬لْعَٰلَمِينَۖ', true, 3498008), W('١', true, 3498999)] }];
+check('C1 two pieces on one place, one not followed: the word whole', text(piece) === M(3498, 6), text(piece));
+const both = [{ words: [W('مِن', true, 3498006), W('رَّ', true, 3498007), W('بِّ', true, 3498007), W('اِ۬لْعَٰلَمِينَۖ', true, 3498008)] }];
+check('C1 two pieces on one place, both right: the word whole, once', text(both) === M(3498, 6), text(both));
+const skip = [{ words: [W('لَا', true, 3498003), W('فِيهِ', true, 3498005), W('١', true, 3498999)] }];
+check('C1 a place no piece had: filled, no new line', text(skip) === M(3498, 3, 5), text(skip));
+// a word read right but not as the mushaf has it (never so today: a guard): the mushaf's word
+check('a word written from the mushaf, never as heard', text([{ words: [W('لا', true, 3498003), W('ريب', true, 3498004)] }]) === M(3498, 3, 4), 0);
+check('no «⋯» anywhere', [s0242, sajda, baqara, luqman, lone, again].every((l) => no(text(l))), 0);
+// without the mushaf (not loaded): the words read right alone, a new line between two that are not neighbours
+check('without the mushaf: words read right, new lines', text(sajda, null) === `${M(3498, 1, 1)} / ${M(3498, 3, 5)} / ${M(3498, 8)} ${M(3499, 0, 1)}`, text(sajda, null));
 
 // The places themselves (review R1 §2): a place is the ayah's printed word, and the tracker's words are normalized ones.
-// Where the two counts differ in an ayah the place is a guess, which can leave a printed word out (a «⋯» between two
-// words read in a row) or give two words one place (the second never written). No ayah of any riwaya is so today:
-// each one, written whole as the session writes it (youWords: wordAt + printedAt), is its printed words, in order,
-// each once, with no «⋯». A new quran.json that breaks it fails here.
-const printedWords = (x: { t: string }) => x.t.split(/\s+/).filter((w) => /[\u0621-\u064A\u0671-\u06D3]/.test(w)); // (no sajda or hizb sign, no number)
+// No ayah of any riwaya has the two counts differ today: each one, written whole as the session writes it (youWords:
+// wordAt + printedAt), is its printed words, in order, each once, on one line; with or without the mushaf.
 const youWords = (t: PositionTracker, from: number, to: number, ok = (_k: number) => true) => {
   const out: { t: string; ok: boolean; at?: number }[] = [];
   for (let k = from; k < to; k++) {
@@ -65,7 +132,6 @@ const youWords = (t: PositionTracker, from: number, to: number, ok = (_k: number
   }
   return out;
 };
-const base = 'client/public/riwayat';
 let riwayat = 0;
 for (const r of readdirSync(base).filter((r) => existsSync(`${base}/${r}/quran.json`))) {
   riwayat++;
@@ -73,19 +139,20 @@ for (const r of readdirSync(base).filter((r) => existsSync(`${base}/${r}/quran.j
   const t = new PositionTracker();
   t.setRange(quran);
   const n = (t as any).words.length;
-  const items = flowItems([{ words: youWords(t, 0, n) }], Infinity);
-  const gaps = items.filter((i) => 'gap' in i).map((i) => `${quran.find((x) => x.id === Math.floor(i.at / 1000))?.s}:${quran.find((x) => x.id === Math.floor(i.at / 1000))?.a}`);
-  check(`${r}: the whole mushaf written has no «⋯»`, gaps.length === 0, [gaps.length, ...new Set(gaps)].slice(0, 9));
+  const items = flowItems([{ words: youWords(t, 0, n) }], quran, Infinity);
+  const bare = flowItems([{ words: youWords(t, 0, n) }], undefined, Infinity);
+  check(`${r}: the whole mushaf without the mushaf's data: the same`, bare.length === items.length && bare.every((i, k) => 'w' in i && 'w' in items[k] && i.w.t === (items[k] as any).w.t), bare.length);
+  const gaps = items.filter((i) => 'brk' in i).map((i) => `${quran.find((x) => x.id === Math.floor(i.at / 1000))?.s}:${quran.find((x) => x.id === Math.floor(i.at / 1000))?.a}`);
+  check(`${r}: the whole mushaf written is one line`, gaps.length === 0, [gaps.length, ...new Set(gaps)].slice(0, 9));
   const got = new Map<number, string[]>();
-  for (const i of items) if (!('gap' in i) && i.at % 1000 !== 999) (got.get(Math.floor(i.at / 1000)) ?? got.set(Math.floor(i.at / 1000), []).get(Math.floor(i.at / 1000))!).push(`${i.at % 1000} ${i.w.t}`);
+  for (const i of items) if ('w' in i && i.at % 1000 !== 999) (got.get(Math.floor(i.at / 1000)) ?? got.set(Math.floor(i.at / 1000), []).get(Math.floor(i.at / 1000))!).push(`${i.at % 1000} ${i.w.t}`);
   const wrong = quran.filter((x) => (got.get(x.id) ?? []).join('|') !== printedWords(x).map((p, k) => `${k} ${p}`).join('|'));
   check(`${r}: every ayah is its printed words, each at its own place`, wrong.length === 0, [wrong.length, ...wrong.slice(0, 9).map((x) => `${x.s}:${x.a}`)]);
-  check(`${r}: as many places as words written`, items.filter((i) => !('gap' in i)).length === n + quran.length, [items.length, n, quran.length]);
+  check(`${r}: as many places as words written`, items.filter((i) => 'w' in i).length === n + quran.length, [items.length, n, quran.length]);
 }
 check('the riwayat are there', riwayat >= 8, riwayat);
 
 // the ayat whose last word a waqf mark splits when normalized («مفعول ا», «حول ا»): one word, one place, its number next
-const warsh: any[] = JSON.parse(readFileSync(`${base}/warsh/quran.json`, 'utf8'));
 for (const [s, a, lastWord, bare] of [[4, 46, 27, 'مفعولا'], [18, 103, 5, 'حولا']] as const) {
   const i = warsh.findIndex((x) => x.s === s && x.a === a);
   const [before, word] = printedWords(warsh[i]).slice(-2), num = a.toLocaleString('ar-EG');
@@ -93,12 +160,12 @@ for (const [s, a, lastWord, bare] of [[4, 46, 27, 'مفعولا'], [18, 103, 5, 
   t.setRange(warsh.slice(i, i + 2));
   const n = (t as any).words.findIndex((w: any) => w.idx === 1);
   const whole = text([{ words: youWords(t, 0, n + 2) }]);
-  check(`${s}:${a} whole, and on into the next ayah: no «⋯»`, !whole.includes('⋯') && whole.includes(` ${before} ${word} ${num} `), whole.slice(-90));
+  check(`${s}:${a} whole, and on into the next ayah: one line`, !whole.includes('/') && whole.includes(` ${before} ${word} ${num} `), whole.slice(-90));
   check(`${s}:${a} its last word's place`, t.printedAt(n - 1)!.k === lastWord && n === lastWord + 1 && (t as any).words[n - 1].w === bare, [t.printedAt(n - 1), n, (t as any).words[n - 1].w]);
-  // the word before the last not read right: one «⋯», there only; the last word not read right: «⋯» before the number
+  // the word before the last, or the last, not followed: written as read right, the number after it
   const one = text([{ words: youWords(t, 0, n + 2, (k) => k !== n - 2) }]);
-  check(`${s}:${a} the word before its last missed: one «⋯» in its place`, one.split('⋯').length === 2 && one.includes(` ⋯ ${word} ${num} `) && !one.includes(before), one.slice(-90));
+  check(`${s}:${a} the word before its last not followed: written`, one === whole, one.slice(-90));
   const fas = text([{ words: youWords(t, 0, n + 2, (k) => k !== n - 1) }]);
-  check(`${s}:${a} its last word missed: «⋯» before the number`, fas.split('⋯').length === 2 && fas.includes(` ${before} ⋯ ${num} `), fas.slice(-90));
+  check(`${s}:${a} its last word not followed: written, then the number`, fas === whole, fas.slice(-90));
 }
 process.exit(fails ? 1 : 0);
