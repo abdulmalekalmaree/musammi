@@ -226,9 +226,18 @@ export function spokenForm(printed: string): string | undefined {
 // ibdal has «ايت», «بير», «يومنون». A short word fell under every threshold on that one letter (26:9 «أَنِ اِ۪يتِ» read
 // right was never followed: 2026-11-09 22:52 on the phone and again in the 11-10 replay, where it cost a «أعد»).
 const seatFold = (w: string) => (/[ؤئ]/.test(w) ? w.replace(/ؤ/g, 'و').replace(/ئ/g, 'ي') : w);
+// The nouns the rasm writes with an open ta («بِنِعْمَتِ اِ۬للَّهِ», «رَحْمَتَ», «سُنَّتَ», «اِ۪مْرَأَتُ»…) and every transcript with «ة»
+// (normalized «ه»): the same word, said the same. 2026-11-27 20:57, 440 s: 31:30 read right, «بنعمة» written for
+// «بنعمت» was a word changed, and the real «أعد» on the next ayah sent him back to «بِنِعْمَتِ اِ۬للَّهِ» (J4 #17, P2).
+const OPEN_TA = new Set('نعمت رحمت سنت امرات شجرت لعنت معصيت كلمت بقيت قرت فطرت جنت ابنت'.split(' '));
+const openTa = (w: string) => {
+  if (!w.endsWith('ه')) return w;
+  const t = w.slice(0, -1) + 'ت'; // (with a conjunction or a preposition before it: «وبنعمت», «لسنت»)
+  return [0, 1, 2].some((n) => OPEN_TA.has(t.slice(n)) && /^[وفبل]*$/.test(t.slice(0, n))) ? t : w;
+};
 const simWord = (w: string, x: { w: string; h?: string; v?: string }) => {
-  const f = seatFold(w);
-  return Math.max(sim(w, x.w), x.h ? sim(w, x.h) : 0, x.v ? sim(w, x.v) : 0, f !== w ? sim(f, seatFold(x.w)) : 0);
+  const f = seatFold(w), o = openTa(w);
+  return Math.max(sim(w, x.w), x.h ? sim(w, x.h) : 0, x.v ? sim(w, x.v) : 0, f !== w ? sim(f, seatFold(x.w)) : 0, o !== w && o === x.w ? 1 : 0);
 };
 
 const SEATS = new Set('اءأإآئؤ'); // the hamza, its seats, the alif the transcription writes or drops («السموات»)
@@ -288,6 +297,7 @@ export const OPENINGS_VOUCH: boolean = false;
  *  spoken form; the hamza on any seat. */
 function ownSim(w: string, W: { w: string; v?: string }): number {
   const a = W.w.replace(/ءا/g, 'ا');
+  if (openTa(w) === W.w) return 1; // («بنعمة» is «بنعمت»: OPEN_TA)
   return Math.max(sim(w, a), a.includes('اا') ? sim(w, a.replace(/اا/g, 'ا')) : 0, W.v ? sim(w, W.v) : 0, sim(seatFold(w), seatFold(W.w)));
 }
 
@@ -439,6 +449,9 @@ export function readRunAfter(run: ReadRun | null, s: number, from: number, to: n
 }
 
 /** Follows the reciter through the reference range using the live input transcription. */
+/** How far behind his place (words) a stretch about to be followed ahead is first looked for: said again. */
+const NEAR_BEHIND = 24;
+
 export class PositionTracker {
   // idx → index in ayat; t: the word as printed; h: the word as Hafs reads it, where this riwaya differs (farsh); r: a
   // farsh the transcript keeps (robustFarsh)
@@ -485,6 +498,9 @@ export class PositionTracker {
   private placing = 0; // words of the stretch being placed that are on the trail already (its earlier pieces)
   private better = -1; // …and how many of them the pieces followed in order: placed where it was only if that reads better
   private placed = false; // placeStretch found the stretch a place
+  /** placeStretch followed the stretch just behind him, where it reads better than at the place ahead it would have
+   *  jumped to: said again, no move past text (feed counts its words as read there, not as a jump). */
+  private reread: { hit: number; exact: number } | null = null;
   /** A stretch's last word that is only the head of the mushaf's word there: the app's own cut fell inside the word
    *  (a stretch is cut at a dip of 200 ms, which a soft consonant makes), and the transcript writes what it got of it.
    *  2026-11-19 21:08, 183 s: «إني أخاف عليكم | عذاب يوم عظيم» read in one breath, cut after «عليكـ»; both hearings
@@ -752,6 +768,25 @@ export class PositionTracker {
         return;
       }
     }
+    if (enough(best)) {
+      // Before a jump ahead: the same words just behind him, where they read better, or as well and nearer. He said
+      // again what he had just read. 2026-11-26 23:55, 324 s: «وما يجحد بآياتنا إلا الكافرون», 29:47's ending, said
+      // again from the opening of 29:48, was taken as 29:49's «…إلا الظالمون» (4 of 5 words, the look ahead from ptr+3
+      // never saw the exact words five behind): «skip 29:47→29:49» and a false «أعد». 11-22 23:33, 51 s: after the
+      // «أعد» on «وما أنت…» he read «فأت بآية إن كنت | ما أنت إلا بشر مثلنا», 26:154 right, and its head went to the
+      // twin 26:186 «وما أنت…» again (J1 #7).
+      let near = none;
+      for (let k = this.ptr - 4; k >= Math.max(0, this.ptr - NEAR_BEHIND); k--) {
+        const f = fits(k);
+        if (f.hit > near.hit && f.end <= this.ptr + 1) near = f; // nearest first
+      }
+      if (near.hit > best.hit || (near.hit === best.hit && near.hit > 0 && this.ptr - near.end < best.start - this.ptr)) {
+        this.ptr = near.end;
+        took(near);
+        this.reread = { hit: near.hit, exact: near.at.filter((k, i) => this.exactly(near.said[i], k)).length };
+        return;
+      }
+    }
     if (!enough(best)) {
       // Further back (a deliberate return, or a repetition that starts more than feed's 8 words behind): follow
       // only a place the words cannot also be read at elsewhere (a refrain, a repeated phrase), here and ahead
@@ -765,6 +800,13 @@ export class PositionTracker {
       // under the 70 %: not followed back, and the «أعِد» and the fath he then asked for were two ayat further on)
       if (!(enough(back) || this.headRun(back) >= 4) || back.hit <= best.hit) return;
       if (behind.some((f) => f.hit >= back.hit && Math.abs(f.start - back.start) > 8)) return;
+      // …nor, far behind (more than two ayat), a phrase of that place inside other words: neither the stretch's first
+      // word nor its last is followed there, and it does not open the ayah. 2026-11-26 23:30, 1079 s: after 29:36 he
+      // slipped into Hud's «بقية الله خير لكم إن كنتم مؤمنين» (11:85); «الله … خير لكم إن كنتم» was followed back to
+      // 29:15 «اعبدوا الله واتقوه ذلكم خير لكم إن كنتم تعلمون», 21 ayat behind: the «أعد» named 29:15, and his right
+      // «ولا تعثوا في الأرض» was then «skip 29:15→29:36», a false «أعد» (J3 #17, #18; the same at 23:55, 55 s → 29:31)
+      const far = this.words[Math.max(0, Math.min(this.ptr, this.words.length) - 1)].idx - this.words[back.start].idx > 2;
+      if (far && back.per[0] < 0 && back.per[ws.length - 1] < 0 && this.headRun(back) < 4) return;
       for (let k = Math.max(0, this.ptr - 8); k < this.ptr + 8 && k < this.words.length; k++) if (fits(k).hit >= back.hit) return;
       const was = this.ptr, slip = this.slipFrom;
       this.ptr = back.end;
@@ -962,7 +1004,21 @@ export class PositionTracker {
     if (!this.tail.length) this.tailAt = this.ptr;
     this.placed = false;
     this.placing = 0;
+    this.reread = null;
     this.placeStretch(ws);
+    if (this.reread) {
+      // said again just behind him: read there, word for word (no jump)
+      const r: { hit: number; exact: number } = this.reread;
+      this.reread = null;
+      this.seen += ws.length;
+      this.matched += r.hit;
+      this.exact += r.exact;
+      this.reached = Math.max(this.reached, this.ptr);
+      this.onTrack = true;
+      this.wentOn();
+      this.tail = [];
+      return true;
+    }
     if (this.ptr !== before) {
       this.jumps++;
       this.reached = Math.max(this.reached, this.ptr);
@@ -992,10 +1048,38 @@ export class PositionTracker {
       words++;
       let best = -1, bestScore = 0.72;
       // search a little backwards (repetition after «أعد») and forwards (skips, mis-hearings)
-      const from = Math.max(0, this.ptr - 8), to = Math.min(this.words.length, this.ptr + 14);
-      for (let k = from; k < to; k++) {
-        const sc = simWord(w, this.words[k]) - Math.abs(k - this.ptr) * 0.004;
-        if (sc > bestScore) { bestScore = sc; best = k; }
+      const from = Math.max(0, this.ptr - 8);
+      let to = Math.min(this.words.length, this.ptr + 14);
+      const pick = (from: number) => {
+        best = -1;
+        bestScore = 0.72;
+        for (let k = from; k < to; k++) {
+          const sc = simWord(w, this.words[k]) - Math.abs(k - this.ptr) * 0.004;
+          if (sc > bestScore) { bestScore = sc; best = k; }
+        }
+      };
+      pick(from);
+      // A word alone does not take him back: followed behind his place (two words or more) only when the word after it
+      // in the piece reads on from there, or, a piece of one word, it is the word he must go back to or an ayah's first
+      // word. (A piece's last word after others stays as it was: «…رب نجني وأهلي من», cut inside «مما», whose «من» is
+      // followed at «من القالين» five words back, and the «أعد» on it muted as a breath: F's run f2-najjayna.) 2026-11-26
+      // 23:30, 1079 s: of Hud's «بقية الله خير لكم إن كنتم مؤمنين», said after «…ولا تعثوا في الأرض», «الله» was followed
+      // eight words back at «اعبدوا الله», so the «أعد» named «وارجوا اليوم الآخر»; then «اليوم», a word of the
+      // transcript's for other sounds, took him back again, and his right «ولا تعثوا في الأرض» had passed «الآخر» over.
+      if (best >= 0 && best < this.ptr - 1 && !this.placed) {
+        const next = ws[i + 1], b = best;
+        const reads = next !== undefined ? [b + 1, b + 2].some((k) => k < this.words.length && simWord(next, this.words[k]) >= 0.72)
+          : ws.length > 1 || b === this.slipFrom || b === 0 || this.words[b - 1].idx !== this.words[b].idx;
+        if (!reads) pick(Math.max(from, this.ptr - 1));
+      }
+      // …nor ahead past a whole ayah: «لكم» of the same phrase would have gone from 29:36's last word into 29:38, over
+      // 29:37. Unless the word after it reads on from there.
+      if (best > this.ptr + 3 && !this.placed && this.words[best].idx > this.words[Math.min(this.ptr, this.words.length - 1)].idx + 1) {
+        const next = ws[i + 1], b = best;
+        if (next === undefined || ![b + 1, b + 2].some((k) => k < this.words.length && simWord(next, this.words[k]) >= 0.72)) {
+          to = Math.min(this.words.length, this.ptr + 4);
+          pick(Math.max(from, this.ptr - 1));
+        }
       }
       // the last word so far, only the head of the mushaf's word at its place (the due word, when it reached none):
       // the cut fell inside it (shortAt)
@@ -1059,6 +1143,11 @@ export class PositionTracker {
       return true;
     }
     if (n < 4) return false;
+    if (this.softOpening(this.tail)) {
+      this.onTrack = true;
+      this.tail = [];
+      return true;
+    }
     let inOrder = 0, p = -1;
     for (const k of this.trail.slice(-n)) {
       if (k >= 0 && (p < 0 || (k > p && k <= p + 3))) inOrder++;
@@ -1070,6 +1159,7 @@ export class PositionTracker {
     this.placed = false;
     this.placing = n;
     this.better = inOrder;
+    this.reread = null;
     this.placeStretch(this.tail);
     this.placing = 0;
     this.better = -1;
@@ -1078,11 +1168,44 @@ export class PositionTracker {
       return false;
     }
     this.placed = false;
-    this.jumps++;
+    if (!this.reread) this.jumps++; // (said again just behind him: no move past text)
+    this.reread = null;
     this.reached = Math.max(this.reached, this.ptr);
     this.onTrack = true;
     this.wentOn();
     this.tail = [];
+    return true;
+  }
+
+  /** His place is not known yet (a range opened, nothing given, under six words followed) and the stretch so far, four
+   *  words or more, was followed only in part where the range opens: it is the opening of one ayah further on, word
+   *  for word, as a transcript writes it (every word near the mushaf's, half of them its own), and of that ayah alone.
+   *  He began there. 2026-11-23 01:22, 6 s: the page opened at 26:160 «كذبت قوم لوط المرسلين», he began at 26:176
+   *  «كذب أصحاب ليكة المرسلين», written «كذبت أصحاب ليلة المرسلين»: followed at 26:160 with two words wrong, the «أعد»
+   *  sent him back to 26:160, and the next stretches were judged against Lut's ayat (J1 #9, #10). */
+  private softOpening(ws: string[]): boolean {
+    if (this.placeGiven || this.matched >= 6 || this.strict || ws.length < 4) return false;
+    const W = this.words, n = ws.length;
+    if (this.trail.length < n || this.trail.slice(-n).every((k) => k >= 0)) return false;
+    const reads = (k: number) => k + n <= W.length && ws.every((w, i) => simWord(w, W[k + i]) >= 0.7) && ws.filter((w, i) => this.exactly(w, k + i)).length >= n / 2;
+    let found = -1;
+    for (let k = 0; k < W.length; k++) {
+      if ((k > 0 && W[k - 1].idx === W[k].idx) || !reads(k)) continue; // an ayah's first word
+      if (found >= 0) return false; // two ayat open so
+      found = k;
+    }
+    if (found < 0 || W[found].idx <= W[Math.min(this.tailAt, W.length - 1)].idx) return false;
+    this.hits.length = Math.max(0, this.hits.length - this.trail.slice(-n).filter((k) => k >= 0).length);
+    this.matched -= this.trail.slice(-n).filter((k) => k >= 0).length;
+    this.trim(this.trail.length - n);
+    ws.forEach((w, i) => {
+      this.hits.push(found + i);
+      this.walked(w, found + i);
+    });
+    this.matched += n;
+    this.ptr = this.reached = found + n;
+    this.slipFrom = -1;
+    this.skipped = null;
     return true;
   }
 

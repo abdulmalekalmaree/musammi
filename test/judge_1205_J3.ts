@@ -71,7 +71,11 @@ function live(open: [number, number], at: [number, number, number], opts: { scre
     const cuts = events.filter((e) => e.startsWith('cut lvl')).length;
     voice(2000);
     quiet(200);
-    if (events.filter((e) => e.startsWith('cut lvl')).length !== cuts + 1) throw new Error('no cut after 200 ms of quiet');
+    // (FX3: a stretch after one that was followed nowhere is cut at the talk pause, not at 200 ms (session.ts: `reciting`
+    // goes false on words not followed). J3-9's slip into Hud is no longer followed back to 29:15, so the stretches
+    // after it are cut later: the quiet goes on until the cut comes)
+    for (let i = 0; i < 30 && events.filter((e) => e.startsWith('cut lvl')).length === cuts; i++) quiet(100);
+    if (events.filter((e) => e.startsWith('cut lvl')).length !== cuts + 1) throw new Error('no cut after 3.2 s of quiet');
     if (pause !== null) {
       quiet(pause);
       voice(400); // his voice goes on: the next stretch has begun
