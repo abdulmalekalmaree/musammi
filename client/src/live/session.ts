@@ -419,6 +419,8 @@ const VOUCHED = /^(breath|followed|short|corrected|same breath|repeat|second ear
 // read at every cut, whatever follows it (F's rule of 11-21).
 const HEAD_DIP_MS = 500;
 const AFTER_CLIP_MS = 4000; // after the recorded fath the model may still whisper it: not played
+// a play or screen switch refused as a command the transcription made up (madeUp, playMidRecitation)
+const MADE_UP_ANSWER = 'لم يُنفَّذ: ما كُتب من طلبه كلمة أو كلمتان، والسمع الثاني لم يسمع طلباً بل تلاوةً أو كلاماً آخر، فالأرجح أن التفريغ أخطأ. لا تقل شيئاً وتابع الاستماع؛ وإن أعاد الطلب فنفّذه.';
 const RECITING_MS = 3000; // his words followed this lately: a bare «اقرأ» then is no request on its own (playMidRecitation)
 const PLAY_ASK_MS = 60000; // a request to hear, answered after the teacher asked back (which surah, which ayah)
 const ASKED_MS = 12000; // a tool's answer or an app note may be answered a generation later: a remark this soon after one is not «on nothing»
@@ -834,6 +836,7 @@ export class RecitationSession {
   private otherTongueCut: unknown = null; // …and the stretch it answered: the call again after a new one is «asked again»
   private nudged = ''; // the last unanswered request the model was reminded of (once)
   private nudgedAt = 0; // …and when (a play_recitation it brings answers his request)
+  private playThin = false; // the last play_recitation refused was a request verb alone while he recited (playMidRecitation)
   private playAskAt = 0; // a finished stretch of his asked to hear a recitation, not yet answered by one (askedToPlay)
   private shownPage = 0; // the mushaf page he turned to last (mushaf mode): «من أول الصفحة»
   // …and when he turned to it with his place kept (openAt): reading on from that page is a move, not ayat left out
@@ -4378,8 +4381,8 @@ export class RecitationSession {
    *  «زيد»: thinPlayRequest): his words followed in the mushaf less than RECITING_MS before, or he recited again after
    *  that stretch ended. A transcription makes such a word up from his recitation (e-kou-067-wrongw, W17's live run
    *  c.1 at 26 s: «طباقا» written «اقرأ», play_recitation(last_read), 42 s of the recorded mushaf over him). It plays
-   *  only when, within a moment, his words grow into a fuller request («اقرأ لي», «اقرأ الآية», «شغّل سورة…») or the
-   *  second ear heard a request in the same stretch. After a pause (he stopped reciting > ~2 s before) it plays as
+   *  only when his words are, or grow into while the second ear's reading is not in yet (up to 0.8 s), a fuller request
+   *  («اقرأ لي», «اقرأ الآية», «شغّل سورة…»), or the second ear heard a request in its last stretch. After a pause (he stopped reciting > ~2 s before) it plays as
    *  before. Returns true when the call is not to be run. */
   private async playMidRecitation(said: string): Promise<boolean> {
     const after = said !== this.you && said === this.lastAsked && this.tracker.matched > this.youMatched; // recited since
@@ -4388,10 +4391,11 @@ export class RecitationSession {
       if (askedToPlay(this.you) && !thinPlayRequest(this.you)) return false;
       const ear = this.cuts.at(-1)?.ear?.heard;
       if (ear && askedToPlay(ear.text)) return false;
-      if (ear !== undefined && i >= 4) break; // (the ear is in, and his words had a moment to grow)
+      if (ear !== undefined) break; // (the ear is in: refused at once, as madeUp does; a later wait cost a cut in mine-a3 naml)
       await new Promise((r) => setTimeout(r, 50));
     }
     const heard = this.cuts.at(-1)?.ear?.heard?.text ?? '';
+    this.playThin = true;
     this.ev.onEvent(`play_recitation on «${said.trim().slice(-30)}» while he recites${heard ? ` (the second ear: «${heard.slice(-50)}»)` : ''}: not run`);
     return true;
   }
@@ -4601,12 +4605,12 @@ export class RecitationSession {
           // every one cutting the recording before it.
           this.ev.onEvent('tool play_recitation while a recording plays: not run');
           response = { result: 'لم يُنفَّذ: التلاوة ما زالت تُتلى، ولا يصلك من القارئ شيء حتى تنتهي. اسكت، ولا تستدعِ play_recitation مرة أخرى حتى يطلب بعد انتهائها.' };
-        } else if (c.name === 'play_recitation' && !(await this.askedToPlay())) {
-          this.ev.onEvent(`play_recitation not asked for: not run («${this.playWords().slice(-60)}»)`);
+        } else if (c.name === 'play_recitation' && !(this.playThin = false) && !(await this.askedToPlay())) {
+          if (!this.playThin) this.ev.onEvent(`play_recitation not asked for: not run («${this.playWords().slice(-60)}»)`);
           this.lastCall = { key: '', at: 0 }; // (not run: the same call when he then asks is no repeat «on nothing»)
-          response = { result: 'لم يُنفَّذ: لم يطلب القارئ سماع شيء، بل هو يتلو أو يتكلّم. لا تشغّل التلاوة إلا إذا طلبها بكلامه («اقرأ»، «شغّل»، «أسمعني»، «حفّظني»...)، ولا تقل شيئاً وتابع الاستماع.' };
+          response = this.playThin ? { result: MADE_UP_ANSWER } : { result: 'لم يُنفَّذ: لم يطلب القارئ سماع شيء، بل هو يتلو أو يتكلّم. لا تشغّل التلاوة إلا إذا طلبها بكلامه («اقرأ»، «شغّل»، «أسمعني»، «حفّظني»...)، ولا تقل شيئاً وتابع الاستماع.' };
         } else if ((c.name === 'play_recitation' || (c.name === 'set_option' && String(args.name) === 'screen')) && (await this.madeUp(c.name))) {
-          response = { result: 'لم يُنفَّذ: ما كُتب من طلبه كلمة أو كلمتان، والسمع الثاني لم يسمع طلباً بل تلاوةً أو كلاماً آخر، فالأرجح أن التفريغ أخطأ. لا تقل شيئاً وتابع الاستماع؛ وإن أعاد الطلب فنفّذه.' };
+          response = { result: MADE_UP_ANSWER };
         } else if (c.name === 'play_recitation') {
           const run = args.last_read === true || String(args.last_read) === 'true' ? this.lastRead : null;
           // the call can come before the words of his request (requests test 11-09: «اقرأ لي من أول الصفحة» played one

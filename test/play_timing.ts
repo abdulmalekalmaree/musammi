@@ -100,6 +100,7 @@ const later = (ms: number) => new Promise((r) => setTimeout(r, ms));
 }
 // W19: while he recites, a stretch of a request verb alone («اقرأ») is no request on its own (e-kou-067-wrongw, W17's
 // live run c.1 at 26 s: «طباقا» written «اقرأ», play_recitation(last_read), 42 s of the recorded mushaf over him)
+const NOT_RUN = 'لم يُنفَّذ'; // (refused either way: not asked, or a command the transcription made up)
 function reciting67(ear: string) {
   const x = session();
   const t = new PositionTracker();
@@ -119,7 +120,7 @@ function reciting67(ear: string) {
   hear('اقرأ');
   call({ last_read: true });
   const r = await answer();
-  check('067: «اقرأ» 1 s after his recitation, the second ear heard «طباقا»: not run', r.includes(REFUSED) && events.some((e) => e.includes('while he recites')), r.slice(0, 80));
+  check('067: «اقرأ» 1 s after his recitation, the second ear heard «طباقا»: not run', r.includes(NOT_RUN) && events.some((e) => e.includes('while he recites')), r.slice(0, 80));
   check('067: …and that stretch is no open request after it', (s.finishYou(), Date.now() - s.playAskAt > 60000), s.playAskAt);
 }
 {
@@ -127,16 +128,17 @@ function reciting67(ear: string) {
   hear('اقرأ لي ');
   call({ last_read: true });
   const r = await answer();
-  check('«اقرأ لي» right after his recitation: run', !r.includes(REFUSED), r.slice(0, 80));
+  check('«اقرأ لي» right after his recitation: run', !r.includes(NOT_RUN), r.slice(0, 80));
 }
 {
-  const { hear, call, answer } = reciting67('الذي خلق سبع سماوات طباقا');
+  const { s, hear, call, answer } = reciting67('الذي خلق سبع سماوات طباقا');
+  s.cuts.at(-1).ear = {}; // (the second ear's reading of the stretch not in yet)
   hear('اقرأ ');
   call({ surah: 67, from_ayah: 3 });
   await later(100);
   hear('الآية الثالثة ');
   const r = await answer();
-  check('«اقرأ» then «الآية الثالثة» 100 ms after the call, while reciting: run', !r.includes(REFUSED), r.slice(0, 80));
+  check('«اقرأ» then «الآية الثالثة» 100 ms after the call, while reciting: run', !r.includes(NOT_RUN), r.slice(0, 80));
 }
 {
   const { s, hear, call, answer } = reciting67('الذي خلق سبع سماوات طباقا');
@@ -144,14 +146,14 @@ function reciting67(ear: string) {
   hear('اقرأ');
   call({ last_read: true });
   const r = await answer();
-  check('«اقرأ» after a pause of 4 s: run', !r.includes(REFUSED), r.slice(0, 80));
+  check('«اقرأ» after a pause of 4 s: run', !r.includes(NOT_RUN), r.slice(0, 80));
 }
 {
   const { hear, call, answer } = reciting67('اقرأ');
   hear('اقرأ');
   call({ last_read: true });
   const r = await answer();
-  check('«اقرأ» right after his recitation, the second ear heard «اقرأ» too: run', !r.includes(REFUSED), r.slice(0, 80));
+  check('«اقرأ» right after his recitation, the second ear heard «اقرأ» too: run', !r.includes(NOT_RUN), r.slice(0, 80));
 }
 {
   const { s, hear, call, answer } = reciting67('اقرأ');
@@ -162,7 +164,7 @@ function reciting67(ear: string) {
   s.lastRecitedAt = Date.now();
   call({ last_read: true });
   const r = await answer();
-  check('«زيد» between two stretches of his recitation: not run', r.includes(REFUSED), r.slice(0, 80));
+  check('«زيد» between two stretches of his recitation: not run', r.includes(NOT_RUN), r.slice(0, 80));
 }
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);
