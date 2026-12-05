@@ -21,7 +21,7 @@
 //   2026-11-10, N4). A mode or riwaya switch therefore hands over into a new context, told where we are (contextNote).
 
 import { DEFAULT_PAUSES, PauseSegmenter } from './pauses';
-import { joinLetters, readRunAfter, type ReadRun, type FarshHeard, formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, sim, skeletonAr, skeletonLatin, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
+import { isNumberWord, joinLetters, readRunAfter, type ReadRun, type FarshHeard, formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, sim, skeletonAr, skeletonLatin, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
 import { normalizeTranscript } from '../utils/arabic';
 import { libraryNote, riwayaBrief } from './prompt';
 import { translationTool, foreignReply, readingTranslation, readingSpoke, readingGenerationEnd, endReading } from '../translations/tool'; // the translation tool (client/src/translations/)
@@ -276,6 +276,9 @@ const FATH_VOICE_MS = 400; // «افتح» is half a second of voice; a breath i
 const UNFOLLOWED = '(تلاوة لم أتابعها)'; // recitation followed nowhere in the mushaf: never Google's letters
 const UNWRITTEN = '(كلامٌ لم يُكتب)'; // his line on the screen when he spoke and Google wrote nothing
 const BACK_AYAT = 5; // ayat kept behind his place when a range is opened where he goes on from
+const SLIP_REFUSED_MS = 60000; // a place refused as his slip stays refused this long, unless his own words ask for it
+// His words name a place or ask for a move (what backs the model's `announced`: announceBacked)
+const PLACE_ASKED = /(^| )(سوره|السوره|ايه|الايه|صفحه|الصفحه|جزء|الجزء|حزب|الحزب|انتقل|ننتقل|انتقال|اذهب|افتح|نرجع|رقم)( |$)/;
 const REDO_HOLD_MS = 20000; // after «أعد» he repeats from his place: an unannounced open_mushaf elsewhere is the slip itself
 // His place holds against a place found elsewhere that reads like it (twinSlip) once this many of his words were
 // followed there (a lesson's step sets 6); and he has read on at that other place, so that it is a move after all, when
@@ -713,6 +716,7 @@ export class RecitationSession {
   private lastAsked = ''; // his last finished stretch: a request comes in it or in the one still open
   private lastAskedAt = 0;
   private typedAt = 0; // a request typed or tapped on the screen (say): its words are his own, no transcript's
+  private slipRefused: { s: number; from: number; at: number } | null = null; // the surah an open_mushaf was last refused as his slip into, and the surah he was in
   private openAsked: { s: number; at: number } | null = null; // on the page: the surah the teacher was told to ask about before opening it
   private madeUpCall: { tool: string; at: number } | null = null; // on the page: the last tool call not run as a request nobody made
   private foreign: { text: string; at: number } | null = null; // the last words written with no Arabic letter in them
@@ -925,6 +929,22 @@ export class RecitationSession {
     this.twin = { to: target, of: t.ayat, cut: this.cutCount, seen: t.seen, matched: t.matched };
     return how === 'instead' ? `the twin of ${due.s}:${due.a}, his place` : how === 'before' ? `the ayah before the twin of ${due.s}:${due.a}, his place`
       : `what follows the twin of ${done?.s}:${done?.a}, which he finished`;
+  }
+
+  /** open_mushaf with announced=true: is the announcement his? `announced` is the model's own word for «he asked for
+   *  this place», and each refusal of a slip tells it to «call again with announced=true if he says so»: on 11-26 23:30
+   *  it did so 8 s after the refusal, on more of the same slip («بقية الله خير لكم إن كنتم مؤمنين وما أنا عليكم بحفيظ»,
+   *  Hud's words read in al-ʿAnkabut 36), and the flag alone passed every slip guard. Backed: a request typed or tapped,
+   *  his answer to «أتريد الانتقال إلى سورة …؟», or words of his last stretches that name the surah opened, or (no
+   *  other surah named) an ayah, a page, a number, a request. Not backed, the call is treated as unannounced. */
+  private announceBacked(target: Ayah): boolean {
+    if (Date.now() - this.typedAt < ASKED_MS) return true;
+    if (this.openAsked?.s === target.s && Date.now() - this.openAsked.at < OPEN_ASK_MS) return true;
+    const said = plain(`${Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : ''} ${this.you}`).trim();
+    if (!said) return this.talkedLast && Date.now() - this.lastAskedAt < ASKED_MS;
+    const named = this.surahNamed(normalizeTranscript(said));
+    if (named !== undefined) return named === target.s;
+    return PLACE_ASKED.test(said) || REQUEST.test(said) || /\d/.test(said) || said.split(' ').some((w) => isNumberWord(normalizeTranscript(w)));
   }
 
   /** What the model's tool call answers was said, not recited: a word of talk in it and hardly a word read at his place
@@ -2600,7 +2620,12 @@ export class RecitationSession {
         const chunkHits = () => Math.max(0, this.tracker.hits.length - before.hits);
         // talk or a request that matched a word or two of the mushaf here and there: taken back, not his place
         const talkBack = (isTalk(plain(t)) && chunkHits() < chunkWords * 0.6) || FATH_ONLY.test(plain(t).trim()) || (REPEAT_ME.test(plain(t).trim()) && this.dueWord !== 'اعد');
-        if (talkBack && chunkHits() > 0) {
+        // ...and, before any word of his was followed, one word matched at the end of a stretch of four or more that
+        // followed nowhere: no recitation begun (11-24 20:00, 23-28 s, Ṣād's page open: «كن مستعدا للسورة جيدا كلها حتى
+        // لا تخطئ في شيء», its «في» followed as 38:1's «فِے»; «a word of his was followed» then held for the whole
+        // session, and the «أعِد» on his first sounds, which «nothing followed yet» mutes, was played at 95 s)
+        const stray = !this.everFollowed && !talkBack && !open && before.matched === 0 && chunkHits() === 1 && this.tracker.hits.length - this.youHits === 1 && this.heardOf(this.you + t) >= 4;
+        if ((talkBack || stray) && chunkHits() > 0) {
           this.tracker.restore(before);
           moved = false;
         }
@@ -3611,6 +3636,8 @@ export class RecitationSession {
           const range = rangeFrom(m.quran, at.s, at.a);
           const anchor = this.anchor;
           const announced = args.announced === true || String(args.announced) === 'true';
+          // (`announced` is the model's word for it: the slip guards below go by his own words: announceBacked)
+          const backed = announced && (!range.length || this.announceBacked(range[0]));
           const cur = this.tracker.current();
           const redoWord = this.lastSaid.word;
           const sinceRedo = Date.now() - this.lastSaid.at;
@@ -3625,7 +3652,17 @@ export class RecitationSession {
           } else if (range.length && (await this.otherTongue(range[0]))) {
             this.lastCall = { key: '', at: 0 }; // (not run: the same call after he asks again is no repeat «on nothing», his words in that language count as none)
             response = { result: 'لم يُفتح: ما سُمع قبل استدعائك كلامٌ بلغة أخرى لا يسمّي سورة ولا آية ولا صفحة، فالأرجح أنه حديثه مع مَن في المجلس لا طلبٌ منك. موضعه كما هو، ولا تقل شيئاً. وإن طلب موضعاً فعلاً فاستدعِ open_mushaf مرة أخرى.' };
-          } else if (range.length && !announced && cur && redoWord && sinceRedo < REDO_HOLD_MS && Math.abs(range[0].id - cur.id) > 3) {
+          } else if (range.length && !backed && cur && this.slipRefused && this.slipRefused.s === range[0].s && this.slipRefused.from === cur.s && cur.s !== range[0].s && Date.now() - this.slipRefused.at < SLIP_REFUSED_MS) {
+            // The place just refused as his slip, asked for again (with announced=true, as the refusal itself offers) and
+            // he has named no surah, no ayah, no page since: the slip still (11-26 23:30, 1118 s: Hud 11:86 opened so 25 s
+            // after the «أعِد» on «بقية الله خير لكم», the place saved, the next session judged 29:36 against Hud 83).
+            const name = m.surahs.find((x) => x.no === cur.s)?.name_ar ?? '';
+            const other = m.surahs.find((x) => x.no === range[0].s)?.name_ar ?? '';
+            this.slipRefused.at = Date.now();
+            this.ev.onEvent(`slip ${range[0].s}:${range[0].a} again${announced ? ' (announced, but he named no place)' : ''}: not opened`);
+            response = { result: `لم يُفتح: لم يُسمع منه طلبٌ يسمّي سورة ${other} ولا آية ولا صفحة، وما قرأه منها زلة إلى المتشابه وهو في سورة ${name}، الآية ${cur.a}. موضعه كما هو: احكم بنص سورة ${name} الذي معك ولا تقل شيئاً. لا تستدعِ open_mushaf لسورة ${other} إلا إذا سمّاها هو بلفظه.` };
+          } else if (range.length && !backed && cur && redoWord && sinceRedo < REDO_HOLD_MS && Math.abs(range[0].id - cur.id) > 3) {
+            this.slipRefused = { s: range[0].s, from: cur.s, at: Date.now() };
             // He repeats after «أعد»: the place the model now hears is the slip itself (2026-11-02 19:52: six open_mushaf
             // to 16:79 after a right «أعد» at 24:40, then a fath from 16:79 and the next sessions resumed there).
             const name = m.surahs.find((x) => x.no === cur.s)?.name_ar ?? '';
@@ -3634,14 +3671,16 @@ export class RecitationSession {
             response = {
               result: `لم يُفتح: قيل له «${WORDS[redoWord].text}» قبل ${Math.round(sinceRedo / 1000)} ثوانٍ وهو يعيد من موضعه في سورة ${name}، الآية ${cur.a}؛ وما سمعتَه يشبه سورة ${other}، الآية ${range[0].a} (متشابه) فهو الزلة نفسها. احكم بنص سورة ${name} الذي معك ولا تقل شيئاً. وإن قال صراحة إنه يريد سورة ${other} فاستدعِ open_mushaf مرة أخرى مع announced=true.`,
             };
-          } else if (range.length && anchor && this.slipFromAnchor(range[0], announced)) {
+          } else if (range.length && anchor && this.slipFromAnchor(range[0], backed)) {
+            if (cur) this.slipRefused = { s: range[0].s, from: cur.s, at: Date.now() };
             const name = m.surahs.find((x) => x.no === anchor.s)?.name_ar ?? '';
             const other = m.surahs.find((x) => x.no === range[0].s)?.name_ar ?? '';
             this.ev.onEvent(`slip ${range[0].s}:${range[0].a} (stopped in ${anchor.s}:${anchor.a}): not opened`);
             response = {
               result: `لم يُفتح. أنهى الجلسة السابقة قبل قليل في سورة ${name}، الآية ${anchor.a}، وما قرأه الآن يشبه سورة ${other}، الآية ${range[0].a} (متشابه): فهي زلة. قل «أعِد» فقط، واحكم بنص سورة ${name} الذي معك. وإن قال صراحة إنه يريد سورة ${other} فاستدعِ open_mushaf مرة أخرى مع announced=true.`,
             };
-          } else if (range.length && !announced && cur && !this.praying && (twin = this.twinOf(range[0], true)) && !(await this.askedInTalk())) {
+          } else if (range.length && !backed && cur && !this.praying && (twin = this.twinOf(range[0], true)) && !(await this.askedInTalk())) {
+            this.slipRefused = { s: range[0].s, from: cur.s, at: Date.now() };
             // He is followed at his place and what the model now hears stands, in a passage that reads like it, where
             // memory slides to (2026-11-10 12:41: «إذ جاء ربه بقلب سليم» after 26:69): the slip itself, not a move.
             // (Not when he asked for the place in words: the model often leaves `announced` out.)
