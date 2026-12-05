@@ -1244,6 +1244,56 @@ export class PositionTracker {
     return out;
   }
 
+  /** Since the mark: the words followed at a place though not written letter for letter as the mushaf has the word
+   *  there, each with the mushaf's word and the words he said before and after it. What «followed»
+   *  cannot vouch for when the word he said is another place's own wording (session.ts twinWording). */
+  nearSince(m: { trail?: number }): { said: string; own: string; before: string; after: string }[] {
+    const out: { said: string; own: string; before: string; after: string }[] = [];
+    for (let i = m.trail ?? this.trail.length; i < this.trail.length; i++) {
+      const k = this.trail[i];
+      if (k < 0 || !this.said[i] || this.said[i] === this.words[k].w || this.said[i] === this.words[k].v) continue;
+      out.push({ said: this.said[i], own: this.words[k].w, before: i > 0 ? this.said[i - 1] : '', after: this.said[i + 1] ?? '' });
+    }
+    return out;
+  }
+
+  /** Since the mark he began an ayah behind his place again and that is all he has said: two words or more followed one
+   *  after the other as the mushaf has them, up to his place now, inside the ayah; before them at most two words that
+   *  were followed nowhere and are the mushaf's own words just before that run, back to the ayah's first word (a short
+   *  first word, «ما», «إن», is not placed alone that far back). A «أعد» on it is on an ayah begun again, right so far
+   *  (session.ts rereadRight; 11-27 20:57, 44 s: «ما خلقكم ولا» after a reconnect, his place at 31:27's ninth word). */
+  beganAgain(m: { at?: number; trail?: number }): boolean {
+    const from = m.trail ?? this.trail.length;
+    const t = this.trail.slice(from);
+    const n = t.findIndex((k) => k >= 0);
+    if (n < 0 || n > 2 || t.length - n < 2 || t.length > 8) return false;
+    const s = t[n] - n;
+    if (s < 0 || m.at === undefined || t[n] >= m.at || !this.midAyah() || t[t.length - 1] + 1 !== this.ptr) return false;
+    if ((s > 0 && this.words[s - 1].idx === this.words[s].idx) || this.words[this.ptr - 1].idx !== this.words[s].idx) return false;
+    return t.every((k, i) => (i < n ? this.said[from + i] === this.words[s + i].w : k === s + i && this.exactly(this.said[from + i], k)));
+  }
+
+  /** Since the mark: the ayah his first followed word is in has, behind that word, a run of three words or more that
+   *  were never followed since the range was opened, with a word of the same ayah followed before the run: a phrase
+   *  he left out between two stretches and never went back to (the words of the run, '' when none). The guards that
+   *  vouch for a stretch look at that stretch alone (session.ts leftOut). */
+  holeBehind(m: { trail?: number }): string {
+    const from = m.trail ?? this.trail.length;
+    const k0 = this.trail.slice(from).find((k) => k >= 0);
+    if (k0 === undefined) return '';
+    const read = new Set(this.trail.filter((k) => k >= 0));
+    const idx = this.words[k0].idx;
+    let end = -1, n = 0;
+    for (let j = k0 - 1; j >= 0 && this.words[j].idx === idx; j--) {
+      if (!read.has(j)) {
+        if (!n) end = j;
+        n++;
+      } else if (n >= 3) return this.words.slice(end - n + 1, end + 1).map((w) => w.w).join(' ');
+      else n = 0;
+    }
+    return '';
+  }
+
   /** How many words of the range from `at` (0–2) a reading that ends in `words` holds as the mushaf has them, right after
    *  the word before `at`: the second ear's reading of the stretch before its window (ear.ts), when the first hearing lost
    *  the word(s) at that cut (22:52 replayed, 166 s: «…إنا رسول | العالمين | فاتيا فرعون فقولا»: «رب» lost at the cut, his
@@ -1400,11 +1450,15 @@ export class PositionTracker {
    * the fath he then asked for was «ما يافكون»; 23:14: «…بعصاك الحجر. أن اضرب بعصاك البحر فانفلق…», put right by himself
    * in the same breath, got «أعد».)
    */
-  since(m: { at?: number; trail?: number }, upTo = Infinity): { words: number; brk: number; broke: boolean; pass: number; caught: boolean; start: number } {
+  since(m: { at?: number; trail?: number }, upTo = Infinity): { words: number; brk: number; broke: boolean; pass: number; caught: boolean; start: number; mended: boolean } {
+    // every word of the mushaf he passed over or said wrong, until he goes back to it and reads it right (`mended`:
+    // none is left, whether or not that run came up to where he had got to)
+    const lost = new Set<number>();
     // p: the word due next, counting a word that fits nowhere as said in the due word's place; t: the text really
     // reached; far: the furthest of it
     let p = m.at ?? this.ptr, t = p, far = p, brk = -1, broke = false, pass = 0, words = 0, back = false, start = p;
     const lose = (k: number) => {
+      lost.add(k);
       brk = brk < 0 ? k : Math.min(brk, k);
       broke = true;
       pass = 0;
@@ -1430,13 +1484,17 @@ export class PositionTracker {
         // «طسم» of 11-19 21:08 kept as the second review decided, study_1119)
         if (k > p && p < this.words.length && this.words[k].idx > this.words[p].idx) p = t = far = start = k;
       }
-      if (k > p) lose(t); // words passed over
+      if (k > p) {
+        lose(t); // words passed over
+        for (let j = t + 1; j < k; j++) lost.add(j);
+      }
       else if (k < p - 1) {
         pass = 0; // he went back: another run (k = p - 1 is the last word again: a stutter, a doubled word)
         back = true;
       }
       if (this.loose.has(i) && !this.forgiven(i)) lose(k);
       else {
+        if (back) lost.delete(k);
         if (k === brk && back) brk = -1; // gone back to and read right this time (the due word after an added one is no mending)
         pass++;
       }
@@ -1444,7 +1502,7 @@ export class PositionTracker {
       far = Math.max(far, t);
     }
     // caught: his last run has come up to the furthest word he had reached (what he said wrong lies behind him, read again)
-    return { words, brk, broke, pass, caught: t >= far, start };
+    return { words, brk, broke, pass, caught: t >= far, start, mended: broke && lost.size === 0 };
   }
 
   /** The word of his not yet complete (feed keeps it until the next one comes) fits the next word of the mushaf. */
