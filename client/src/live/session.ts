@@ -2267,7 +2267,10 @@ export class RecitationSession {
     // «لها ولكم شرب» with the first «شرب» dropped this time, and 0.88 let «فسيكفيكم» pass for «فسيكفيكهم»; R3 §2)
     if (ear === undefined) {
       if (t.ayahAt(r.k + 1) !== t.ayahAt(r.k) || !endsAt(r.k + 1, 2) || !t.endsOwn(ws, r.k)) return '';
-      const m = this.cuts.at(-1)?.m ?? r.m; // (the stretch these words are of)
+      // (the stretch these words are of, and every one he began after the «أعد» played: an answer in two breaths with
+      // the slip in the first, «قال هذه لها شرب | ولكم شرب», was taken on its last breath alone; R4 §1)
+      const after = this.cuts.find((c) => c.of === t.ayat && c.began >= this.redoPlayedAt);
+      const m = after?.m ?? this.cuts.at(-1)?.m ?? r.m;
       return t.since(m).brk < 0 && t.unfollowedSince(m) === 0 && !this.twinWording(m) ? 'corrected' : '';
     }
     // (…and «going back» only when the first transcript ran ahead of that word: three words or more followed since, all
@@ -2337,7 +2340,9 @@ export class RecitationSession {
     if (j < 0) j = mine.findIndex((c) => c.m.trail >= g.trail);
     // (a stretch it heard with this one that is not of this range, said before it was opened: the window begins at the
     // range's first cut, and what it wrote of that stretch is read as words said there. J2 #1: the istiʿadha, then the
-    // basmala and «طسم» in the first stretch of 28:1)
+    // basmala and «طسم» in the first stretch of 28:1). Not in salat: a range is opened there at each new surah, and a
+    // reading of words said before it is no opinion (none: the «سبحان الله» is the teacher's; R3 §5a, R4 §3)
+    if (this.praying && mine.length < e.heard.stretches) return null;
     const from = Math.max(0, mine.length - e.heard.stretches);
     if (j < 0 || j < from) return null;
     const win = mine.slice(from);
@@ -2356,10 +2361,13 @@ export class RecitationSession {
     const before = mine[from - 1]?.ear?.heard?.text;
     const lost = before ? t.heardOn(win[0].m.at, joinLetters(normalizeTranscript(before)).split(' ').filter((w) => w.length >= 2)) : 0;
     // (the head words of its window that its own reading of an earlier stretch holds, as the mushaf has them, with a
-    // neighbour: said, and its audio of this window began after them. ear.ts, «its words begin a word or two after»)
-    const earlier = mine.slice(0, -1).filter((c) => c.began >= win[0].began - EAR_BEFORE_MS).map((c) => joinLetters(normalizeTranscript(c.ear?.heard?.text ?? '')).split(' '));
+    // neighbour: said, and its audio of this window began after them. ear.ts, «its words begin a word or two after».
+    // Only its reading of the stretch just before the window or of one inside it, and only where that reading ENDS with
+    // the mushaf's words in order through the head word: a pair it heard anywhere in 30 s, «إن الله» of another ayah or
+    // the same ayah read right before and its head word dropped on the re-reading, vouched for a word not said; R4 B)
+    const earlier = mine.slice(Math.max(0, from - 1), -1).filter((c) => c.began >= win[0].began - EAR_BEFORE_MS).map((c) => joinLetters(normalizeTranscript(c.ear?.heard?.text ?? '')).split(' ').filter(Boolean));
     const at0 = win[0].m.at + lost;
-    const headHeard = [at0, at0 + 1].filter((k) => earlier.some((ws) => t.holds(ws, k) || (k > 0 && t.holds(ws, k - 1))));
+    const headHeard = [at0, at0 + 1].filter((k) => earlier.some((ws) => t.endsThrough(ws, k)));
     const o = secondOpinion(t.ayat, this.deps.mushaf.diffs, at0, e.heard.text, first, { strict: this.praying, dip: this.tracker.dip, pairs: mushafPairs(this.deps.mushaf.quran), headHeard });
     // It read its window right, and words of the mushaf were left out just before the window (30 s back at most), never
     // read since, in no stretch it heard: the «أعِد» may be for them, and it is not this reading's to take back (J5 M3).
