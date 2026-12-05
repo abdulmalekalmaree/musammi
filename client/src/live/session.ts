@@ -360,6 +360,7 @@ type Word = keyof typeof WORDS;
 // teacher's reply, so a «أعِد» is judged on them at once. Only when the last stretch's words are not in yet does the
 // «أعِد» wait, this long at most, then it plays as the teacher said.
 const EAR_WAIT_MS = 500;
+const EAR_BEFORE_MS = 30_000; // how far before the stretches the second ear heard a word left out still counts against its reading
 const EAR_YIELD_BYTES = 45_000; // ~1 s of audio waiting in the teacher's socket: the ear's copy is not sent
 const REDO_REPLAY_MS = 120_000; // «شغّل ما قلت» after talk about a «أعد»: the recitation it was about, this long after
 const ECHO_AFTER_S = 5; // his transcript comes when the stretch closes, so its reply can start this long after the audio ended
@@ -2148,8 +2149,11 @@ export class RecitationSession {
     if (e.heard === undefined) return 'wait';
     let j = mine.findIndex((c) => c.m === g);
     if (j < 0) j = mine.findIndex((c) => c.m.trail >= g.trail);
-    const from = mine.length - e.heard.stretches;
-    if (j < 0 || from < 0 || j < from) return null;
+    // (a stretch it heard with this one that is not of this range, said before it was opened: the window begins at the
+    // range's first cut, and what it wrote of that stretch is read as words said there. J2 #1: the istiʿadha, then the
+    // basmala and «طسم» in the first stretch of 28:1)
+    const from = Math.max(0, mine.length - e.heard.stretches);
+    if (j < 0 || j < from) return null;
     const win = mine.slice(from);
     const first: FirstHearing = t.heardSince(win[0].m, win.slice(1).map((c) => c.m.trail));
     // a word it wrote in another's place that is the wording of an ayah reading like his: the slip itself, which the
@@ -2166,6 +2170,15 @@ export class RecitationSession {
     const before = mine[from - 1]?.ear?.heard?.text;
     const lost = before ? t.heardOn(win[0].m.at, joinLetters(normalizeTranscript(before)).split(' ').filter((w) => w.length >= 2)) : 0;
     const o = secondOpinion(t.ayat, this.deps.mushaf.diffs, win[0].m.at + lost, e.heard.text, first, { strict: this.praying, dip: this.tracker.dip });
+    // It read its window right, and words of the mushaf were left out just before the window (30 s back at most), never
+    // read since, in no stretch it heard: the «أعِد» may be for them, and it is not this reading's to take back (J5 M3).
+    if (o.right) {
+      const c0 = mine.find((c) => c.began >= win[0].began - EAR_BEFORE_MS) ?? win[0];
+      const gap = t.leftOutSince(c0.m, win[0].m.trail + 1);
+      const texts = mine.slice(mine.indexOf(c0)).map((c) => joinLetters(normalizeTranscript(c.ear?.heard?.text ?? '')).split(' '));
+      if (gap && !texts.some((ws) => t.holds(ws, gap[0])))
+        return { ...o, right: false, why: `«${t.printed(gap[0], gap[1])}» left out before what it heard`, heard: e.heard.text };
+    }
     return { ...o, why: lost && o.right ? `${o.why}, +${lost} at the cut` : o.why, heard: e.heard.text };
   }
 

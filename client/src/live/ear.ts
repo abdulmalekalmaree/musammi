@@ -62,9 +62,16 @@ export interface FirstHearing {
   twin?: string;
   /** The first word it wrote of that audio ('' or unset: none). */
   head?: string;
+  /** The words of the mushaf it wrote as the mushaf has them (index into the range's words). Unset: none. */
+  own?: number[];
+  /** The words it followed at a word of the mushaf that hold a letter more than that word has, each as written. */
+  near?: { k: number; said: string }[];
 }
 
 const COVER = 0.7; // the second transcript must hold this share of the words the first one wrote
+// What is said before a surah and is no word of it: the transcript writes it with the stretch, and each of its words
+// counted as a word said in the first word's place.
+const BEFORE = ['اعوذ بالله من الشيطان الرجيم', 'بسم الله الرحمن الرحيم'].map((x) => x.split(' '));
 
 /**
  * Does `heard`, a second transcript of the audio a «أعِد» is about, read the mushaf right? From word `at` of the range
@@ -87,21 +94,48 @@ const COVER = 0.7; // the second transcript must hold this share of the words th
 export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard: string, first: FirstHearing, how: { strict?: boolean; dip?: boolean } = {}): Opinion {
   // the opening letters spelled apart are one word (the tracker joins them, but only if they reach it: «ط س م» for 26:1,
   // his 22:49 audio replayed, was dropped letter by letter here and «طسم» counted as not read)
-  const said = joinLetters(normalizeTranscript(heard)).split(' ').filter((w) => w.length >= 2);
+  const plain = normalizeTranscript(heard).split(' ').filter(Boolean);
+  let said = joinLetters(plain.join(' ')).split(' ').filter((w) => w.length >= 2);
   const no = (why: string): Opinion => ({ right: false, why, words: said.length });
   if (said.length < 2) return no('too short');
   if (said.length < Math.ceil(first.words * COVER)) return no(`short of the first hearing (${said.length} of ${first.words} words)`);
-  const read = (words: string[]) => {
+  const read = (words: string[], from = at) => {
     const t = new PositionTracker();
     t.setRange(ayat, false, diffs);
     t.strict = !!how.strict; // (in salat it vouches for no word the transcript did not write as the mushaf has it)
+    // each hearing is taken on the words it wrote as the mushaf has them: a word this one wrote as one that only looks
+    // like the mushaf's, where the first hearing wrote the mushaf's own, is not held against him (2026-11-26 23:30,
+    // 905 s, 29:33 read right: the live transcript «…وضاق بهم ذرعا … إن منجوك», the ear «…وضاقت بهم ذرعا … انا منجوك»,
+    // «not read: «وَضَاقَ»», and «أعِد» on «إن منجوك»; J3 #16). Not in salat.
+    if (!how.strict) t.held = new Set(first.own ?? []);
     t.dip = !!how.dip; // (its reading ends at the stretch's own cut: a last word cut short is read only if that was a dip)
     t.matched = 6; // his place is known: a stretch that reads further on is a skip, not a start
-    t.startAtWord(at);
+    t.startAtWord(from);
     const m = t.mark();
     t.feed(words.join(' ') + ' ');
     return { t, m, r: t.since(m) };
   };
+  // The istiʿadha and the basmala said before the surah are no words of it (they fit nowhere, and counted as four words
+  // said in the first word's place); and the opening letters said alone after them, spelled letter by letter by this
+  // transcript and the mushaf's own at his place, are a whole stop read right: one word, where three are asked of any
+  // other stretch (2026-11-24 20:00, 95 s, 28:1: the ear's «بسم الله الرحمن الرحيم ط س م» was «no run of right words at
+  // the end», and «أعِد» played on the live transcript's «طه»; J2 #1). Never where the mushaf's own words at his place
+  // are the basmala's (al-Fatiha 1:1 in Hafs).
+  let lead = 0;
+  for (const b of BEFORE) if (b.every((w, i) => said[lead + i] === w) && said.length > lead + b.length) lead += b.length;
+  if (lead && !how.strict) {
+    const t = read([]).t;
+    if (t.plainAt(at) !== said[0]) {
+      const rest = said.slice(lead);
+      const spelled = plain.length >= 2 && plain.slice(-2).every((w) => w.length === 1); // its last word is letters said one by one
+      if (rest.length === 1 && spelled) {
+        const y = read(rest);
+        const ok = y.r.brk < 0 && !y.r.broke && y.r.pass === 1 && y.t.heardSince(y.m).own.length === 1;
+        return ok ? { right: true, why: 'followed', words: said.length } : no(`not read: «${y.t.printed(at, at + 1)}»`);
+      }
+      if (rest.length >= 2) said = rest;
+    }
+  }
   let x = read(said);
   // The window opens inside a word: what is left of it comes back as a word of its own, which fits nowhere and counted as
   // a word said in the due word's place (2026-11-19 21:08, 410 s: «…مما | يعملون | فنجيناه وأهله» read right, the ear
@@ -118,6 +152,18 @@ export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard:
       if (y.r.brk < 0) x = y;
     }
   }
+  // Its words begin a word or two after his place, and the first hearing wrote those words as the mushaf has them: they
+  // were said, and this reading is taken from the word after them (2026-11-27 20:48, 143 s, 31:15 read right: the live
+  // transcript «من خردل | فأتكم», the ear «خردل فتكن في», «not read: «مِّنْ»», and «أعِد» played; J4 #4).
+  if (x.r.brk >= 0 && !how.strict) {
+    const own = new Set(first.own ?? []);
+    for (let k = at; k < at + 2 && own.has(k); k++) {
+      const y = read(said, k + 1);
+      if (y.r.brk >= 0 || y.r.broke) continue; // (its own words in order from there, none gone back to)
+      x = y;
+      break;
+    }
+  }
   const { t, m, r } = x;
   if (r.brk >= 0) return no(`not read: «${t.printed(r.brk, r.brk + 1)}»`);
   if (r.pass < Math.min(3, r.words)) return no('no run of right words at the end');
@@ -127,6 +173,12 @@ export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard:
   if (t.heardSince(m).reach < first.reach) return no(`stops before «${t.printed(first.reach - 1, first.reach)}», which the first hearing has`);
   if (first.passed >= 0) return no(`the first hearing has «${t.printed(first.passed, first.passed + 1)}» passed over`);
   if (first.twin) return no(`the first hearing has ${first.twin}`);
+  // What both hearings wrote alike, letter for letter, in a word's place, with a letter more than that word has, is what
+  // he said, not the transcription's doing: this reading took it for the mushaf's word on its likeness alone (2026-11-23 01:22,
+  // 85 s, 26:186 «وَإِن نَّظُنُّكَ»: he said «وإنا لنظنك», 7:66's wording; the live transcript wrote «وإنا لنظن», the ear
+  // «وإنا لنظنك», «followed», and the «أعِد» was dropped; J5 M5).
+  const both = t.nearSince(m).find((n) => first.near?.some((f) => f.k === n.k && f.said === n.said));
+  if (both) return no(`both hearings have «${both.said}» for «${t.printed(both.k, both.k + 1)}»`);
   return { right: true, why: r.broke ? 'corrected' : 'followed', words: said.length };
 }
 
