@@ -1500,6 +1500,20 @@ export class PositionTracker {
     return words.some((w, i) => i + 1 < words.length && this.exactly(w, k) && this.exactly(words[i + 1], k + 1));
   }
 
+  /** `words` END with the mushaf's words in order, as the mushaf has them, two at least, the word k among them: a reading
+   *  that stopped on or just after word k (session.ts earOpinion, rule 4's witness; R4 B). */
+  endsThrough(words: string[], k: number): boolean {
+    const n = words.length;
+    for (let e = k; e < k + n && e < this.words.length; e++) {
+      const s = Math.min(k, e - 1); // (the run e … s: k and a neighbour at least)
+      if (s < 0 || n - 1 - (e - s) < 0) continue;
+      let ok = true;
+      for (let x = e; x >= s && ok; x--) ok = this.exactly(words[n - 1 - (e - x)], x);
+      if (ok) return true;
+    }
+    return false;
+  }
+
   /** How many words of the range from `at` (0–2) a reading that ends in `words` holds as the mushaf has them, right after
    *  the word before `at`: the second ear's reading of the stretch before its window (ear.ts), when the first hearing lost
    *  the word(s) at that cut (22:52 replayed, 166 s: «…إنا رسول | العالمين | فاتيا فرعون فقولا»: «رب» lost at the cut, his
