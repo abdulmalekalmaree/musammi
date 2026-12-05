@@ -3849,6 +3849,24 @@ export class RecitationSession {
     return '';
   }
 
+  /** The teacher opens, with nothing announced, the ayah after the one he is in the middle of (words of it followed, words
+   *  of it left), by the number his own ayah has in Hafs's count. 12-05 03:54 and 03:21: open_mushaf 4:166 while he read
+   *  Warsh's 4:165, Hafs's 166: opened as asked, his place was «166 word 0» and the text sent began after his ayah (the
+   *  false «أعِد» of 03:21 on «أنزله بعلمه والملائكة»). Once the app has placed him itself (readsAtOne) heardNear leaves
+   *  such a call alone, as it must when he reads on; but he has not finished his ayah and the number is its own in
+   *  Hafs: his place stays, and the teacher gets the text from his ayah on. */
+  private async midBefore(cur: Ayah, asked: Ayah): Promise<boolean> {
+    const q = this.deps.mushaf.quran, t = this.tracker;
+    if (cur.s !== asked.s || q[q.indexOf(cur) + 1]?.id !== asked.id || (t.position()?.word ?? 0) === 0 || !t.midAyah() || t.leftInAyah() < 1) return false;
+    let hafs: { s: number; a: number } | null = null;
+    try {
+      hafs = (await this.deps.fromHafs?.(asked.s, asked.a)) ?? null;
+    } catch {
+      hafs = null;
+    }
+    return !!hafs && hafs.s === cur.s && hafs.a === cur.a;
+  }
+
   /** He has just read this ayah to its end and stands at the first word of the next, and the stretch last cut, its
    *  words already back, holds the ayah's words: the teacher's open_mushaf for it is only late (the app placed him
    *  first, readsAtOne). Not when that stretch's words are not in yet, or are other words: he may have asked to go back
@@ -4271,7 +4289,7 @@ export class RecitationSession {
           const cur = this.tracker.current();
           const redoWord = this.lastSaid.word;
           const sinceRedo = Date.now() - this.lastSaid.at;
-          let twin = '', ask = '';
+          let twin = '', ask = '', mid = false;
           // «كم عدد آيات سورة الملك؟»: the teacher opens the surah to look (11-21 live, the page: open_mushaf 67:1 half a
           // second after the question, his place in al-Naml gone). A question is no move: the count is the answer.
           const counted = this.dataAsk?.tool === 'ayah_count' && !this.dataAsk.called && Date.now() - this.dataAsk.at < DATA_ASK_MS && range[0]?.s === this.dataAsk.s ? m.surahs.find((x) => x.no === range[0].s) : undefined;
@@ -4323,16 +4341,21 @@ export class RecitationSession {
           } else if (range.length && announced && (ask = await this.askBeforeOpening(range[0]))) {
             this.lastCall = { key: '', at: 0 }; // (not run: the same call after his «yes» or «oui», which count as no word heard, is no repeat «on nothing»)
             response = { result: ask };
-          } else if (range.length && !announced && cur && this.tracker.ayat.includes(cur) && ((cur.id === range[0].id && (this.tracker.position()?.word ?? 0) > 0) || this.justRead(range[0]))) {
+          } else if (range.length && !announced && cur && this.tracker.ayat.includes(cur) && ((cur.id === range[0].id && (this.tracker.position()?.word ?? 0) > 0) || this.justRead(range[0]) || (mid = await this.midBefore(cur, range[0])))) {
             // The ayah he is being followed in, opened again by the teacher with nothing announced: his place stays.
             // Opened anew, its words already read were forgotten: the 11-21 live run of his 11-19 21:08 audio, «طس» read
             // (27:1, one word followed), open_mushaf 27:1, then «تلك آيات القرآن وكتاب مبين» read right, and the «أعد» on
             // it was played, «طس» «not read».
             // ...or the ayah he has just read to its end, the app having placed him in it before the teacher's call came
             // (readsAtOne: opened anew, the range forgot the whole ayah and his line went back to «in doubt»)
-            this.ev.onEvent(cur.id === range[0].id ? `open ${cur.s}:${cur.a}: he is in it (word ${this.tracker.position()?.word}), his place kept` : `open ${range[0].s}:${range[0].a}: he has just read it (now at ${cur.s}:${cur.a}), his place kept`);
+            // ...or the ayah after the one he is in the middle of (midBefore): the number is Hafs's for his own ayah, or the
+            // teacher is a step ahead; his place stays and the text sent begins at his ayah
+            const before = mid;
+            this.ev.onEvent(cur.id === range[0].id ? `open ${cur.s}:${cur.a}: he is in it (word ${this.tracker.position()?.word}), his place kept`
+              : before ? `open ${range[0].s}:${range[0].a}: he is in the middle of ${cur.s}:${cur.a}, the ayah before it (word ${this.tracker.position()?.word}): his place kept, the text from his ayah`
+              : `open ${range[0].s}:${range[0].a}: he has just read it (now at ${cur.s}:${cur.a}), his place kept`);
             this.reciting = true;
-            response = { result: formatReference(range, m.surahs, m.diffs, riwayaOf(m.key).short) };
+            response = { result: formatReference(before ? rangeFrom(m.quran, cur.s, cur.a) : range, m.surahs, m.diffs, riwayaOf(m.key).short) };
           } else if (range.length) {
             if (announced) this.endLesson('he recites');
             this.anchor = null;

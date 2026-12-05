@@ -116,7 +116,7 @@ const okWords = (ws?: { ok: boolean; at?: number }[]) => (ws ?? []).filter((w) =
   check('…his line is written from the mushaf, its four words read', !!line && line.text === 'لكن الله يشهد بما' && okWords(line.words).join() === '657000,657001,657002,657003', line);
   check('…and the teacher is sent the ayah\'s text', t.notes().some((x) => x.includes('أَنزَلَ إِلَيْكَ')), t.notes().map((x) => x.slice(0, 60)));
   const ref = await t.tool('open_mushaf', { surah: 4, ayah: 166 });
-  check('open_mushaf 4:166 (Hafs\'s number) after it: his ayah, 4:165, his place kept', t.has('open 4:165: he is in it').length === 1 && ref.includes('[4:165]') && t.at() === '4:165:4', [t.events.slice(-3), ref.slice(0, 40), t.at()]);
+  check('open_mushaf 4:166 (Hafs\'s number) after it, he in the middle of 4:165: his place kept, the text from his ayah', t.has('open 4:166: he is in the middle of 4:165').length === 1 && ref.includes('[4:165]') && ref.includes('أَنزَلَ إِلَيْكَ') && t.at() === '4:165:4', [t.events.slice(-3), ref.slice(0, 40), t.at()]);
   let r = t.reply('بسم الله، أسمعك.');
   check('«بسم الله، أسمعك» after it is not played: he has begun (unasked invite)', !r.played && r.muted.includes('unasked invite'), r);
   // the words held while the tool ran, sent at the reopen and cut at once: «أنزل إليك» written «سلام إليك»
