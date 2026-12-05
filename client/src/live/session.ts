@@ -295,6 +295,7 @@ const FATH_VOICE_MS = 400; // «افتح» is half a second of voice; a breath i
 const UNFOLLOWED = '(تلاوة لم أتابعها)'; // recitation followed nowhere in the mushaf: never Google's letters
 const UNWRITTEN = '(كلامٌ لم يُكتب)'; // his line on the screen when he spoke and Google wrote nothing
 const BACK_AYAT = 5; // ayat kept behind his place when a range is opened where he goes on from
+const TURN_HOLD_MS = 10000; // a page turned this soon after words followed off the page shown: his place stays (openAt)
 const SLIP_REFUSED_MS = 60000; // a place refused as his slip stays refused this long, unless his own words ask for it
 // His words name a place or ask for a move (what backs the model's `announced`: announceBacked)
 const PLACE_ASKED = /(^| )(سوره|السوره|ايه|الايه|صفحه|الصفحه|جزء|الجزء|حزب|الحزب|انتقل|ننتقل|انتقال|اذهب|افتح|نرجع|رقم)( |$)/;
@@ -735,7 +736,7 @@ export class RecitationSession {
   private lastAsked = ''; // his last finished stretch: a request comes in it or in the one still open
   private lastAskedAt = 0;
   private typedAt = 0; // a request typed or tapped on the screen (say): its words are his own, no transcript's
-  private redoAt: { k: number; of: Ayah[]; at: number } | null = null; // the word the last played «أعد» sent him back to (answersRedo)
+  private redoAt: { k: number; of: Ayah[]; at: number; hits: number; m: ReturnType<PositionTracker['mark']> } | null = null; // the word the last played «أعد» sent him back to (answersRedo)
   private leftOutSaid = ''; // the left-out phrase last written to the events (once per phrase)
   private slipRefused: { s: number; from: number; at: number } | null = null; // the surah an open_mushaf was last refused as his slip into, and the surah he was in
   private openAsked: { s: number; at: number } | null = null; // on the page: the surah the teacher was told to ask about before opening it
@@ -2238,8 +2239,15 @@ export class RecitationSession {
     if (!r || r.of !== t.ayat || this.praying || this.exam || Date.now() - r.at > PRAISE_AFTER_REDO_MS) return '';
     const ws = normalizeTranscript(ear ?? this.cuts.at(-1)?.said ?? '').split(' ').filter(Boolean);
     const endsAt = (e: number, n: number) => ws.length >= n && e - n + 1 >= 0 && ws.slice(-n).every((w, i) => !!t.plainAt(e - n + 1 + i) && sim(w, t.plainAt(e - n + 1 + i).replace(/ءا/g, 'ا')) >= 0.88);
-    if (t.ayahAt(r.k + 1) === t.ayahAt(r.k) && endsAt(r.k + 1, 2)) return 'corrected';
-    if (ear !== undefined) for (let e = r.k - 1; e >= r.k - 4; e--) if (endsAt(e, 3)) return 'going back (second ear)';
+    // (the first transcript's own words only: R2's runs of 11-10 12:41, 39 s, «ماذا تعبدون» said again for «ما تعبدون»
+    // after the «أعد» on it, the second ear writing «ما تعبدون»: a real «أعد», lost in 18 replays when the ear's words counted)
+    if (ear === undefined) return t.ayahAt(r.k + 1) === t.ayahAt(r.k) && endsAt(r.k + 1, 2) ? 'corrected' : '';
+    // (…and «going back» only when the first transcript ran ahead of that word: three words or more followed since, all
+    // of them past it, none that fits nowhere. In the same runs the ear's window ended before «ماذا تعبدون», which the
+    // first transcript had at the place itself)
+    const since = t.hits.slice(r.hits);
+    if (since.length < 3 || since.some((k) => k <= r.k + 1) || t.unfollowedSince(r.m) > 0) return '';
+    for (let e = r.k - 1; e >= r.k - 4; e--) if (endsAt(e, 3)) return 'going back (second ear)';
     return '';
   }
 
@@ -2309,7 +2317,7 @@ export class RecitationSession {
     if (!o || o === 'wait') return '';
     this.ev.onEvent(`second ear: «${o.heard.slice(-90)}» ${o.right ? o.why : 'not right (' + o.why + ')'}`);
     if (!o.right && ASKS_NEXT.test(plain(o.heard).trim())) return 'talk (second ear: he asks for the next words)';
-    if (!o.right && this.answersRedo(o.heard)) return this.answersRedo(o.heard);
+    if (!o.right && this.answersRedo(o.heard)) return this.answersRedo(o.heard); // («going back» alone: see answersRedo)
     return o.right ? `second ear: ${o.why}` : '';
   }
 
@@ -2949,7 +2957,7 @@ export class RecitationSession {
         const back = this.praying ? null : this.backTo();
         this.judgedTo = this.tracker.mark(); // (backTo may have put his place back at the due word: a slip into an ayah behind)
         this.redoFacts = back?.heard ? back : this.lastStretch;
-        this.redoAt = back && back.at >= 0 ? { k: back.at, of: this.tracker.ayat, at: Date.now() } : null;
+        this.redoAt = back && back.at >= 0 ? { k: back.at, of: this.tracker.ayat, at: Date.now(), hits: this.tracker.hits.length, m: this.tracker.mark() } : null;
         // (kept with the session: what the «أعد» fell on as the app saw it, for whoever checks it against the audio)
         if (back) this.ev.onEvent(`«أعِد» on «${back.heard.slice(-60)}»${back.missed ? `: back to «${back.missed}» (${back.where})` : ': nothing of the mushaf left unread'}`);
         if (this.redoFacts) this.redos.push({ at: Date.now(), ...this.redoFacts });
@@ -3326,6 +3334,16 @@ export class RecitationSession {
       this.ev.onEvent(`page ${page} (${at.s}:${at.a}): his place ${cur.s}:${cur.a} kept`);
       this.shownPage = page;
       this.turned = { page, at: Date.now(), hits: this.tracker.hits.length };
+      return true;
+    }
+    // The page turned while he is being followed somewhere else than the page shown (he recites from memory a place
+    // the teacher opened for him, and the page on the screen was never his): the turn is no place either. 11-27 14:11,
+    // 19 s: open_mushaf 30:3 on his recitation of ar-Rum with al-Hijr's page 262 shown; 24 s «page 263 (15:16)», the
+    // range al-Hijr's again; 28 s «أعِد» on «ويومئذ يفرح المؤمنون», read right, «back to» 15:16 (J4 E). Only while his
+    // words were followed there in the last ten seconds, and not when the page shown was his place's own.
+    if (how === 'turned' && cur && this.everFollowed && !this.tracker.ayat.includes(at) && this.shownPage !== cur.p && this.lastRecitedAt && Date.now() - this.lastRecitedAt < TURN_HOLD_MS) {
+      this.ev.onEvent(`page ${page} (${at.s}:${at.a}) turned while he recites ${cur.s}:${cur.a}, off the page shown: his place kept`);
+      this.shownPage = page;
       return true;
     }
     this.turned = null;
