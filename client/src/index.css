@@ -526,16 +526,23 @@ button {
 .bottom .small {
   flex: 0 0 auto;
   white-space: nowrap;
-  padding: 0 11px;
+  padding: 0 min(11px, 2.4vw);
+  /* the phone's large font (24 px base) spilled the row at 360 and 393 px (Codex 12-05): the bar's words follow the
+     screen's width, not the font setting, past their usual size */
+  font-size: min(0.95rem, 3.6vw);
+  min-width: min(38px, 10vw);
 }
 .bottom {
-  gap: 6px;
+  gap: min(6px, 1.5vw);
   flex-wrap: nowrap;
 }
 .bottom .end {
   flex: 1 1 auto;
-  min-width: 0;
+  white-space: nowrap;
+  font-size: min(1rem, 3.9vw);
+  min-width: 4.2em;
   max-width: 140px;
+  padding: 0 min(10px, 2.4vw);
 }
 
 .end {
