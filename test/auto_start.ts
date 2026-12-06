@@ -6,10 +6,15 @@
 //     it starts again, like a new launch;
 //  2. opened on a hidden page: nothing starts until it is shown;
 //  3. a session that heard his voice, one shown again within the 10 s, and one he started with a tap are never ended here;
-//  4. a session he ended himself is not started again when the page comes back.
+//  4. a session he ended himself is not started again when the page comes back;
+//  5. update.ts reloads only when idle, and the App's idle includes a start still connecting (12-06 X11/X20);
+//  6. the env line says how the page was loaded (navigate/reload, +discarded, +update) and its age; the mark update.ts
+//     leaves is read once and only names the load: a page it reloaded still starts like any launch.
 // Build: client/node_modules/.bin/esbuild test/auto_start.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/as.mjs
 // Run:   node /tmp/hw/as.mjs   (exit 1 on a failure)
-import { AUTO_HIDDEN_MS, AutoStart } from '../client/src/utils/autoStart';
+import { readFileSync } from 'node:fs';
+import { AUTO_HIDDEN_MS, AutoStart, UPDATE_RELOAD_KEY, UPDATE_RELOAD_MS, markUpdateReload, pageLoad, takeUpdateReload } from '../client/src/utils/autoStart';
+import { envLine } from '../client/src/utils/device';
 
 let now = 0;
 const timers = new Map<number, { at: number; fn: () => void }>();
@@ -159,6 +164,77 @@ function make(hiddenAtLaunch = false) {
   advance(60_000);
   page(false);
   check('not started again', w.starts.length === 1 && w.stops.length === 0);
+}
+
+{
+  console.log('\n## 5. update.ts: a reload only when idle, the mark just before it');
+  const g2 = globalThis as any;
+  const order: string[] = [];
+  let served = 'index-NEW.js';
+  g2.document = { querySelector: () => ({ src: 'https://m.example/assets/index-OLD.js' }) };
+  g2.location = { reload: () => order.push('reload') };
+  g2.fetch = async () => ({ ok: true, text: async () => `<script type="module" src="/assets/${served}"></script>` });
+  const { reloadIfStale, BUILD } = await import('../client/src/update');
+  check("the page's build read", BUILD === 'index-OLD.js', BUILD);
+  await reloadIfStale(() => true, () => order.push('mark'));
+  check('newer build, idle: mark then reload', order.join(',') === 'mark,reload', order);
+  order.length = 0;
+  await reloadIfStale(() => false, () => order.push('mark'));
+  check('not idle (a session, or a start still connecting): no mark, no reload', order.length === 0, order);
+  served = 'index-OLD.js';
+  await reloadIfStale(() => true, () => order.push('mark'));
+  check('same build: no mark, no reload', order.length === 0, order);
+  delete g2.document;
+  delete g2.location;
+  const app = readFileSync('client/src/App.tsx', 'utf8');
+  check("App's idle for update.ts includes a start still connecting (startedAt)",
+    /reloadIfStale\(\(\) => !session\.current && !startedAt\.current, \(\) => markUpdateReload\(\)\)/.test(app));
+  check('App starts the installed app as before (no reload argument)', /auto\.launched\(\);/.test(app));
+}
+
+function tabStore() {
+  const m = new Map<string, string>();
+  return { m, getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) };
+}
+
+{
+  console.log('\n## 6. how the page was loaded, in the env line');
+  const tab = tabStore();
+  markUpdateReload(tab, 1_000_000);
+  check('the mark is read', takeUpdateReload(tab, 1_002_500) === true);
+  check('the mark is read once', tab.m.size === 0 && takeUpdateReload(tab, 1_002_600) === false);
+  markUpdateReload(tab, 0);
+  check('a mark older than 60 s: not this reload, and gone', takeUpdateReload(tab, UPDATE_RELOAD_MS + 1) === false && tab.m.size === 0);
+  tab.m.set(UPDATE_RELOAD_KEY, 'not a time');
+  check('a broken mark: none', takeUpdateReload(tab, 0) === false && tab.m.size === 0);
+  markUpdateReload(tab, 10_000);
+  check('a mark from the future (clock moved back): none', takeUpdateReload(tab, 5000) === false);
+  check('no sessionStorage (node): none, no throw', takeUpdateReload(undefined, 0) === false);
+  // a page update.ts reloaded still starts by itself, like any launch (the lead held X11's «no auto-start» back)
+  now = 0;
+  timers.clear();
+  const r = make();
+  r.w.auto.launched();
+  check('a page reloaded by update.ts starts as any launch', r.w.starts.length === 1 && r.w.auto.state === 'running');
+  const g2 = globalThis as any;
+  const real = performance.getEntriesByType.bind(performance);
+  (performance as any).getEntriesByType = (t: string) => (t === 'navigation' ? [{ type: 'reload' }] : real(t));
+  g2.document = { wasDiscarded: true };
+  check('reload, discarded by the browser', pageLoad(false) === 'reload+discarded', pageLoad(false));
+  g2.document = {};
+  check('reload by update.ts', pageLoad(true) === 'reload+update', pageLoad(true));
+  (performance as any).getEntriesByType = (t: string) => (t === 'navigation' ? [{ type: 'navigate' }] : real(t));
+  check('a launch', pageLoad(false) === 'navigate', pageLoad(false));
+  (performance as any).getEntriesByType = () => [];
+  check('unknown', pageLoad(false) === '?', pageLoad(false));
+  (performance as any).getEntriesByType = real;
+  delete g2.document;
+  const line = envLine('KEY', null, false, { load: 'reload+update', age: 2400 });
+  check('env ends with load= and page=', / load=reload\+update page=2s$/.test(line), line);
+  check('env without them as before', !/load=|page=/.test(envLine('KEY', null, false)));
+  const app = readFileSync('client/src/App.tsx', 'utf8');
+  check('App reads the mark once at the page start', /^const PAGE_LOAD = pageLoad\(takeUpdateReload\(\)\);/m.test(app));
+  check("App logs the page's load in env", /envLine\(accessKey, geminiKey, isGuest\(accessKey\), \{ load: PAGE_LOAD, age: performance\.now\(\) \}\)/.test(app));
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');

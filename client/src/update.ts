@@ -15,9 +15,12 @@ async function liveBuild(): Promise<string> {
   }
 }
 
-/** Reload onto the served build if it is newer than this page's; `idle` is asked again after the fetch. */
-export async function reloadIfStale(idle: () => boolean): Promise<void> {
+/** Reload onto the served build if it is newer than this page's; `idle` is asked again after the fetch. `mark` runs
+ *  just before the reload (the reloaded page's env line says so: utils/autoStart.ts pageLoad). */
+export async function reloadIfStale(idle: () => boolean, mark: () => void = () => {}): Promise<void> {
   if (!BUILD) return;
   const live = await liveBuild();
-  if (live && live !== BUILD && idle()) location.reload();
+  if (!live || live === BUILD || !idle()) return;
+  mark();
+  location.reload();
 }

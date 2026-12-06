@@ -17,7 +17,7 @@ import { MushafScreen, type PageControls } from './mushaf/MushafScreen';
 import { Commands } from './mushaf/Commands';
 import { IdleAudio, menuTranslationAudio } from './mushaf/idleAudio';
 import { BUILD, reloadIfStale } from './update';
-import { AutoStart } from './utils/autoStart';
+import { AutoStart, markUpdateReload, pageLoad, takeUpdateReload } from './utils/autoStart';
 import { firstAyahOn, loadLayout, pageIndex, pageWords, wordKey, type MushafLayout } from './mushaf/layout';
 import type { HafsMark, MushafMarks } from './mushaf/MushafView';
 import type { CompactAyah } from './services/quranData';
@@ -83,6 +83,7 @@ const store = {
 // or the mushaf button, and back; the address follows, so a reload or an installed app keeps the mode.
 const PATH_MUSHAF = /^\/mushaf(\/|$)/.test(location.pathname);
 const TITLE = document.title;
+const PAGE_LOAD = pageLoad(takeUpdateReload()); // how this page was loaded, for the env line (+update: update.ts's reload)
 const MUSHAF_TITLE = 'المُسَمِّع · وضع المصحف';
 
 // Guests the owner lets try the app on his Gemini key: their key starts «g-» (worker GUEST_KEYS). Their audio is not kept.
@@ -352,7 +353,8 @@ export const App: React.FC = () => {
     const onVis = () => {
       if (document.hidden || session.current || Date.now() - checkedAt < 60_000) return;
       checkedAt = Date.now();
-      reloadIfStale(() => !session.current);
+      // (not while a start is still connecting: session.current is set only once the session is built)
+      reloadIfStale(() => !session.current && !startedAt.current, () => markUpdateReload());
     };
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
@@ -829,7 +831,7 @@ export const App: React.FC = () => {
       if (log.length > 20000) log.splice(0, 1000);
     };
     if (BUILD) onEvent(`build ${BUILD}`);
-    onEvent(`env ${envLine(accessKey, geminiKey, isGuest(accessKey))}`);
+    onEvent(`env ${envLine(accessKey, geminiKey, isGuest(accessKey), { load: PAGE_LOAD, age: performance.now() })}`);
     if (device.current) onEvent(`device ${device.current}`);
     try {
       const lacks = unsupported();

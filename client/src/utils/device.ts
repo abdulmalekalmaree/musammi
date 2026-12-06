@@ -18,8 +18,8 @@ export function worthSaving(lines: number, events: string[], toServer: boolean, 
 
 /** What this browser has, as one of the session's first events: the first thing to read when a device misbehaves.
  *  key: how the session is paid for and saved — `link` the owner's private link (his server, with its audio),
- *  `guest`, `none+own` a Gemini key alone (kept on that phone only). */
-export function envLine(accessKey: string | null, geminiKey: string | null, guest: boolean): string {
+ *  `guest`, `none+own` a Gemini key alone (kept on that phone only). load/page: how the page was loaded and its age. */
+export function envLine(accessKey: string | null, geminiKey: string | null, guest: boolean, page?: { load: string; age: number }): string {
   const has = (x: unknown) => (x ? 1 : 0);
   const nav = (typeof navigator === 'undefined' ? {} : navigator) as Navigator & { deviceMemory?: number; connection?: { effectiveType?: string } };
   let recorder = 'none';
@@ -43,6 +43,8 @@ export function envLine(accessKey: string | null, geminiKey: string | null, gues
     `cores=${nav.hardwareConcurrency ?? '?'}`,
     `net=${nav.connection?.effectiveType ?? '?'}`,
     `screen=${typeof screen === 'undefined' ? '?' : `${screen.width}x${screen.height}`}`,
+    // how the page was loaded (autoStart.ts pageLoad) and how long before this start: a start at page=0s came by itself
+    ...(page ? [`load=${page.load}`, `page=${Math.round(page.age / 1000)}s`] : []),
   ].join(' ');
 }
 

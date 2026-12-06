@@ -62,3 +62,48 @@ export class AutoStart {
     clearTimeout(this.timer);
   }
 }
+
+// The mark update.ts leaves for the page it reloads (sessionStorage: this tab only, kept across its reload). It only
+// names the load in the session's env line (`load=reload+update`): the reloaded page starts as any launch does.
+export const UPDATE_RELOAD_KEY = 'hifz_warsh_update_reload';
+export const UPDATE_RELOAD_MS = 60_000; // an older mark is not this page's reload
+type PageStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+function tabStore(): PageStore | null {
+  try {
+    return sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** update.ts reloads this page onto a newer build: say so to the page it loads. */
+export function markUpdateReload(store: PageStore | null = tabStore(), now = Date.now()) {
+  try {
+    store?.setItem(UPDATE_RELOAD_KEY, String(now));
+  } catch {}
+}
+
+/** Whether this page was loaded by update.ts's reload (read once, at the page's start: the mark is removed). */
+export function takeUpdateReload(store: PageStore | null = tabStore(), now = Date.now()): boolean {
+  try {
+    const raw = store?.getItem(UPDATE_RELOAD_KEY);
+    if (!raw) return false;
+    store!.removeItem(UPDATE_RELOAD_KEY);
+    const age = now - Number(raw);
+    return age >= 0 && age < UPDATE_RELOAD_MS;
+  } catch {
+    return false;
+  }
+}
+
+/** How this page was loaded, for the session's env line: navigate | reload | back_forward | prerender, `+discarded`
+ *  (the browser reloaded a page it had discarded), `+update` (update.ts's reload). */
+export function pageLoad(update: boolean): string {
+  let type = '?';
+  let discarded = false;
+  try {
+    type = (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type ?? '?';
+    discarded = !!(document as Document & { wasDiscarded?: boolean }).wasDiscarded;
+  } catch {}
+  return [type, discarded && 'discarded', update && 'update'].filter(Boolean).join('+');
+}
