@@ -19,10 +19,10 @@ const check = (label: string, ok: boolean, info: unknown, open = false) => {
 const idx = (s: number, a: number) => quran.findIndex((x) => x.s === s && x.a === a);
 const ways: [string, number, number][] = [['whole', 1, 0], ['2 breaths', 2, 0], ['3 breaths', 3, 0], ['chunks of 3', 1, 3]];
 const AYAT: [number, number][] = [[2, 59], [2, 89], [4, 90], [2, 135], [3, 83], [2, 148], [2, 149], [2, 172], [16, 115], [2, 12], [2, 90], [2, 58], [7, 162], [2, 282]];
-// Known open here, not this fix's: a first word too common to vote («ومن» 2:148-149, «يا أيها» 2:282) is left out of the
-// place found (X5's headFrom, 5f5ff9b, follows them); 2:149 in two breaths loses «ومن حيث خرجت فول وجهك شطر المسجد
-// الحرام», the words it shares with 2:148, with X5's change too.
-const OPEN = /^(2:148 (whole|2 breaths)|2:149 (whole|2 breaths)|2:282 .*)$/;
+// Known open here, not this fix's: 2:149 in two breaths loses «ومن حيث خرجت فول وجهك شطر المسجد الحرام», the words it
+// shares with 2:148. (A first word too common to vote, «ومن» 2:148-149, «يا أيها» 2:282, is followed since X5's headFrom,
+// 5f5ff9b: those 7 checks are out of OPEN on int-1206, X19.)
+const OPEN = /^2:149 2 breaths$/;
 for (const [s, a] of AYAT)
   for (const [how, parts, piece] of ways) {
     if (ayahWords[idx(s, a)].length < parts * 4) continue; // (a breath of two or three words is no first place)

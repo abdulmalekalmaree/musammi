@@ -191,5 +191,22 @@ const opened = (t: ReturnType<typeof session>, s: number, a: number) => {
   check('P9 (#9) he begins at 26:176 with the page at 26:160: no «أعد» back to 26:160', !/الآية 160\)/.test(r.back), { r, pos: t.pos(), ev: t.placeEv() });
 }
 
+// ── R7 (X14's rule in guessPlace). Resumed at 11:85, the guess is given 29:36-29:38 in one long chunk (30 words): it
+// keeps them all, as remember() does, and places him at 29:36 from its first word «وإلى», not from its seventh: the guess
+// kept only the last 24 words (X19). (guessPlace called on the chunk directly: through the transcript the tracker follows
+// this one long chunk at scattered words of 11:84-85 first, «ولا تعثوا في الأرض مفسدين» is 11:85's too, and the guess is
+// taken as confirmed there: open, X19.md)
+{
+  const t = session([11, 85, 2]);
+  const ok0 = !!t.s.guess;
+  t.s.locator = undefined;
+  t.s.guessPlace('وإلى مدين أخاهم شعيبا فقال يا قوم اعبدوا الله وارجوا اليوم الآخر ولا تعثوا في الأرض مفسدين فكذبوه فأخذتهم الرجفة فأصبحوا في دارهم جاثمين وعادا وثمودا وقد تبين لكم من مساكنهم', 0);
+  const T = t.s.tracker, id = quran.find((x) => x.s === 29 && x.a === 36).id, hits = new Set<number>(T.hits);
+  const ks: number[] = [];
+  for (let k = 0; T.ayahAt(k); k++) if (T.ayahAt(k).id === id) ks.push(k);
+  const missed = ks.filter((k) => !hits.has(k)).map((k) => ks.indexOf(k));
+  check('R7 a long chunk (29:36-38, 30 words) for the guess after a resume at 11:85: placed at 29, every word of 29:36 followed', ok0 && ks.length === 16 && !missed.length && t.pos().startsWith('29:'), { missed, n: ks.length, pos: t.pos(), ev: t.placeEv() });
+}
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);

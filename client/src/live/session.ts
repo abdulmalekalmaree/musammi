@@ -4157,7 +4157,9 @@ export class RecitationSession {
     if (!g || this.praying || this.exam || !m) return;
     if (!g.stretches && t.ayahAt(t.hits[hitsBefore] ?? -1)?.id === g.at.id) return void (this.guess = null);
     // (a word said again over the cut, «شعيبا. | شعيبا فقال», once: a word read twice is no reading at any place)
-    g.words = notAyahWords([...g.words, ...normalizeTranscript(chunk).split(' ').filter((w) => w.length >= 2)]).filter((w, i, a) => w !== a[i - 1]).slice(-24);
+    // (...and never fewer than this chunk's own words, as remember() keeps them: a long first chunk keeps its head, X14)
+    const ws = normalizeTranscript(chunk).split(' ').filter((w) => w.length >= 2);
+    g.words = notAyahWords([...g.words, ...ws]).filter((w, i, a) => w !== a[i - 1]).slice(-Math.max(24, ws.length));
     g.stretches++;
     this.locator ??= new MushafLocator(m.quran);
     const found = this.readsAtOne(g.words, true);
