@@ -676,6 +676,9 @@ export class RecitationSession {
   private endAt = 0;
   private startAt = 0;
   private linkMs: number[] = [];
+  // quietCut: nothing but his voice went out since the last activityEnd (no note, no tool's answer) and no tool call came
+  // in: no answer to that stretch can have been cut short, so an «interrupted» now is the reopen's before it (genBegins)
+  private quietCut = false;
   private gen: GenOf | null = null;
   private endSeen: GenOf | null = null;
   private drops: number[] = []; // when the connection dropped lately
@@ -1604,6 +1607,7 @@ export class RecitationSession {
               this.closing = true;
               this.noteTurnUntil = 0; // (a note's turn, if one was waiting, went with the old connection)
               this.gen = null; // (…and so did the generation in progress, its turnComplete never to come)
+              this.quietCut = false; // (and the last cut: nothing on this connection answers it)
               this.reopen();
               // after a drop (the context may lack the last moments), or a handover into a new context: where we are
               if (!first && (!handover || fresh)) this.afterReconnect(handover && fresh);
@@ -1917,7 +1921,9 @@ export class RecitationSession {
     if ((obj as { realtimeInput?: { activityEnd?: unknown } })?.realtimeInput?.activityEnd) {
       this.turnNo++;
       this.endAt = Date.now();
+      this.quietCut = true;
     } else if ((obj as { realtimeInput?: { activityStart?: unknown } })?.realtimeInput?.activityStart) this.startAt = Date.now();
+    else if (!(obj as { realtimeInput?: { audio?: unknown } })?.realtimeInput?.audio) this.quietCut = false; // (a note, a tool's answer…)
     const s = JSON.stringify(obj);
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(s.includes('ے') ? s.replaceAll('ے', 'ي') : s);
@@ -2966,6 +2972,16 @@ export class RecitationSession {
     }
     this.gen!.at = now;
     if (sc.interrupted) this.gen!.cut = true;
+    // An «interrupted» with the turn closed, when nothing but his voice went out since the cut (quietCut): only the
+    // activityStart before the cut can have cut a generation short, so it is the answer before, however late it comes
+    // (a link slower than the window above: X4 12-06; in the 260 logged runs 42 of 42 such were the reopen's, 0-80 ms
+    // after an owed cut). Its turnComplete then reopens nothing; no answer of this stretch is touched. (Not after a
+    // generationComplete: the turn was due to open on it; an «interrupted» behind one comes from an activityStart.)
+    if (sc.interrupted && this.closing && this.quietCut && !this.gen!.ended && this.gen!.turn >= this.turnNo) {
+      this.gen!.turn = this.turnNo - 1;
+      // (kept with the session: how late the link brought it, so his phone's cases can be counted)
+      this.ev.onEvent(`late «interrupted» ${now - this.endAt} ms after the cut: the answer before`);
+    }
   }
 
   /** The end of a generation (generationComplete, turnComplete): is it the end of an answer to a turn before the last
@@ -3232,6 +3248,7 @@ export class RecitationSession {
       this.idleTimer = setTimeout(() => this.reopen(), 1500);
     }
     if (msg.toolCall?.functionCalls) {
+      this.quietCut = false; // (an answer that calls a tool may be cut short by the tool's own answer: genBegins)
       const names: string[] = msg.toolCall.functionCalls.map((c: { name: string }) => c.name);
       // with its arguments: 11-09 22:51 logged «tool set_option» twice and nothing tells what the model asked for
       const args = msg.toolCall.functionCalls.map((c: { args?: unknown }) => (c.args && Object.keys(c.args).length ? JSON.stringify(c.args).slice(0, 80) : '')).filter(Boolean);

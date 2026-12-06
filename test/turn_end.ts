@@ -546,5 +546,79 @@ const STALE = 'turn end of the answer before this cut';
   check('17. after an answer that never ended, the next cut\'s answer opens the turn', a.startsWith('start') && !s.closing, a);
 }
 
+// ── X4 12-06: the old answer's end later than 300 ms + the round trip after the cut ──
+// The window (MIN_ANSWER_MS + the smallest of the last four round trips) holds on a steady link. On his phone the link
+// can slow for a moment: the «interrupted» that the reopen's activityStart brings then lands after the owed cut by more
+// than the window, and was taken for the new stretch's answer (its turnComplete reopened the turn before that answer).
+// An «interrupted» with the turn closed and nothing but his voice sent since the cut can only be the reopen's.
+function spike(late: number, oldSaid: boolean, note: boolean) {
+  const { s, events, teacher, mic, reads, srv, heard, says, out, wait } = session();
+  for (let k = 0; k < 2; k++) {
+    // two turns on a fast link: the window is 300 ms + 20 ms
+    reads(20);
+    heard('لكن الله يشهد بما أنزل إليك ');
+    wait(800);
+    says('<no speech>');
+    srv({ generationComplete: true });
+    wait(20);
+    srv({ interrupted: true });
+    srv({ turnComplete: true });
+  }
+  reads(20);
+  out();
+  heard('لكن الله يشهد بما أنزل إليك ');
+  s.handle({ voiceActivity: { type: 'ACTIVITY_END' } });
+  mic(loud, 8);
+  mic(quiet, 5); // he read on and stopped, the turn closed: the cut is owed
+  for (let i = 0; i < 100 && s.closing; i++) advance(10); // the model silent 1.5 s: the timer opens the turn
+  advance(10);
+  s.onMic(quiet.slice()); // the owed cut
+  const a = out();
+  if (note) s.send({ realtimeInput: { text: '(ملاحظة آلية من التطبيق: …)' } });
+  out();
+  wait(late); // the link slows: the answer the activityStart cut short says so this late
+  s.whyMute = () => '';
+  if (oldSaid) says('أحسنت');
+  srv({ interrupted: true });
+  srv({ turnComplete: true });
+  const b = out();
+  return { s, events, teacher, a, b, srv, says, out, wait };
+}
+{
+  // 18. the old answer, silent, cut short by the timer's reopen: its «interrupted» 700 ms after the owed cut
+  const { s, events, a, b, srv, says, out, wait } = spike(700, false, false);
+  check('18. a silent old answer\'s «interrupted» 700 ms after the owed cut (window 320 ms): no activityStart', a.endsWith('end') && b === '' && s.closing && events.some((e) => e.startsWith(STALE)), [a, b]);
+  wait(300);
+  says('<no speech>');
+  srv({ generationComplete: true });
+  check('18. the cut stretch\'s own answer opens the turn at once', out().startsWith('start') && !s.closing);
+}
+{
+  // 18b. the same with the old answer's words arriving late too: played as they come, its end opens nothing
+  const { s, teacher, a, b, srv, says, out, wait } = spike(700, true, false);
+  check('18b. an old answer that spoke, cut short, 700 ms late: no activityStart', a.endsWith('end') && b === '' && s.closing, [a, b]);
+  check('18b. …and what it said was played', teacher.some((t) => /أحسنت/.test(t)), teacher);
+  wait(300);
+  says('<no speech>');
+  srv({ generationComplete: true });
+  check('18b. the cut stretch\'s own answer opens the turn at once', out().startsWith('start') && !s.closing);
+}
+{
+  // 18c. a note went out since the cut: an «interrupted» may be the note's doing on this stretch's answer: as before
+  const { s, b } = spike(700, false, true);
+  check('18c. a note sent since the cut: the «interrupted» and turnComplete open the turn as before', b.startsWith('start') && !s.closing, b);
+}
+{
+  // 18d. the common case, untouched: the stretch's own answer 700 ms after the cut opens the turn on its generationComplete
+  const { s, reads, srv, heard, says, out, wait } = session();
+  reads(20);
+  out();
+  heard('لكن الله يشهد بما أنزل إليك ');
+  wait(700);
+  says('<no speech>');
+  srv({ generationComplete: true });
+  check('18d. an answer 700 ms after its cut: the turn opens on its generationComplete', out() === 'start' && !s.closing);
+}
+
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);
