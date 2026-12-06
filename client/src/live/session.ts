@@ -3717,7 +3717,10 @@ export class RecitationSession {
     // from its fourth word: «الذين كفروا وصدوا» of 47:1 never written, 12-05 03:30, W6 §5)
     // (a greeting and the isti'adha are no ayah's words: left in, they stood before his first phrase, which then read
     // at no single place and was not read at the place the teacher opened: 12-05 15:56, notAyahWords)
-    this.unplaced = notAyahWords([...this.unplaced, ...normalizeTranscript(chunk).split(' ').filter((w) => w.length >= 2)]).slice(-24);
+    // (...and never fewer than this chunk's own words: a long ayah written in one chunk, as his first words, lost the
+    // words before its last 24 and was placed and followed from there: 2:59, 2:89, 4:90 read whole, X5/X14 12-06)
+    const ws = normalizeTranscript(chunk).split(' ').filter((w) => w.length >= 2);
+    this.unplaced = notAyahWords([...this.unplaced, ...ws]).slice(-Math.max(24, ws.length));
   }
 
   // ── mushaf mode ────────────────────────────────────────────────────────
