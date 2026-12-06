@@ -16,6 +16,7 @@
 import { readFileSync } from 'node:fs';
 import { RecitationSession } from '../client/src/live/session';
 import { PositionTracker, rangeFrom } from '../client/src/live/reference';
+import { normalizeTranscript } from '../client/src/utils/arabic';
 (globalThis as any).WebSocket = { OPEN: 1 };
 const R = 'client/public/riwayat/';
 const load = (k: string, f: string) => JSON.parse(readFileSync(`${R}${k}/${f}`, 'utf8'));
@@ -144,6 +145,41 @@ const right = (r: ReturnType<typeof feed>) => r.seen === r.exact && r.jumps === 
   ];
   for (const [label, at, words] of slips) {
     const r = feed(at, [words]);
+    check(label + ': a word changed', !right(r), r);
+  }
+}
+
+// ── 1b. X26: the narrow naql rule (reference.ts naqlSpellings) ──────────────────────────────────────────────────────
+/** Ayah s:a as the transcript writes it, with the two words `pair` (unvowelled, as in the mushaf) said as `heard`. */
+const ayahWith = (s: number, a: number, pair: string, heard: string) => {
+  const x = ayah(s, a), ws = normalizeTranscript(x.c || x.t).split(' ');
+  const text = ws.join(' ');
+  if (!text.includes(pair)) throw new Error(`no «${pair}» in ${s}:${a}: ${text}`);
+  return text.replace(pair, heard);
+};
+{
+  const cases: [string, [number, number, number], string[]][] = [
+    ['N1 J1 #41: «ولا تحزن إن منجوك» for «وَلَا تَحْزَنِ اِنَّا مُنَجُّوكَ» (the final «ا» of «إنّا» lost) is read right', [29, 33, 13], ['ولا تحزن إن منجوك وأهلك']],
+    ['N2 …the same across two pieces («ولا تحزن» | «إن منجوك»)', [29, 33, 13], ['ولا تحزن', 'إن منجوك وأهلك']],
+    ['N3 …the two heard as one word («تحزننا»)', [29, 33, 13], ['ولا تحزننا منجوك وأهلك']],
+    ['N4 the hamza moved: «من جر» for «مِنَ اَجْرٍ» (26:180) is read right', [26, 180, 0], ['وما أسألكم عليه من جر إن أجري إلا على رب العالمين']],
+  ];
+  for (const [label, at, pieces] of cases) {
+    const r = feed(at, pieces);
+    check(label, right(r), r);
+  }
+  // controls: what X26 left out on purpose, each a real wording elsewhere in the mushaf (scripts/naql_collisions.ts)
+  const slips: [string, [number, number], string, string][] = [
+    ['N5 control: «إنا جيري» for «اِنَ اَجْرِيَ» (J11, 26:180: a ya inside «أجري» and the vowel letter on «إن»)', [26, 180], 'ان اجري', 'انا جيري'],
+    ['N6 control: «ولا تحزني إنا» (28:7\'s wording) for «وَلَا تَحْزَنِ اِنَّا» (29:33)', [29, 33], 'تحزن انا', 'تحزني انا'],
+    ['N7 control: «من أهله» for «مِنَ اَهْلِهَا» (12:26; 4:35 has both)', [12, 26], 'من اهلها', 'من اهله'],
+    ['N8 control: «إذا أنتم» for «إِذَ اَنتُمْ» (3:79; «إذا أنتم» is 30:19\'s)', [3, 79], 'اذ انتم', 'اذا انتم'],
+    ['N9 control: «إنا أوحينا» for «أَنَ اَوْحَيْنَا» (10:2; 4:162\'s wording)', [10, 2], 'ان اوحينا', 'انا اوحينا'],
+    ['N10 control: «ومن أهلها» for «مِنَ اَهْلِهَا» (a «و» said)', [12, 26], 'من اهلها', 'ومن اهلها'],
+    ['N11 control: «وإذ نجيناكم من» (2:49\'s wording) for «وَإِذَ اَنجَيْنَٰكُم مِّنَ» (7:141): the one pair whose hamza is kept', [7, 141], 'واذ انجيناكم', 'واذ نجيناكم'],
+  ];
+  for (const [label, [s, a], pair, heard] of slips) {
+    const r = feed([s, a, 0], [ayahWith(s, a, pair, heard)]);
     check(label + ': a word changed', !right(r), r);
   }
 }

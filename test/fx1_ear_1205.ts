@@ -128,8 +128,13 @@ function opinion(at: [number, number, number], pieces: string[], ear: string, ho
   check('3 «وضاق … إن منجوك» (live) / «وضاقت … انا منجوك» (ear): not right since INT1 (a ta more at the end)', !o.right && /وَضَاقَ/.test(o.why), o);
   o = opinion([29, 33, 7], ['وضاقت بهم ذرعا وقالوا لا تخف', 'ولا تحزن إن منجوك'], 'وضاقت بهم ذرعا وقالوا لا تخف ولا تحزن انا منجوك واهلك');
   check('3 control: «وضاقت» in both: not right', !o.right, o);
+  // (X26, 12-06: «تَحْزَنِ اِنَّا» is said with Warsh's naql, «تحزنِنّا»; «تحزن إن» is how the transcript writes those sounds
+  // (the hamza moved, the final long «ا» lost: reference.ts naqlSpellings), and J1 #41 heard «إنّا» on the audio where
+  // the live transcript wrote «إن». A real slip there changes another letter: «إنه», «تحزنوا»)
   o = opinion([29, 33, 7], ['وضاق بهم ذرعا وقالوا لا تخف', 'ولا تحزن إن منجوك'], 'وضاق بهم ذرعا وقالوا لا تخف ولا تحزن إن منجوك واهلك');
-  check('3 control: «إن منجوك» in both: not right', !o.right, o);
+  check('3 «إن منجوك» in both: the naql of «تَحْزَنِ اِنَّا» as the transcript writes it, read right (X26)', o.right, o);
+  o = opinion([29, 33, 7], ['وضاق بهم ذرعا وقالوا لا تخف', 'ولا تحزن إنه منجوك'], 'وضاق بهم ذرعا وقالوا لا تخف ولا تحزن إنه منجوك واهلك');
+  check('3 control: «إنه منجوك» in both: not right', !o.right, o);
 }
 
 // ── 4. 11-27 20:48, 143 s, 31:15 «…مِثْقَالَ حَبَّةٖ مِّنْ خَرْدَلٖ فَتَكُن فِے صَخْرَةٍ» ────────────────────────────────────────────────────

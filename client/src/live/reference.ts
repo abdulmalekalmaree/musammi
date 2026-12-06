@@ -435,6 +435,28 @@ function afterMadd(prev: { t?: string } | undefined, W: { w: string; t?: string 
   return !!prev?.t && !!W?.t && /\u0653[\u06D6-\u06DC]*$/.test(prev.t) && W.w.length <= 2 && /^[\u0623\u0625]/.test(W.t);
 }
 
+/** A word the mushaf prints with Warsh's naql: a bare alif with a vowel, then a letter (not hamzat al-wasl, which carries
+ *  a small mark: \u00AB\u0627\u064E\u06EC\u0644\u0652\u00BB, \u00AB\u0627\u0650\u06EA\u0633\u0652\u062A\u064E\u0648\u0652\u0642\u064E\u062F\u064E\u00BB, \u00AB\u0627\u064F\u06DF\u062F\u0652\u0639\u064F\u00BB). */
+export const NAQL = /^\u0627[\u064E\u064F\u0650](?![\u06DF\u06EA\u06EC])/;
+/** How a transcript may write a naql pair, word A then word B (B a NAQL word), when he read it right (X26, 12-06). The
+ *  naql moves B's hamza vowel onto A's last consonant, so the letters may change only where the two words meet: B's alif
+ *  (the hamza moved) may be lost, and the two may be written as one word. Besides that only «إنّا/أنّا/أنا» may lose its
+ *  final «ا», «إن» (J1 #41: «ولا تحزن إن منجوك» for «وَلَا تَحْزَنِ اِنَّا مُنَجُّوكَ», 11-26 23:30, 905 s). Nothing else: a letter
+ *  inside either word, a letter said that the mushaf has not, a case ending or a pronoun changed is a slip still.
+ *  Left out on purpose, as they make real wordings of the mushaf (scripts/naql_collisions.ts): the long letter of the
+ *  moved vowel written on A («إذا أنتم» for «إِذَ اَنتُمْ», «إنا أوحينا» for «أَنَ اَوْحَيْنَا», «تحزني إنا» for «تَحْزَنِ اِنَّا»),
+ *  and any other final «ا» of B («أهله» for «اَهْلِهَا», «أردن» for «اَرَدْنَا»). `two`: as two words; `one`: as one word.
+ *  X15's rule (80c520c) read the two words by their consonants alone, every alif and inner long vowel free: it read
+ *  «قال إن» for «قُلِ اِن» right, and the like (X19). */
+export function naqlSpellings(A: { w: string; t?: string }, B: { w: string; t?: string }): { two: [string, string][]; one: string[] } {
+  if (!A.t || !B.t || !NAQL.test(B.t) || B.w[0] !== 'ا' || B.w.length < 3) return { two: [], one: [] };
+  // (one pair only, of the whole mushaf, whose hamzaless spelling is another place's wording that goes on as it does:
+  // 7:141 «وَإِذَ اَنجَيْنَٰكُم مِّنَ ءَالِ فِرْعَوْنَ», 2:49 «وَإِذْ نَجَّيْنَٰكُم مِّنَ ءَالِ فِرْعَوْنَ»; scripts/naql_collisions.ts)
+  const seconds = A.w === 'واذ' && B.w === 'انجيناكم' ? [B.w] : [B.w, B.w.slice(1)];
+  if (B.w === 'انا') seconds.push('ان');
+  return { two: seconds.map((b) => [A.w, b] as [string, string]), one: seconds.map((b) => A.w + b) };
+}
+
 /** How close heard `w` is to a word as this riwaya's mushaf has it, in the spellings a transcript gives it: `c`'s «ءا» is
  *  its «ا» («ءامنوا» / «امنوا»); `c`'s «اا», the madd after a hamza carried to the word before in Warsh («قَدْ كَانَتَ اٰيَٰتِے»,
  *  c «ااياتي»; «اٰيَٰتِنَا», «اَ۬لَاٰيَٰتِ»: where the word has another dagger alif the spoken form drops both), its one alif; the
@@ -927,6 +949,51 @@ export class PositionTracker {
       (a === 'وي' && W[k].w.startsWith('ويك')) || (/^ف?مال$/.test(W[k].w) && a === W[k].w.slice(0, -1)));
   }
 
+  /** Warsh's naql (X15's case, X26's narrow rule, 12-06): a hamza after a word ending in a consonant is dropped and its
+   *  vowel said on that consonant («وَلَا تَحْزَنِ اِنَّا مُنَجُّوكَ»: «…تَحْزَنِنَّا…»). The transcript then writes the two words
+   *  with a letter more or less where they meet: «ولا تحزن إن منجوك» (11-26 23:30, 905 s, J1 #41), right on the audio, a
+   *  word changed, and «أعد» played. Heard words that are a naql pair of the mushaf near his place as naqlSpellings
+   *  allows are that pair. Not at a farsh word (a Hafs form there is the owner's question, m-hafs), not in salat
+   *  (strict), not a heard word that is the mushaf's own word somewhere near. */
+  private naql(ws: string[]): string[] {
+    if (this.strict || ws.length === 0) return ws;
+    const out = [...ws], used = new Set<number>();
+    const lo = Math.max(1, this.ptr - 2), hi = Math.min(this.words.length, this.ptr + ws.length + 3);
+    const pairs: number[] = [];
+    for (let k = lo; k < hi; k++) if (this.words[k].t && NAQL.test(this.words[k].t!) && !this.words[k - 1].h && !this.words[k].h) pairs.push(k);
+    // (a heard word that is the mushaf's own word somewhere near is that word, not a piece of a pair)
+    const elsewhere = (w: string, k: number) => !this.exactly(w, k) && !this.exactly(w, k - 1) && [...Array(hi - lo + 2).keys()].some((d) => this.exactly(w, lo - 1 + d));
+    for (const k of pairs) {
+      const [A, B] = [this.words[k - 1], this.words[k]];
+      const { two, one } = naqlSpellings(A, B);
+      for (let i = 0; i < out.length; i++) {
+        if (used.has(i)) continue;
+        // the two words heard here (not already the mushaf's own)
+        if (i + 1 < out.length && !used.has(i + 1) && !(this.exactly(out[i], k - 1) && this.exactly(out[i + 1], k)) && two.some(([a, b]) => a === out[i] && b === out[i + 1]) && !elsewhere(out[i], k) && !elsewhere(out[i + 1], k)) {
+          out.splice(i, 2, A.w, B.w);
+          used.add(i).add(i + 1);
+          break;
+        }
+        // …or the two heard as one
+        if (one.includes(out[i]) && !elsewhere(out[i], k)) {
+          out.splice(i, 1, A.w, B.w);
+          const after = [...used].filter((j) => j > i);
+          after.forEach((j) => used.delete(j));
+          after.forEach((j) => used.add(j + 1));
+          used.add(i).add(i + 1);
+          break;
+        }
+      }
+    }
+    // …or the first of them was the last word heard before this piece, followed at its place as the mushaf has it
+    const k = (this.trail.at(-1) ?? -2) + 1;
+    if (!used.has(0) && pairs.includes(k) && !this.exactly(out[0], k) && !elsewhere(out[0], k) && this.exactly(this.said.at(-1) ?? '', k - 1)) {
+      const A = this.words[k - 1];
+      if (naqlSpellings(A, this.words[k]).two.some(([a, b]) => a === A.w && b === out[0])) out[0] = this.words[k].w;
+    }
+    return out;
+  }
+
   /** The range's words that hold the vocative «يا» joined to them (VOCATIVE), in every form a transcript may write once
    *  its «يا» and the word after it are put together (joinVocative). */
   private vocative = new Set<string>();
@@ -1314,7 +1381,7 @@ export class PositionTracker {
       else if (W && due && heard.length >= 2 && heard[0].length <= 3 && this.tailRest.length >= 2 && heard[0].includes(this.tailRest[0]) && simWord(heard[0], due) < 0.72 && simWord(heard[0], W) < 0.72 && simWord(heard[1], due) >= 0.88) heard.shift();
       this.tailOf = -1;
     }
-    const ws = heard;
+    const ws = this.naql(heard);
     const opening = this.opens && ws.length > 0; // its first word opens a stretch
     if (ws.length) this.opens = false;
     if (ws.length >= 4) this.tail = []; // a piece long enough to be placed by itself
