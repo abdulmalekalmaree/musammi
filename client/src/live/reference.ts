@@ -363,6 +363,49 @@ export function joinLetters(text: string): string {
 
 // The surahs' opening letters as normalizeTranscript writes them (the one-letter ones are not matched at all).
 const OPENINGS = new Set(['الم', 'المص', 'الر', 'المر', 'كهيعص', 'طه', 'طسم', 'طس', 'يس', 'حم', 'عسق']);
+
+// ── One word in the mushaf, several in the transcript, or the other way (review R1 §2, X5 2026-12-06) ──
+// The tracker follows word for word: a transcript that writes a word of the mushaf as two («ها أنتم» for «هَٰٓأَنتُمْ»,
+// «إن ما» for «إِنَّمَا», «لكي لا» for «لِكَيْلَا», «ألف لام ميم» for «الٓمِّٓ»), or two of its words as one («فيما» for «فِے مَا»,
+// «ألا» for «أَن لَّا»: the rasm's مقطوع and موصول, which modern spelling writes its own way), left a word that fitted
+// nowhere or a word changed: no guard vouched for the stretch, and the ayah's words stayed unread on the screen. His
+// sessions: «الف لام» 11-08 00:45, «الف لام را» 11-27 14:11, «الف لام ميم» 12-05 23:36 (none followed: «تلاوة لم
+// أتابعها»), «ها انتم هؤلاء» 11-21 23:26, «لكي لا» 10-29 06:13, «ان ما» for «إنما» 10-31 21:20, «فيما» for «فِے مَا»
+// 11-02 19:52, «ما لهذا» for «مَالِ هَٰذَا» 11-05. PositionTracker.fit puts the transcript's words as the mushaf has
+// them at his place before they are followed; the sounds are the same either way, so no slip is hidden by it.
+/** The names of the letters that open surahs, as a transcript writes them (longest first). */
+const LETTER_NAMES: [string, string][] = [['الف', 'ا'], ['لام', 'ل'], ['ميم', 'م'], ['صاد', 'ص'], ['راء', 'ر'], ['را', 'ر'], ['كاف', 'ك'], ['هاء', 'ه'], ['ها', 'ه'], ['ياء', 'ي'], ['يا', 'ي'], ['عين', 'ع'], ['طاء', 'ط'], ['طا', 'ط'], ['سين', 'س'], ['حاء', 'ح'], ['حا', 'ح'], ['قاف', 'ق'], ['نون', 'ن']];
+const ONE_LETTER: Record<string, string> = { ص: 'صاد', ق: 'قاف', ن: 'نون' };
+/** A transcript's word as opening letters: «الف» → «ا», «ميم» → «م», «طاسين» → «طس», «حم» → «حم»; '' when it is not
+ *  made of those letters and their names alone. */
+export function asLetters(w: string): string {
+  let out = '';
+  for (let i = 0; i < w.length; ) {
+    const n = LETTER_NAMES.find(([name]) => w.startsWith(name, i));
+    if (n) [out, i] = [out + n[1], i + n[0].length];
+    else if ('المصركهيعطسحقن'.includes(w[i])) out += w[i++];
+    else return '';
+  }
+  return out;
+}
+/** Two words written as one: one after the other, and as the rasm joins them («من ما» → «مما», «عن ما» → «عما», «أن لا»
+ *  → «ألا», «أن لن» → «ألن», «إن لم» → «إلم», «إن ما» → «إما», «أم من» → «أمن», «ها أنتم» → «هأنتم»). */
+function joined(a: string, b: string): string[] {
+  const out = [a + b];
+  if (a.endsWith('ا') && b.startsWith('ا')) out.push(a + b.slice(1));
+  const core = a.replace(/^[وف](?=..)/, ''), pre = a.slice(0, a.length - core.length);
+  if ((core === 'من' || core === 'عن') && b.startsWith('م')) out.push(pre + core[0] + b);
+  if (core === 'ان' && /^(لا|لن|لم|ما)$/.test(b)) out.push(pre + 'ا' + b);
+  if (core === 'ام' && b.startsWith('م')) out.push(pre + 'ا' + b);
+  return out;
+}
+/** The small words the rasm writes now joined to the word before them, now apart. */
+const JOINED_TAILS = ['ما', 'لا', 'لن', 'لم', 'من'];
+/** ...and the particles they join («إن ما», «أن لا», «من ما», «عن ما», «أم من», «في ما», «كل ما», «أين ما», «لكي لا»). */
+const SPLIT_HEAD = /^[وف]?(ان|من|عن|ام|في|كل|اين|لكي|كي|بيس|بئس)$/;
+/** A word of the mushaf that every transcript writes in several words. */
+const SAID_AS: Record<string, string[][]> = { يبنؤم: [['يا', 'ابن', 'ام'], ['يابن', 'ام'], ['يبن', 'ام'], ['يا', 'بن', 'ام']] };
+const FIT_NEAR = 6; // words on either side of where a word of the stretch is due
 /** Opening letters the transcript wrote as another opening that begins like the place's own, or that it begins («طسم»
  *  for «طس», «الم» for «المص»). `true`: they are taken for the place's own (PositionTracker.openingLetters), read
  *  right, and a stretch that holds them is vouched for against the teacher's «أعد» (F's rule of 2026-11-21). `false`:
@@ -736,6 +779,131 @@ export class PositionTracker {
       .join(' ');
   }
 
+  /** The range's words that are a surah's opening letters (index into words). */
+  private openings = new Set<number>();
+  private forms(k: number): string[] {
+    const W = this.words[k];
+    if (!W) return [];
+    const a = W.w.replace(/ءا/g, 'ا');
+    return [W.w, ...(a !== W.w ? [a] : []), ...(W.v ? [W.v] : [])];
+  }
+  /** `s` is the mushaf's word k, letter for letter (in one of the forms a transcript writes it in). */
+  private isWord(k: number, s: string): boolean {
+    return this.forms(k).some((f) => seatFold(f) === seatFold(s));
+  }
+
+  /** The transcript's words as the mushaf has them where he is due (`from`: the word due when the text begins), when
+   *  the two write the same sounds in another number of words:
+   *  - a surah's opening letters said by their names, or letter by letter: the mushaf's one word;
+   *  - two words that make one word of the mushaf there («إن ما» / «إِنَّمَا», «ها أنتم» / «هَآنتُمْ», «يا ابن أم» / «يَبْنَؤُمَّ»): joined;
+   *  - one word that is two of the mushaf's there («فيما» / «فِے مَا», «ألا» / «أَن لَّا»): the two;
+   *  - «ما لهذا» for «مَالِ هَٰذَا», the lam the rasm leaves with «ما».
+   *  Each only where the mushaf has that writing nearer to the word due (FIT_NEAR) than the transcript's own. */
+  private fit(text: string, from = this.ptr): string {
+    const ws = text.split(' ').filter(Boolean);
+    const W = this.words;
+    if (!W.length || !ws.length) return text;
+    const out: string[] = [];
+    let n = 0; // the words so far (two letters or more: the others are not followed)
+    const push = (...xs: string[]) => {
+      for (const x of xs) {
+        out.push(x);
+        if (x.length >= 2) n++;
+      }
+    };
+    words: for (let i = 0; i < ws.length; ) {
+      const e = from + n, lo = Math.max(0, e - FIT_NEAR), hi = Math.min(W.length, e + FIT_NEAR + 1);
+      const a = ws[i], b = ws[i + 1];
+      // (the nearest word of the mushaf that passes, as its distance from the word due and its index)
+      const near = (ok: (k: number) => boolean): [number, number] => {
+        let d = Infinity, at = -1;
+        for (let k = lo; k < hi; k++) if (Math.abs(k - e) < d && ok(k)) [d, at] = [Math.abs(k - e), k];
+        return [d, at];
+      };
+      // opening letters, by their names or one by one
+      for (let k = Math.max(0, e - 2); k < Math.min(W.length, e + 3) && this.openings.size; k++) {
+        if (!this.openings.has(k)) continue;
+        const own = W[k].w;
+        let letters = '', j = i;
+        while (j < ws.length && letters.length < own.length) {
+          const l = asLetters(ws[j]);
+          if (!l || !own.startsWith(letters + l)) break;
+          letters += l;
+          j++;
+        }
+        if (letters !== own || (j - i === 1 && a === own && !W[k].v)) continue;
+        push(W[k].v ?? own);
+        i = j;
+        continue words;
+      }
+      // a word of the mushaf that is several words said
+      for (let k = lo; k < hi; k++) {
+        const seq = (SAID_AS[W[k].w] ?? []).find((q) => q.every((w, j) => ws[i + j] === w));
+        if (!seq) continue;
+        push(W[k].w);
+        i += seq.length;
+        continue words;
+      }
+      if (b !== undefined) {
+        // two words for one of the mushaf's
+        const J = joined(a, b).map(seatFold);
+        const [dJ, kJ] = near((k) => this.forms(k).some((f) => J.includes(seatFold(f))));
+        const [dP] = near((k) => this.isWord(k, a) && this.isWord(k + 1, b));
+        if (dJ < dP) {
+          push(this.forms(kJ).find((f) => J.includes(seatFold(f)))!);
+          i += 2;
+          continue;
+        }
+        // «مَالِ هَٰذَا»: «ما لهذا»
+        const [dL, kL] = near((k) => /^ف?مال$/.test(W[k].w) && a === W[k].w.slice(0, -1) && this.forms(k + 1).some((f) => seatFold('ل' + f.replace(/^ال/, 'ل')) === seatFold(b)));
+        if (dL < dP) {
+          push(W[kL].w, this.forms(kL + 1).find((f) => seatFold('ل' + f.replace(/^ال/, 'ل')) === seatFold(b))!);
+          i += 2;
+          continue;
+        }
+      }
+      // one word for two of the mushaf's
+      if (a.length >= 3) {
+        const A = seatFold(a);
+        const two = (k: number) => {
+          for (const x of this.forms(k)) for (const y of this.forms(k + 1)) if (x.length >= 2 && y.length >= 2 && joined(seatFold(x), seatFold(y)).includes(A)) return [x, y];
+          return null;
+        };
+        const [dS, kS] = near((k) => !!two(k));
+        const [dW] = near((k) => this.isWord(k, a));
+        if (dS < dW) {
+          push(...two(kS)!);
+          i++;
+          continue;
+        }
+      }
+      push(a);
+      i++;
+    }
+    return out.join(' ');
+  }
+
+  /** The last words of the text so far (`tail`) may be the first of the several words a transcript writes for one word
+   *  of the mushaf due there (`at`): the opening letters' names so far («الف لام» of «الٓمِّٓ»), or a word that makes
+   *  the mushaf's with a small word after it («إن» of «إِنَّمَا», «لكي» of «لِكَيْلَا», «ها» of «هَآنتُمْ», «ما» of «مَالِ»). feed
+   *  keeps them until the next word comes, as it keeps a «يا». Never a word that is the mushaf's own there. `near`: the
+   *  words on either side of `at` it may be. */
+  private opensWord(tail: string[], at: number, near = 1): boolean {
+    const W = this.words;
+    const ks = [at - 1, at, at + 1].filter((k) => k >= 0 && k < W.length && Math.abs(k - at) <= near);
+    if (tail.length === 1 && ks.some((k) => this.isWord(k, tail[0]))) return false;
+    const letters = tail.map(asLetters);
+    // (a word that is a whole opening is no piece: «طس» for «طسم» stays the teacher's to judge, OPENINGS_VOUCH)
+    if (letters.every(Boolean) && !tail.some((w) => OPENINGS.has(w)) && ks.some((k) => this.openings.has(k) && W[k].w.length > letters.join('').length && W[k].w.startsWith(letters.join('')))) return true;
+    if (ks.some((k) => (SAID_AS[W[k].w] ?? []).some((q) => q.length > tail.length && tail.every((w, j) => q[j] === w)))) return true;
+    if (tail.length !== 1) return false;
+    // (the particles alone: «ربك» is a clipped «رَبِّكُمَا», never «ربك ما», w-kou-055 55:13)
+    const a = tail[0], tails = a === 'ها' ? ['انتم'] : SPLIT_HEAD.test(a) ? JOINED_TAILS : [];
+    return ks.some((k) =>
+      tails.some((y) => joined(a, y).some((j) => this.isWord(k, j))) ||
+      (a === 'وي' && W[k].w.startsWith('ويك')) || (/^ف?مال$/.test(W[k].w) && a === W[k].w.slice(0, -1)));
+  }
+
   /** The range's words that hold the vocative «يا» joined to them (VOCATIVE), in every form a transcript may write once
    *  its «يا» and the word after it are put together (joinVocative). */
   private vocative = new Set<string>();
@@ -949,6 +1117,7 @@ export class PositionTracker {
     this.ayat = ayat;
     this.words = [];
     this.vocative = new Set();
+    this.openings = new Set();
     ayat.forEach((x, idx) => {
       // letters only: the sajda sign «۩» is a token of its own in `c` (13 ayat), which put every printed word out of line
       // and a waqf mark printed inside a word before its last alif («مَفْعُولۖاً» 4:46, «حِوَلۖاٗ» 18:103) split it in two
@@ -984,7 +1153,12 @@ export class PositionTracker {
         if (t && SMALL_LETTER.test(t)) w = normalizeTranscript(saidSmall(t)).split(' ').join('') || w;
         // (the spoken form drops the dagger alif, as in «هذا»: where that is Hafs's own reading of the word, «يُخَٰدِعُونَ» /
         // «يخدعون», it is no form of this riwaya's word, or Hafs's reading counted as the mushaf's)
-        this.words.push({ w, idx, t, h, r: !!h && robustFarsh(w, h), v: v !== w && v !== h ? v : undefined, pk: at(k) });
+        // a surah's opening letters: one word here, said letter by letter (fit); the one-letter ones («صٓ», «قٓ», «نٓ») by
+        // their names, which is all a transcript can write of them (they were never followed: a word under two letters)
+        // (not «أَلَمْ» opening 94:1 and 105:1: the letters' names are said long, with the madd sign)
+        const opening = x.a === 1 && (OPENINGS.has(w) || !!ONE_LETTER[w]) && ws.slice(0, k).every((p) => OPENINGS.has(p)) && !(w === 'الم' && t && !/\u0653/.test(t));
+        if (opening) this.openings.add(this.words.length);
+        this.words.push({ w, idx, t, h, r: !!h && robustFarsh(w, h), v: opening && ONE_LETTER[w] ? ONE_LETTER[w] : v !== w && v !== h ? v : undefined, pk: at(k) });
         if (t ? VOCATIVE.test(t) : w.length >= 5 && /^[وف]?يا/.test(w)) for (const f of [w, v]) if (f) this.vocative.add(f);
       });
     });
@@ -1051,18 +1225,42 @@ export class PositionTracker {
    *  that word (we cannot tell which number he said, and when unsure there is no «أعد»). */
   private numbersAsWords(text: string): string {
     let k = this.ptr;
-    return text
-      .split(' ')
-      .map((t) => {
+    const ts = text.split(' ');
+    return ts
+      .map((t, i) => {
         if (!/^[0-9٠-٩]+[،.؟!]?$/.test(t)) {
           if (t.length >= 2) k++;
           return t;
         }
         for (let j = k; j < Math.min(k + 2, this.words.length); j++)
-          if (isNumberWord(this.words[j].w)) return (k = j + 1), this.words[j].w;
+          if (isNumberWord(this.words[j].w)) {
+            // one figure for a number of two words («تِسْعَةَ عَشَرَ»: «19»), unless the second is written after it («100 ألف»)
+            const two = this.words[j + 1], after = normalizeTranscript(ts[i + 1] ?? '');
+            if (two && two.idx === this.words[j].idx && isNumberWord(two.w) && sim(after, two.w) < 0.72) return (k = j + 2), `${this.words[j].w} ${two.w}`;
+            return (k = j + 1), this.words[j].w;
+          }
         return t;
       })
       .join(' ');
+  }
+
+  /** Where the complete words of `pending` end (`lastSpace`), less its last words when they wait for the word after
+   *  them (opensWord): the space before them, or -1 when nothing else is left. */
+  private heldFrom(lastSpace: number): number {
+    if (!this.words.length) return lastSpace;
+    const text = this.pending.slice(0, lastSpace);
+    const raw = [...text.matchAll(/\S+/g)];
+    const norm = (t: string) => normalizeTranscript(t);
+    for (let n = Math.min(5, raw.length); n >= 1; n--) {
+      const tail = raw.slice(-n).map((m) => norm(m[0]));
+      if (tail.some((w) => !w || w.length > 5)) continue; // (the pieces are short words)
+      const head = text.slice(0, raw[raw.length - n].index);
+      const at = this.ptr + this.fit(this.joinVocative(joinLetters(norm(head)))).split(' ').filter((w) => w.length >= 2).length;
+      if (!this.opensWord(tail, at)) continue;
+      // (the space before the held words; none: they are all there is)
+      return head.trimEnd().length ? head.trimEnd().length : -1;
+    }
+    return lastSpace;
   }
 
   /** Feed incremental transcription chunks. Returns true when the position moved. */
@@ -1074,8 +1272,10 @@ export class PositionTracker {
     // ...and a «يا» with the word it calls: one that ends the text so far waits for it (the next chunk's first word)
     const held = this.vocative.size ? this.pending.slice(0, lastSpace).match(/(^|\s)[وف]?يا\s*$/) : null;
     if (held) lastSpace = held.index! + held[1].length - 1;
+    // ...and the first of the several words a transcript writes for one word of the mushaf due there (opensWord)
+    else lastSpace = this.heldFrom(lastSpace);
     if (lastSpace < 0) return false;
-    const done = this.openingLetters(this.joinVocative(joinLetters(normalizeTranscript(this.numbersAsWords(this.pending.slice(0, lastSpace))))));
+    const done = this.openingLetters(this.fit(this.joinVocative(joinLetters(normalizeTranscript(this.numbersAsWords(this.pending.slice(0, lastSpace)))))));
     this.pending = this.pending.slice(lastSpace + 1);
     const before = this.ptr;
     const heard = done.split(' ').filter((w) => w.length >= 2);
@@ -1858,7 +2058,11 @@ export class PositionTracker {
   /** The word of his not yet complete is a «يا» waiting for the word it calls (feed), and the mushaf's next word holds
    *  one: it fits. */
   private callsNext(last: string): boolean {
-    return /^[وف]?يا$/.test(last) && this.vocative.has(this.words[this.ptr]?.w);
+    if (/^[وف]?يا$/.test(last) && this.vocative.has(this.words[this.ptr]?.w)) return true;
+    // ...or the first of the words a transcript writes for the word due (opensWord): the names of its opening letters so
+    // far («الف لام» of «الٓمِّٓ»), «من» of «مِمَّا» before a cut (f2-najjayna 26:169: muted «breath» before, as the «من» was
+    // followed back to 26:168's own; a half word is not judged)
+    return this.opensWord(last.split(' '), this.ptr, 0);
   }
 
   /** After a «أعد»: word k is where he must go back to. A fath starts there, and a stretch that reads there is

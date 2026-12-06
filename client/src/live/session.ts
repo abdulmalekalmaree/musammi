@@ -4119,6 +4119,37 @@ export class RecitationSession {
     return best;
   }
 
+  /** The first of his words that reads at the place found. The locator knows a word only as `c` writes it, one for one:
+   *  «يا أيها» (two words written for «يَٰٓأَيُّهَا»), «آمنوا» (c «ءامنوا»), «هذا» (c «هاذا»), the opening letters said by
+   *  their names are no words to it, so his place began at the first word it knew and the words before that were never
+   *  written (X5's sweep of 12-06: «يا أيها الذين آمنوا استعينوا بالصبر والصلاة…» as his first words, placed at 2:152
+   *  with «يَٰٓأَيُّهَا اَ۬لذِينَ ءَامَنُواْ» not read; 74 of the 83 ayat opening with «يا أيها» that are placed so; the owner
+   *  12-05: «it still removes my first phrase»). The words before `from` are his too when the stretch from one of them
+   *  reads from the first word of the ayah found, or of the ayah before it, word after word: every word of it followed
+   *  but one at most, in order, one word of the mushaf passed over at most, and up to the ayah found. */
+  private headFrom(found: { ayah: Ayah; from: number }): { ayah: Ayah; from: number } {
+    const m = this.deps.mushaf;
+    if (found.from <= 0) return found;
+    const i0 = m.quran.indexOf(found.ayah);
+    const before = m.quran[i0 - 1]?.s === found.ayah.s ? m.quran[i0 - 1] : undefined;
+    for (let i = 0; i < found.from; i++) {
+      const rest = this.unplaced.slice(i);
+      for (const ayah of [found.ayah, ...(before ? [before] : [])]) {
+        const t = new PositionTracker();
+        t.setRange(rangeFrom(m.quran, ayah.s, ayah.a, 2, 4), false, m.diffs);
+        t.strict = this.praying;
+        t.feed(rest.join(' ') + ' ');
+        const h = t.hits;
+        let gaps = 0;
+        for (let j = 1; j < h.length; j++) gaps += h[j] <= h[j - 1] || h[j] > h[j - 1] + 2 ? 9 : h[j] - h[j - 1] - 1;
+        if (h.length < 4 || h[0] !== 0 || gaps > 1 || t.seen - t.matched > 1 || t.ayahAt(h[h.length - 1])!.id < found.ayah.id) continue;
+        this.ev.onEvent(`his words read at ${ayah.s}:${ayah.a} from its first word (${found.from - i} before the first one found)`);
+        return { ayah, from: i };
+      }
+    }
+    return found;
+  }
+
   /** `followed`: his words followed in the open range before this chunk. */
   private findPlace(chunk: string, followed = this.tracker.matched) {
     const m = this.deps.mushaf;
@@ -4129,7 +4160,7 @@ export class RecitationSession {
     // (a vote too close to call is read word by word at the places it was split between: a whole ayah that opens as
     // others do is placed once a word of its own is heard, W6 §5)
     const found = this.locator.locate(this.unplaced, (x) => open.has(x.id)) ?? (this.inRequest() ? null : this.locator.locateRead(this.unplaced, (x) => open.has(x.id), m.diffs)) ?? this.readsAtOne(); // (W15: his first words at one place only)
-    const at = found?.ayah;
+    let at = found?.ayah;
     if (!found || !at) return;
     if (!this.praying && this.slipFromAnchor(at, false)) return; // a mutashabih of where he stopped: the teacher says «أعد»
     // ...or of the place he is followed at: his place stays, and the teacher judges by its text (no note: the words do
@@ -4147,8 +4178,11 @@ export class RecitationSession {
     // is the teacher's to open, as before)
     // ...and, since 12-05, a new place he went to from its first word (freshMove), which is not his slip
     const confirmed = !this.praying && !!this.tracker.ayat.length && this.tracker.matched >= 6 && !(was && !this.twin);
-    const start = confirmed ? this.freshMove(found) : found.from;
+    // (his first place: from the first of his words that reads there, not the first one the locator knew)
+    const head = confirmed ? found : this.headFrom(found);
+    const start = confirmed ? this.freshMove(found) : head.from;
     if (start < 0) return;
+    at = head.ayah;
     const left = this.tracker.current();
     if (confirmed) this.ev.onEvent(`moved ${left ? `${left.s}:${left.a}` : '?'}→${at.s}:${at.a} (a new place, from its first word: «${this.unplaced.slice(start).join(' ')}»)`);
     const range = rangeFrom(m.quran, at.s, at.a, 3);
