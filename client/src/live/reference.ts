@@ -312,7 +312,7 @@ export function spokenForm(printed: string): string | undefined {
 // The hamza on its seat as the letter of the seat: the transcription writes «ائت», «بئر», «يؤمنون» where a riwaya with
 // ibdal has «ايت», «بير», «يومنون». A short word fell under every threshold on that one letter (26:9 «أَنِ اِ۪يتِ» read
 // right was never followed: 2026-11-09 22:52 on the phone and again in the 11-10 replay, where it cost a «أعد»).
-const seatFold = (w: string) => (/[ؤئ]/.test(w) ? w.replace(/ؤ/g, 'و').replace(/ئ/g, 'ي') : w);
+export const seatFold = (w: string) => (/[ؤئ]/.test(w) ? w.replace(/ؤ/g, 'و').replace(/ئ/g, 'ي') : w);
 // The nouns the rasm writes with an open ta («بِنِعْمَتِ اِ۬للَّهِ», «رَحْمَتَ», «سُنَّتَ», «اِ۪مْرَأَتُ»…) and every transcript with «ة»
 // (normalized «ه»): the same word, said the same. 2026-11-27 20:57, 440 s: 31:30 read right, «بنعمة» written for
 // «بنعمت» was a word changed, and the real «أعد» on the next ayah sent him back to «بِنِعْمَتِ اِ۬للَّهِ» (J4 #17, P2).

@@ -27,7 +27,7 @@
 //   2026-11-10, N4). A mode or riwaya switch therefore hands over into a new context, told where we are (contextNote).
 
 import { DEFAULT_PAUSES, PauseSegmenter } from './pauses';
-import { isNumberWord, joinLetters, readRunAfter, type ReadRun, type FarshHeard, formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, sim, skeletonAr, skeletonLatin, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
+import { isNumberWord, joinLetters, readRunAfter, type ReadRun, type FarshHeard, formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, seatFold, sim, skeletonAr, skeletonLatin, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
 import { normalizeTranscript } from '../utils/arabic';
 import { libraryNote, riwayaBrief } from './prompt';
 import { translationTool, foreignReply, readingTranslation, readingSpoke, readingGenerationEnd, endReading } from '../translations/tool'; // the translation tool (client/src/translations/)
@@ -202,15 +202,24 @@ const isTalk = (said: string) => TALK.test(said) || REQUEST.test(said) || ASKING
 const pairsOf = new WeakMap<Ayah[], Set<string>>();
 /** The mushaf's word pairs are built (tests). */
 export const pairsReady = (quran: Ayah[]) => pairsOf.has(quran);
+// …and the pairs across an ayah end within a surah (the end word, the next ayah's first word), apart: only the talk check
+// reads them (talkIn). 11-26 23:55, 70 s: «…إن كنتم مؤمنين وما أنا عليكم بحفيظ» (Hud 85-86) said for 29:37 was talk
+// for its «أنا», «مومنين | وما» standing in no ayah (J3 M6).
+const endPairsOf = new WeakMap<Ayah[], Set<string>>();
 function mushafPairs(quran: Ayah[]): Set<string> {
   let set = pairsOf.get(quran);
   if (!set) {
     set = new Set();
+    const ends = new Set<string>();
+    let lastS = 0, lastW = '';
     for (const x of quran) {
       const ws = normalizeTranscript(x.c || x.t).split(' ').filter(Boolean);
       for (let i = 1; i < ws.length; i++) set.add(`${ws[i - 1]} ${ws[i]}`);
+      if (lastS === x.s && lastW && ws.length) ends.add(`${lastW} ${ws[0]}`);
+      [lastS, lastW] = [x.s, ws.at(-1) ?? ''];
     }
     pairsOf.set(quran, set);
+    endPairsOf.set(quran, ends);
   }
   return set;
 }
@@ -1276,9 +1285,11 @@ export class RecitationSession {
     const ws = normalizeTranscript(text).split(' ').filter(Boolean);
     if (ws.length < 3) return true;
     if (!this.deps.mushaf) return true;
-    const pairs = mushafPairs(this.deps.mushaf.quran);
+    const pairs = mushafPairs(this.deps.mushaf.quran), ends = endPairsOf.get(this.deps.mushaf.quran)!;
+    // (a hamza seat as its letter, as the tracker reads it: «مؤمنين» said, «مومنين» in Warsh)
+    const near = (a: string, b: string) => [a, seatFold(a)].some((x) => [b, seatFold(b)].some((y) => pairs.has(`${x} ${y}`) || ends.has(`${x} ${y}`)));
     let off = 0;
-    for (let i = 1; i < ws.length; i++) if (!pairs.has(`${ws[i - 1]} ${ws[i]}`)) off++;
+    for (let i = 1; i < ws.length; i++) if (!near(ws[i - 1], ws[i])) off++;
     return off > 1;
   }
 
