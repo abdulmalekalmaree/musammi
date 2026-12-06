@@ -859,6 +859,9 @@ export class RecitationSession {
   // (2026-11-10 12:41: 26:69, then «إذ جاء ربه بقلب سليم», al-Ṣāffāt 84: placed there after 4 words followed, and for a
   // minute a false «أعِد» and two fath came from al-Ṣāffāt.) cut, seen, matched: the stretch and the tracker then.
   private twin: { to: Ayah; of: Ayah[]; cut: number; seen: number; matched: number } | null = null;
+  /** His place is the app's guess (a resume, a page shown before he read anything) until his own first words decide
+   *  it (guessPlace). `words`: his words since; `stretches`: his stretches followed since. */
+  private guess: { at: Ayah; words: string[]; stretches: number } | null = null;
   /** Index in tracker.ayat of the last ayah whose text the teacher has (the reference sent with open_mushaf, a
    *  resume or a note): as he nears it, the next ayat are sent, or the teacher judges past the end of its text
    *  (2026-10-30 07:19: «أعد» on every stretch after 23:70, «ليس من الآيات», «أتممت السورة»). */
@@ -1011,6 +1014,7 @@ export class RecitationSession {
     // the tracker looks 8 words back: restarting the ayah from its beginning must still be followed
     this.tracker.startAt(at, r.w <= 8 ? r.w : r.w - 8);
     this.anchor = at;
+    this.guess = { at, words: [], stretches: 0 };
     readsLike(m.quran, at, at); // counts the mushaf's words now (~0.1 s), not inside a later open_mushaf
     warmTwins(m.quran); // (…and those of the similar-passage check)
     this.current = { s: at.s, a: at.a };
@@ -3353,6 +3357,7 @@ export class RecitationSession {
           if (this.praying) this.remember(ayahWords);
           // (followed at his confirmed place: words heard elsewhere before this are no part of a move he makes next)
           else if (this.tracker.matched >= 6 && !this.twin) this.unplaced = [];
+          this.guessPlace(ayahWords, before.hits);
           this.extendReference();
         } else {
           if (open) this.reciting = true;
@@ -3953,6 +3958,7 @@ export class RecitationSession {
     this.anchor = null;
     this.tracker.setRange(range, false, m.diffs);
     if (back) this.tracker.startAt(at, 0);
+    this.guess = this.everFollowed ? null : { at, words: [], stretches: 0 }; // (a page shown before he read anything)
     this.expectedDone();
     this.unplaced = [];
     this.reciting = true;
@@ -4091,9 +4097,9 @@ export class RecitationSession {
     return isTalk(plain(`${Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : ''} ${this.you}`));
   }
 
-  private readsAtOne(): { ayah: Ayah; from: number } | null {
-    const m = this.deps.mushaf, said = this.unplaced;
-    if (this.praying || this.exam || this.everFollowed || this.tracker.matched > 0 || said.length < 4 || !this.locator) return null;
+  private readsAtOne(said = this.unplaced, guessed = false): { ayah: Ayah; from: number } | null {
+    const m = this.deps.mushaf;
+    if (this.praying || this.exam || (!guessed && (this.everFollowed || this.tracker.matched > 0)) || said.length < 4 || !this.locator) return null;
     // an ayah's words said in a request, or right after one, are no recitation («شغّل ثلاث آيات من | وإذ ابتلى إبراهيم ربه»)
     if (isTalk(plain(`${Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : ''} ${this.you}`))) return null;
     const read = (ayah: Ayah, from: number) => {
@@ -4130,8 +4136,35 @@ export class RecitationSession {
       } else next = Math.max(next, r.hits);
     }
     if (!best || next > bestHits - 2) return null;
-    this.ev.onEvent(`his words read at ${best.ayah.s}:${best.ayah.a} and nowhere else (${bestHits} of ${said.length - best.from} in order; next best ${next})`);
+    if (!guessed) this.ev.onEvent(`his words read at ${best.ayah.s}:${best.ayah.a} and nowhere else (${bestHits} of ${said.length - best.from} in order; next best ${next})`);
     return best;
+  }
+
+  /** After a resume, or with a page shown before he read anything, his place is the app's guess until his own words
+   *  decide it (X16 12-06). 11-26 23:51: resumed at Hud 11:85, he read al-ʿAnkabut 29:36 right; its opening «وإلى مدين
+   *  أخاهم شعيبا» is Hud 11:83's too, the ayah two behind the resume place (in its range): followed there, then his
+   *  «فقال يا قوم اعبدوا الله وارجوا اليوم الآخر» got «أعِد» back to Hud twice (J1 #44, #45). His first words followed in
+   *  the guessed ayah itself confirm it: a mutashabih read on from there stays a slip (the resume note says so to the
+   *  teacher). Begun elsewhere, the words he has said since are read word for word over the mushaf (readsAtOne): at one
+   *  place only, outside the range, he is placed there; inside it, the tracker's place stands. An opening shared by
+   *  several ayat reads at all of them and moves nothing. Three stretches on, the guess is over. No wait: this runs on
+   *  the words as they come in, before the teacher's answer is judged. */
+  private guessPlace(chunk: string, hitsBefore: number) {
+    const g = this.guess, t = this.tracker, m = this.deps.mushaf;
+    if (!g || this.praying || this.exam || !m) return;
+    if (!g.stretches && t.ayahAt(t.hits[hitsBefore] ?? -1)?.id === g.at.id) return void (this.guess = null);
+    // (a word said again over the cut, «شعيبا. | شعيبا فقال», once: a word read twice is no reading at any place)
+    g.words = notAyahWords([...g.words, ...normalizeTranscript(chunk).split(' ').filter((w) => w.length >= 2)]).filter((w, i, a) => w !== a[i - 1]).slice(-24);
+    g.stretches++;
+    this.locator ??= new MushafLocator(m.quran);
+    const found = this.readsAtOne(g.words, true);
+    if (found && !t.ayat.includes(found.ayah)) {
+      const was = t.current();
+      this.ev.onEvent(`guessed place ${was ? `${was.s}:${was.a}` : '?'} (from ${g.at.s}:${g.at.a}): his words read at ${found.ayah.s}:${found.ayah.a}, placed there`);
+      this.placeAt(found.ayah, g.words.slice(found.from), true);
+      return;
+    }
+    if (found || g.stretches >= 3) this.guess = null;
   }
 
   /** The first of his words that reads at the place found. The locator knows a word only as `c` writes it, one for one:
@@ -4200,6 +4233,14 @@ export class RecitationSession {
     at = head.ayah;
     const left = this.tracker.current();
     if (confirmed) this.ev.onEvent(`moved ${left ? `${left.s}:${left.a}` : '?'}→${at.s}:${at.a} (a new place, from its first word: «${this.unplaced.slice(start).join(' ')}»)`);
+    this.placeAt(at, this.unplaced.slice(start), confirmed || !!was);
+  }
+
+  /** His place is `at` now, read from `words` (findPlace, guessPlace); `fresh`: the stretches the next «أعِد» judges
+   *  begin there (also when nothing of his was followed before). The teacher gets the place's text. */
+  private placeAt(at: Ayah, words: string[], fresh: boolean) {
+    const m = this.deps.mushaf;
+    this.guess = null;
     const range = rangeFrom(m.quran, at.s, at.a, 3);
     this.exam = null;
     this.anchor = null;
@@ -4207,10 +4248,10 @@ export class RecitationSession {
     this.tracker.setRange(range, false, m.diffs);
     this.tracker.strict = this.praying;
     const m0 = this.tracker.mark(), reached = this.tracker.reached;
-    this.tracker.feed(this.unplaced.slice(start).join(' ') + ' ');
+    this.tracker.feed(words.join(' ') + ' ');
     // ...and so his first place, found from his words (W18 12-05: placed at 4:165 from «لكن الله يشهد بما أنزل إليك»,
     // the «أعِد» on his right «أنزله بعلمه والملائكة» found nothing of his stretch read: move_1205 §2)
-    if (confirmed || was || none) {
+    if (fresh || none) {
       // the stretches the next «أعِد» judges begin at the new place: the marks taken before it are of the range he left
       // (from them every guard found the words read here a leap, and the second ear judged them against his old place)
       this.stretchFrom = this.lastCut = m0;
@@ -4664,6 +4705,7 @@ export class RecitationSession {
             const i = m.quran.indexOf(range[0]);
             this.tracker.setRange(back ? [...m.quran.slice(i - back, i), ...range] : range, false, m.diffs);
             if (back) this.tracker.startAt(range[0], 0);
+            this.guess = null;
             const opened = { m: this.tracker.mark(), hits: this.tracker.hits.length };
             if (!announced) this.heardBeforeOpen(range[0]);
             if (this.tracker.hits.length > opened.hits) this.firstWordsRead(opened.m, opened.hits); // (the screen and the guards know it)
