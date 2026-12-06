@@ -906,8 +906,9 @@ export class PositionTracker {
     const ks = [at - 1, at, at + 1].filter((k) => k >= 0 && k < W.length && Math.abs(k - at) <= near);
     if (tail.length === 1 && ks.some((k) => this.isWord(k, tail[0]))) return false;
     const letters = tail.map(asLetters);
-    // (a word that is a whole opening is no piece: «طس» for «طسم» stays the teacher's to judge, OPENINGS_VOUCH)
-    if (letters.every(Boolean) && !tail.some((w) => OPENINGS.has(w)) && ks.some((k) => this.openings.has(k) && W[k].w.length > letters.join('').length && W[k].w.startsWith(letters.join('')))) return true;
+    // (a word that is a whole opening is no piece: «طس» for «طسم» stays the teacher's to judge, OPENINGS_VOUCH; nor are
+    // names that spell one: «ألف لام ميم» is 2:1's «الم» said whole, not the head of 13:1's «المر»: 12-05 23:36, no «را»)
+    if (letters.every(Boolean) && !tail.some((w) => OPENINGS.has(w)) && !OPENINGS.has(letters.join('')) && ks.some((k) => this.openings.has(k) && W[k].w.length > letters.join('').length && W[k].w.startsWith(letters.join('')))) return true;
     if (ks.some((k) => (SAID_AS[W[k].w] ?? []).some((q) => q.length > tail.length && tail.every((w, j) => q[j] === w)))) return true;
     if (tail.length !== 1) return false;
     // (the particles alone: «ربك» is a clipped «رَبِّكُمَا», never «ربك ما», w-kou-055 55:13)
