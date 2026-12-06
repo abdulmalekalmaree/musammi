@@ -3327,6 +3327,10 @@ export class RecitationSession {
           this.tracker.restore(before);
           moved = false;
         }
+        // words a cut inside his voice split from the phrase they end, read where they continue (tracker.splitRest)
+        const split = this.tracker.splitRead;
+        this.tracker.splitRead = null;
+        if (split && moved) this.ev.onEvent(`split by a cut inside his voice: «${split.said}» read as «${this.tracker.printed(split.from, split.to)}»`);
         this.countFarsh();
         this.reveal(moved);
         this.heardWords += chunkWords;

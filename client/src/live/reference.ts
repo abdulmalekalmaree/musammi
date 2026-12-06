@@ -338,6 +338,11 @@ const sameSeat = (x: string, y: string) =>
 const PREFIX = new Set('يتناأ'); // a first letter it swaps («ينزل» for «ننزل»)
 const STOPS = new Set('كتطقبدضج'); // the letters said with a closure: silence inside a word
 const FADED = new Set('نهاوي'); // a last letter it loses at a stop («يجأرو»)
+// The rest of a phrase a cut inside his speech split off (PositionTracker.splitRest): each word heard at least this near
+// its word of the mushaf, the last one nearer, and the letters put together this near the mushaf's words put together
+// (12-05 23:36: «إلى الباب» for «لِّأُوْلِے اِ۬لَالْبَٰبِۖ», 0.60 and 0.71 word by word, 0.67 together; «الابصار» for «الالباب»,
+// the slip of 3:13's wording, is 0.57; «قالوا» for «قال» 0.60)
+const SPLIT_WORD = 0.5, SPLIT_LAST = 0.7, SPLIT_NEAR = 0.6;
 /** The heard word differs from the mushaf's only the way the transcription errs (11-09 campaign, the recorded reciters):
  *  a hamza or its seat, an alif written or dropped, the first letter dropped or swapped for a prefix letter, «ال»
  *  dropped or added, a faded last letter. Not a letter changed inside the word («بالتي» for «بالذي»), nor a long vowel
@@ -649,6 +654,12 @@ export class PositionTracker {
    *  session's answer). False until told: a last word cut short is then not taken as read (the second review of
    *  2026-11-21, M3: forgiven at every cut, «…كتب عليك» before a real pause was muted as a breath). */
   dip = false;
+  /** The stretch whose words come in began at a cut inside his speech: the cut before it was a dip (`dip` as it stood
+   *  when the next cut was made, cut()). Its words may be the rest of the phrase that cut fell in (splitRest). */
+  private split = false;
+  /** The last stretch read as the rest of a phrase a cut split (splitRest): what was heard and the range's words it was
+   *  read at [from, to), for the session's event; the session takes it (null once told). */
+  splitRead: { said: string; from: number; to: number } | null = null;
   private shortKept = new Set<number>();
   private tailOf = -1; // the range's word whose head ended the stretch last cut: its tail may open the next one
   private tailRest = ''; // …and the letters of it the head left unsaid («كم» of «ربكم» after «رب»)
@@ -681,10 +692,12 @@ export class PositionTracker {
    *  Or two letters, half the word at least, when what is missing begins with a stop: the cut is made at a dip of 200 ms,
    *  which the closure of a «ك» or a «ط» is in a slow recitation («عليـ|ـكم», «ويجعلـ|ـكم», «المضـ|ـطر», «أحـ|ـطت» in his 11-19
    *  audio). «…ما خلق لكم رب | كم من أزواجكم» (21:08, 386 s) came as «…لكم رب» from both hearings in every live run of
-   *  11-21, and the teacher's «أعد» at that cut was played in three of six. Not «له» for «لهم», «من» for «منهم». */
+   *  11-21, and the teacher's «أعد» at that cut was played in three of six. Not «له» for «لهم», «من» for «منهم». Not a
+   *  surah's whole opening either: «الم» for «المر» or «المص» is the other surahs' opening, said whole, not a word cut
+   *  short (2026-12-05 23:36, 13:1 read «ألف لام ميم» with no «را»: a real «أعِد»; OPENINGS_VOUCH, M3b). */
   private headOf(w: string, k: number): boolean {
     const W = this.words[k];
-    if (!W || w.length < 2) return false;
+    if (!W || w.length < 2 || OPENINGS.has(w)) return false;
     return [W.w.replace(/ءا/g, 'ا'), W.v].some(
       (f) => !!f && f.length > w.length && f.length - w.length <= 3 && (f.startsWith(w) || seatFold(f).startsWith(seatFold(w))) &&
         (w.length >= 3 ? w.length >= f.length * 0.55 : w.length >= f.length * 0.5 && STOPS.has(f[w.length])),
@@ -1421,8 +1434,44 @@ export class PositionTracker {
     if (sure && !this.skipped) this.skipped = this.leftOut(before, this.hits.slice(h0));
     this.reached = Math.max(this.reached, this.ptr);
     this.wentOn();
+    if (sure && this.splitRest(this.tail.length + ws.length)) return true;
     if (this.pieced(ws)) return true;
     return this.ptr !== before;
+  }
+
+  /** The stretch began at a cut inside his speech (`split`), and its words so far, three at most, were followed nowhere:
+   *  they are the rest of the phrase that cut fell in, as a transcript that lost the phrase's edge writes them. 2026-12-05
+   *  23:36, 42–44 s: «…عبرة لأولي الألباب ما كان» said in one breath, cut at a dip inside «لأولي» (his voice back within
+   *  0.2 s), the middle stretch written «إلى الباب.» (Whisper: «لأولى الباب», «لِأُولِلَ الْبَابِ»): followed nowhere,
+   *  written «(تلاوة لم أتابعها)», the app went over to talk (his next 14 s were one stretch), and the two words stayed
+   *  owed: «ما كان» was followed past them, and the «أعِد» 20 s later named them as the place to go back to. Read at the
+   *  words due where the stretch began, as many as it has, when the stretch reads like them: its letters, put together,
+   *  near theirs (SPLIT_NEAR), each word near its own (SPLIT_WORD) and its last one nearer (SPLIT_LAST, a word changed
+   *  at its end, «قالوا» for «قال», is a slip of his). Counted as read there, like a word the cut clipped (shortKept).
+   *  Never in salat (strict). */
+  private splitRest(n: number): boolean {
+    if (!this.split || this.strict || n < 1 || n > 3 || this.trail.length < n || this.trail.slice(-n).some((k) => k >= 0)) return false;
+    const at = this.tailAt, W = this.words;
+    if (at + n > W.length) return false;
+    const said = this.said.slice(-n), due = W.slice(at, at + n);
+    if (said.some((w, i) => simWord(w, due[i]) < (i === n - 1 ? SPLIT_LAST : SPLIT_WORD))) return false;
+    const heard = said.join('');
+    if (Math.max(sim(heard, due.map((x) => x.w).join('')), sim(heard, due.map((x) => x.v ?? x.w).join(''))) < SPLIT_NEAR) return false;
+    for (let i = 0; i < n; i++) {
+      const j = this.trail.length - n + i;
+      this.trail[j] = at + i;
+      this.loose.delete(j);
+      this.shortKept.add(j); // (the mushaf's own, as far as anyone can tell: shortSince)
+      this.hits.push(at + i);
+    }
+    this.matched += n;
+    this.ptr = at + n;
+    this.reached = Math.max(this.reached, this.ptr);
+    this.onTrack = true;
+    this.splitRead = { said: said.join(' '), from: at, to: at + n };
+    this.wentOn();
+    this.tail = [];
+    return true;
   }
 
   /** The stretch so far, in its pieces, does not read where the pieces were followed (under half its words in order):
@@ -1522,6 +1571,9 @@ export class PositionTracker {
       this.tailRest = form ? form.slice(head.length) : '';
     } else if (short >= 0 && this.shortOdd) this.odd++;
     this.shortAt = -1;
+    // (the words that come next are of the stretch this cut ends, which began at the cut before it: inside his speech
+    // when that one was a dip)
+    this.split = this.dip && !this.strict;
     this.dip = false; // (this cut's own: not known until his voice is back)
   }
 
