@@ -1110,9 +1110,19 @@ export class RecitationSession {
     // (not the words that come after a request in his line: «سأقرأ من قوله تعالى وإنك لتدعوهم إلى صراط مستقيم» names
     // the place by its words, he recites them after the teacher's answer, from the first: 10-30 07:27, 10-31 13:30)
     const line = plain(this.you.trim() || this.lastAsked).trim().split(' ');
+    // (...unless the words from the request word on are the closing words of the ayat just before, read word for word up
+    // to the ayah opened: recitation, not a request. «اقرأ باسم ربك الذي خلق خلق الإنسان من علق», 96:2 opened, counted
+    // nothing (X12 on X9); his 11-26 23:55 line «إن في ذلك لآية للمؤمنين اتل ما أوحي إليك…» runs 29:45 into 29:46)
+    const q = this.deps.mushaf.quran, ai = q.indexOf(at), prev: string[] = [];
+    for (let k = ai - 1; k >= 0 && k >= ai - BACK_AYAT && q[k].s === at.s; k--) prev.unshift(...normalizeTranscript(q[k].c || q[k].t).split(' ').filter(Boolean));
+    const talk = (head: string[]) => {
+      let n = 0;
+      while (n < head.length && n < prev.length && sim(head[head.length - 1 - n], prev[prev.length - 1 - n]) >= 0.8) n++;
+      return head.slice(0, head.length - n).join(' ');
+    };
     for (let i = 0; i + 3 <= ws.length; i++) {
-      const head = line.slice(0, Math.max(0, line.length - (ws.length - i))).join(' ');
-      if (REQUEST.test(head) || ASKING.test(head)) return;
+      const head = talk(line.slice(0, Math.max(0, line.length - (ws.length - i))));
+      if (REQUEST.test(head) || ASKING.test(head)) continue;
       t.feed(ws.slice(i).join(' ') + ' ');
       const got = t.hits.length - before.hits;
       const first = t.hits[before.hits] ?? -1;
