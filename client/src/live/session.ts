@@ -2720,7 +2720,16 @@ export class RecitationSession {
     // the same ayah read right before and its head word dropped on the re-reading, vouched for a word not said; R4 B)
     const earlier = mine.slice(Math.max(0, from - 1), -1).filter((c) => c.began >= win[0].began - EAR_BEFORE_MS).map((c) => joinLetters(normalizeTranscript(c.ear?.heard?.text ?? '')).split(' ').filter(Boolean));
     const at0 = win[0].m.at + lost;
-    const headHeard = [at0, at0 + 1].filter((k) => earlier.some((ws) => t.endsThrough(ws, k)));
+    // (…or its reading of a stretch inside the window, made at that stretch's own cut, has the head word between the word
+    // before it and the very words its reading of the window begins with: the same audio read twice, the head word lost
+    // the second time. A long first stretch never ENDS on its own head word: 11-19 21:08, 404 s, 26:167-170 read right,
+    // «…لتكونن من | المخرجين قال إني لعملكم … وأهلي من | ما يعملون فنجيناه وأهله», the ear at the second cut «…لتكونن من
+    // المخرجين قال اني لعملكم…», at the third «قال اني لعملكم…»: «not read: «اَ۬لْمُخْرَجِينَ»»; 27:11, «بعد سوء فان» then
+    // «فاني غفور رحيم»: «not read: «سُوٓءٖ»». A word said in an earlier reading of the ayah and dropped on this one is
+    // not followed there by this window's words; X3)
+    const now = joinLetters(normalizeTranscript(e.heard.text)).split(' ').filter(Boolean);
+    const inside = win.slice(0, -1).map((c) => joinLetters(normalizeTranscript(c.ear?.heard?.text ?? '')).split(' ').filter(Boolean));
+    const headHeard = [at0, at0 + 1].filter((k) => earlier.some((ws) => t.endsThrough(ws, k)) || inside.some((ws) => t.holdsBefore(ws, k, now)));
     const o = secondOpinion(t.ayat, this.deps.mushaf.diffs, at0, e.heard.text, first, { strict: this.praying, dip: this.tracker.dip, pairs: mushafPairs(this.deps.mushaf.quran), headHeard });
     // It read its window right, and words of the mushaf were left out just before the window (30 s back at most), never
     // read since, in no stretch it heard: the «أعِد» may be for them, and it is not this reading's to take back (J5 M3).

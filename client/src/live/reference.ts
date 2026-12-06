@@ -1603,6 +1603,20 @@ export class PositionTracker {
     return false;
   }
 
+  /** `words`, a reading that went on past word k, hold it at its place: the word before it and word k as the mushaf has
+   *  them, then, one for one, the words `next` begins with (`next`: a later reading of the audio that follows word k).
+   *  The reading's last word is cut short at its cut («فان» for «فإني», «من» for «مما»): it may be the head of `next`'s
+   *  word, or anything once two words before it agree. session.ts earOpinion, rule 4's second witness. */
+  holdsBefore(words: string[], k: number, next: string[]): boolean {
+    for (let i = 1; i + 1 < words.length; i++) {
+      if (!this.exactly(words[i - 1], k - 1) || !this.exactly(words[i], k)) continue;
+      const y = words.slice(i + 1), last = y.length - 1;
+      if (y.length > next.length || !y.slice(0, last).every((w, j) => w === next[j])) continue;
+      if (y[last] === next[last] || last >= 2 || (y[last].length >= 2 && next[last].startsWith(y[last]))) return true;
+    }
+    return false;
+  }
+
   /** How many words of the range from `at` (0–2) a reading that ends in `words` holds as the mushaf has them, right after
    *  the word before `at`: the second ear's reading of the stretch before its window (ear.ts), when the first hearing lost
    *  the word(s) at that cut (22:52 replayed, 166 s: «…إنا رسول | العالمين | فاتيا فرعون فقولا»: «رب» lost at the cut, his
