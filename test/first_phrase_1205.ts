@@ -200,4 +200,116 @@ await run('isti\'adha written «…من الشيطان قريب»', [GREET], pie
   check('a greeting cut short: left while it may go on, taken out once other words follow', mid.join(' ') === 'السلام عليكم' && t.s.unplaced.join(' ') === 'قال الحمد لله', [mid, t.s.unplaced]);
 }
 
+// ── Codex's review of 78060ad (2026-12-06, archive/campaign-2026-12-06/X7-codex-78060ad.md), its four inputs as given ──
+// (X9's report, archive/campaign-2026-12-06/X9.md: which of them fail at 78060ad, which can happen in his use)
+const known = (label: string, ok: boolean, info: unknown) => console.log(`${ok ? 'XPASS' : 'OPEN'} ${label} ${JSON.stringify(info)}`);
+// §1 The end of 8:62 «وتوكل على الله إنه هو السميع العليم», then the teacher opens 26:219 «إنه هو السميع العليم».
+// At 78060ad the app has placed him at 8:62 itself before the call (the seven words read there, and nowhere else); the
+// call is run as the teacher asked, and four of the words are counted again in 26:219. Left as it is (OPEN): it takes
+// the teacher opening another surah on words the app has just read at his place, which is the mistake (his place is
+// gone with or without the four words); his next words bring him back, checked here.
+for (const pieces1 of [['وتوكل على الله إنه هو السميع العليم '], ['وتوكل على الله ', 'إنه هو السميع العليم ']]) {
+  const t = session();
+  t.say(6.5);
+  t.stop();
+  t.hear(...pieces1);
+  check(`§1 «${pieces1.join('|')}»: placed by the app at 8:62, its seven words read`, t.has('placed 8:62').length === 1 && t.at() === '8:63:0' && t.s.tracker.hits.length === 7, [t.at(), t.s.tracker.hits, t.events.slice(-2)]);
+  await t.tool('open_mushaf', { surah: 26, ayah: 219, numbering: 'hafs' });
+  known('§1 …then open_mushaf 26:219: none of his words counted there (Codex)', t.s.tracker.hits.length === 0, [t.at(), t.s.tracker.hits, t.events.slice(-1)]);
+  t.silent();
+  t.say(5);
+  t.stop();
+  t.hear('وإن يريدوا أن يخدعوك فإن حسبك الله ');
+  check('§1 …and his next words (8:63) bring him back to al-Anfal', t.has('placed 8:63').length === 1 && t.at()?.startsWith('8:63:') === true, [t.at(), t.events.slice(-3)]);
+}
+// §2 A request that names the place by the ayah's words, and the teacher opens it with no `announced`: he has not
+// recited them. Codex's «من فضلك افتح عند يا أيها الذين آمنوا», and his own words of 10-31 13:30 and 10-30 07:27
+// («سأقرأ من قول الله تعالى …», each time read from the ayah's first word after the teacher's «بسم الله، أسمعك»).
+for (const [req, s, a, own, n] of [
+  [['من فضلك افتح عند يا أيها الذين آمنوا '], 8, 20, 'يا أيها الذين آمنوا أطيعوا الله ورسوله ', 6],
+  [['من فضلك افتح عند ', 'يا أيها الذين آمنوا '], 8, 20, 'يا أيها الذين آمنوا أطيعوا الله ورسوله ', 6],
+  [['سأقرأ من قول الله تعالى يا أيها الذين آمنوا لا تتبعوا خطوات الشيطان '], 24, 21, 'يا أيها الذين آمنوا لا تتبعوا خطوات الشيطان ', 7],
+  [['سأقرأ من قول الله تعالى ', 'يا أيها الذين آمنوا ', 'لا تتبعوا خطوات الشيطان '], 24, 21, 'يا أيها الذين آمنوا لا تتبعوا خطوات الشيطان ', 7],
+  [['سأقرأ من قوله تعالى وإنك لتدعوهم إلى صراط مستقيم '], 23, 74, 'وإنك لتدعوهم إلى صراط مستقيم ', 5],
+] as [string[], number, number, string, number][]) {
+  for (const late of [false, true]) {
+    const t = session();
+    t.say(4);
+    t.stop();
+    t.hear(...req);
+    if (late) t.reply('بسم الله، أسمعك.'); // (the call after the teacher's words: his line is closed by then)
+    await t.tool('open_mushaf', { surah: s, ayah: a, numbering: 'hafs' });
+    check(`§2 «${req.join('|')}»${late ? ', the call after the answer' : ''}: open_mushaf ${s}:${a}, no word of the request counted`, t.at() === `${s}:${a}:0` && t.s.tracker.hits.length === 0 && !t.s.everFollowed, [t.at(), t.s.tracker.hits, t.events.slice(-1)]);
+    if (!late) t.silent();
+    t.say(4);
+    t.stop();
+    t.hear(own);
+    const h = t.s.tracker.hits as number[];
+    check('§2 …then he recites it: read from the ayah\'s first word, each word once', h.length === n && h.every((k, i) => i === 0 || k === h[i - 1] + 1) && t.s.tracker.ayahAt(h[0])?.a === a, [t.at(), h]);
+  }
+}
+{
+  // ...a word of talk before his phrase is no request: the phrase is still read at the place the teacher opens
+  const t = session();
+  t.say(6.5);
+  t.stop();
+  t.hear('نعم. يا أيها الذين آمنوا أطيعوا الله ورسوله ');
+  await t.tool('open_mushaf', { surah: 8, ayah: 20, numbering: 'hafs' });
+  check('§2 «نعم.» before the phrase: read at 8:20 to «ورسوله»', t.at() === '8:20:6' && t.s.tracker.hits.length === 6, [t.at(), t.s.tracker.hits, t.events.slice(-2)]);
+}
+{
+  // ...nor is an ayah that begins with a word a request has («اقرأ», 96:1): nothing asked stands before its words
+  const t = session();
+  t.say(6.5);
+  t.stop();
+  t.hear('اقرأ باسم ربك الذي خلق ');
+  await t.tool('open_mushaf', { surah: 96, ayah: 1, numbering: 'hafs' });
+  check('§2 «اقرأ باسم ربك الذي خلق», open_mushaf 96:1: its five words read', t.at() === '96:2:0' && t.s.tracker.hits.length === 5, [t.at(), t.s.tracker.hits, t.events.slice(-2)]);
+}
+// §3 «أعوذ بالله», the stretch ends, then «من الشيطان الرجيم» (Codex: 3:36's last words, swallowed). The five words
+// are taken out, as meant: the isti'adha is cut by a stretch's end in his sessions (12-05 23:36 «أعوذ بالله من | الشيطان
+// الرجيم», 11-02 19:34 «أعوذ بالله من الشيطان | الرجيم»), and 3:36's end is never said with nothing of the ayah before
+// it. Kept apart across the stretch's end, the isti'adha would stand before his first phrase again (the 15:56 failure).
+{
+  const t = session();
+  t.say(2);
+  t.stop();
+  t.hear('أعوذ بالله ');
+  t.silent();
+  t.say(3);
+  t.stop();
+  t.hear('من الشيطان الرجيم ');
+  check('§3 «أعوذ بالله» | «من الشيطان الرجيم»: the isti\'adha, none of it kept to find his place', t.s.unplaced.length === 0 && t.at() === null, [t.at(), t.s.unplaced]);
+  t.silent();
+  t.say(4);
+  t.stop();
+  t.hear('فتقبلها ربها بقبول حسن وأنبتها نباتا حسنا ');
+  check('§3 …were it 3:36\'s end, the next ayah places him all the same (3:37)', t.has('placed 3:37').length === 1 && t.s.tracker.hits.length === 7, [t.at(), t.s.tracker.hits]);
+}
+for (const isti of [['أعوذ بالله من ', 'الشيطان الرجيم '], ['أعوذ بالله ', 'من الشيطان الرجيم '], ['أعوذ بالله من الشيطان ', 'الرجيم ']]) {
+  const t = session();
+  for (const p of isti) {
+    t.say(2);
+    t.stop();
+    t.hear(p);
+    t.silent();
+  }
+  t.say(5);
+  t.stop();
+  t.hear(PHRASE);
+  check(`§3 «${isti.join('|')}», a stretch's end inside the isti'adha, then his phrase: placed at 8:20 by the app`, t.has('placed 8:20').length === 1 && t.at() === '8:20:6', [t.at(), t.s.unplaced, t.events.slice(-2)]);
+}
+// §4 «السلام عليكم ورحمة الله تعالى » then «وبركاته »: the same greeting as in one chunk
+{
+  const t = session();
+  t.say(3);
+  t.stop();
+  t.hear('السلام عليكم ورحمة الله تعالى ');
+  const mid = [...t.s.unplaced];
+  t.hear('وبركاته ');
+  check('§4 the greeting cut after «تعالى»: left while it may go on, all of it taken out at «وبركاته»', mid.length === 5 && t.s.unplaced.length === 0, [mid, t.s.unplaced]);
+}
+await run('§4 greeting cut after «تعالى»', ['السلام عليكم ورحمة الله تعالى ', 'وبركاته. '], [ISTI], [PHRASE], 'placed');
+await run('§4 greeting «تعالى» word by word', pieces('السلام عليكم ورحمة الله تعالى وبركاته. '), pieces(ISTI), pieces(PHRASE), 'placed');
+
 process.exit(fails ? 1 : 0);

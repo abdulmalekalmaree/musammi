@@ -415,8 +415,8 @@ function notAyahWords(ws: string[]): string[] {
         else if (!f.skip.has(ws[j])) break;
         j++;
       }
-      // (cut short at the very end of the words: he may still be saying it)
-      if (k >= f.whole || (k >= f.min && last < ws.length)) end = Math.max(end, last);
+      // (cut short at the very end of the words, a «تعالى» after it or not: he may still be saying it)
+      if (k >= f.whole || (k >= f.min && j < ws.length)) end = Math.max(end, last);
     }
     if (end > 0) i = end;
     else out.push(ws[i++]);
@@ -1091,7 +1091,12 @@ export class RecitationSession {
     // (read from their first word, else from each later one: words said before the ayah's, talk or the end of another
     // ayah, are not this ayah's and are left out; the words taken are held to the same test either way)
     const ws = recent.trim().split(' ');
+    // (not the words that come after a request in his line: «سأقرأ من قوله تعالى وإنك لتدعوهم إلى صراط مستقيم» names
+    // the place by its words, he recites them after the teacher's answer, from the first: 10-30 07:27, 10-31 13:30)
+    const line = plain(this.you.trim() || this.lastAsked).trim().split(' ');
     for (let i = 0; i + 3 <= ws.length; i++) {
+      const head = line.slice(0, Math.max(0, line.length - (ws.length - i))).join(' ');
+      if (REQUEST.test(head) || ASKING.test(head)) return;
       t.feed(ws.slice(i).join(' ') + ' ');
       const got = t.hits.length - before.hits;
       const first = t.hits[before.hits] ?? -1;
