@@ -241,6 +241,15 @@ export function readsLike(quran: Ayah[], anchor: Ayah, target: Ayah): boolean {
 // number words as normalizeArabic writes them, with or without one leading و ف ب ل
 const NUMBER_WORDS = new Set('واحد واحده احد اثنان اثنين اثني اثنتي اثنتين اثنتا اثنا ثلاث ثلاثه ثلاثين ثلاثون اربع اربعه اربعين اربعون خمس خمسه خمسين خمسون ست سته ستين ستون سبع سبعه سبعين سبعون ثمان ثماني ثمانيه ثمانين ثمانون تسع تسعه تسعين تسعون عشر عشره عشرين عشرون مائه ماءه ميه مايه مائتين الف الفين الاف الفا'.split(' '));
 export const isNumberWord = (w: string) => NUMBER_WORDS.has(w) || (/^[وفبل]/.test(w) && NUMBER_WORDS.has(w.slice(1)));
+/** The value of a number word said alone (none for the others): «9» is «تِسْعَةَ» said alone, not «تِسْعَةَ عَشَرَ». */
+const NUMBER_VALUE: Record<string, number> = Object.fromEntries(
+  ([[1, 'واحد واحده احد'], [2, 'اثنان اثنين اثني اثنتي اثنتين اثنتا اثنا'], [3, 'ثلاث ثلاثه ثلث'], [4, 'اربع اربعه'], [5, 'خمس خمسه'],
+    [6, 'ست سته'], [7, 'سبع سبعه'], [8, 'ثمان ثماني ثمانيه'], [9, 'تسع تسعه'], [10, 'عشر عشره'], [20, 'عشرين عشرون'],
+    [30, 'ثلاثين ثلاثون ثلثين ثلثون'], [40, 'اربعين اربعون'], [50, 'خمسين خمسون'], [60, 'ستين ستون'], [70, 'سبعين سبعون'],
+    [80, 'ثمانين ثمانون'], [90, 'تسعين تسعون'], [100, 'مائه ماءه ميه مايه'], [200, 'مائتين'], [1000, 'الف'], [2000, 'الفين']] as [number, string][])
+    .flatMap(([n, ws]) => ws.split(' ').map((w) => [w, n])),
+);
+const numberValue = (w: string): number | undefined => NUMBER_VALUE[w] ?? (/^[وفبل]/.test(w) ? NUMBER_VALUE[w.slice(1)] : undefined);
 /** The word as a transcript writes it, when that differs from `c`: from the printed word, the dagger alif dropped
  *  («هَٰذَا», «ذَٰلِكَ», «حَتَّيٰ»: c has «هاذا», «حتيا»; Google writes «هذا», «حتى») and the seatless hamza written as alif
  *  («يَجْـَٔرُونَ»: c has «يجرون»; Google writes «يجأرون»). The HANDOFF bug of 2026-11-01: `exact` failed on these words,
@@ -728,7 +737,7 @@ export class PositionTracker {
    *  short (2026-12-05 23:36, 13:1 read «ألف لام ميم» with no «را»: a real «أعِد»; OPENINGS_VOUCH, M3b). */
   private headOf(w: string, k: number): boolean {
     const W = this.words[k];
-    if (!W || w.length < 2 || OPENINGS.has(w)) return false;
+    if (!W || w.length < 2 || (OPENINGS.has(w) && OPENINGS.has(W.w))) return false; // («الم» of «الملك» is a head: Codex #4, X27)
     return [W.w.replace(/ءا/g, 'ا'), W.v].some(
       (f) => !!f && f.length > w.length && f.length - w.length <= 3 && (f.startsWith(w) || seatFold(f).startsWith(seatFold(w))) &&
         (w.length >= 3 ? w.length >= f.length * 0.55 : w.length >= f.length * 0.5 && STOPS.has(f[w.length])),
@@ -891,7 +900,9 @@ export class PositionTracker {
       if (b !== undefined) {
         // two words for one of the mushaf's
         const J = joined(a, b).map(seatFold);
-        const [dJ, kJ] = near((k) => this.forms(k).some((f) => J.includes(seatFold(f))));
+        // («أن لا» is «أَلَّا», never the exception «إِلَّا»: «لا إله أن لا هو» is a slip; Codex on int-1206 #2, X27)
+        const anLa = a.replace(/^[وف](?=..)/, '') === 'ان' && b === 'لا';
+        const [dJ, kJ] = near((k) => this.forms(k).some((f) => J.includes(seatFold(f))) && !(anLa && /^[وف]?\u064E?\u0625/.test(W[k].t ?? '')));
         const [dP] = near((k) => this.isWord(k, a) && this.isWord(k + 1, b));
         if (dJ < dP) {
           push(this.forms(kJ).find((f) => J.includes(seatFold(f)))!);
@@ -1208,6 +1219,9 @@ export class PositionTracker {
     this.words = [];
     this.vocative = new Set();
     this.openings = new Set();
+    // (a cut inside his speech in the range he left is no split in this one: Codex on int-1206 #6, X27)
+    this.split = false;
+    this.splitRead = null;
     ayat.forEach((x, idx) => {
       // letters only: the sajda sign «۩» is a token of its own in `c` (13 ayat), which put every printed word out of line
       // and a waqf mark printed inside a word before its last alif («مَفْعُولۖاً» 4:46, «حِوَلۖاٗ» 18:103) split it in two
@@ -1325,8 +1339,11 @@ export class PositionTracker {
         for (let j = k; j < Math.min(k + 2, this.words.length); j++)
           if (isNumberWord(this.words[j].w)) {
             // one figure for a number of two words («تِسْعَةَ عَشَرَ»: «19»), unless the second is written after it («100 ألف»)
+            // ...nor when the figure is the first word's own value: «عليها 9 وما جعلنا» is «تسعة» said with no «عشر» (Codex
+            // on int-1206 #1; X27): a word left out, not read
             const two = this.words[j + 1], after = normalizeTranscript(ts[i + 1] ?? '');
-            if (two && two.idx === this.words[j].idx && isNumberWord(two.w) && sim(after, two.w) < 0.72) return (k = j + 2), `${this.words[j].w} ${two.w}`;
+            const alone = numberValue(this.words[j].w) === Number(t.replace(/[،.؟!]$/, '').replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)));
+            if (two && two.idx === this.words[j].idx && isNumberWord(two.w) && !alone && sim(after, two.w) < 0.72) return (k = j + 2), `${this.words[j].w} ${two.w}`;
             return (k = j + 1), this.words[j].w;
           }
         return t;

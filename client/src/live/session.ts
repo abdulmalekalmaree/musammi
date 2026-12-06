@@ -1017,6 +1017,7 @@ export class RecitationSession {
     this.guess = { at, words: [], stretches: 0 };
     readsLike(m.quran, at, at); // counts the mushaf's words now (~0.1 s), not inside a later open_mushaf
     warmTwins(m.quran); // (…and those of the similar-passage check)
+    this.locator ??= new MushafLocator(m.quran); // (…and the locator guessPlace reads his first words with: R1 F1)
     this.current = { s: at.s, a: at.a };
     // he goes on reciting: the first stretch is cut at his breath like the rest, not as talk (11-09 campaign: 20–27 s
     // first stretches after every resume, the first «أعد» or written word that late; 11-08 23:02 28 s)
@@ -3972,6 +3973,7 @@ export class RecitationSession {
     this.tracker.setRange(range, false, m.diffs);
     if (back) this.tracker.startAt(at, 0);
     this.guess = this.everFollowed ? null : { at, words: [], stretches: 0 }; // (a page shown before he read anything)
+    if (this.guess) setTimeout(() => (this.locator ??= new MushafLocator(m.quran)), 300); // (built before his first words: R1 F1)
     this.expectedDone();
     this.unplaced = [];
     this.reciting = true;
@@ -4171,6 +4173,9 @@ export class RecitationSession {
     const ws = normalizeTranscript(chunk).split(' ').filter((w) => w.length >= 2);
     g.words = notAyahWords([...g.words, ...ws]).filter((w, i, a) => w !== a[i - 1]).slice(-Math.max(24, ws.length));
     g.stretches++;
+    // (a chunk followed whole in the range moves nothing: the search over the mushaf, 20-60 ms on the VM and several
+    // times that on a phone, runs inside his transcript's handler only when words of it were not followed; R1 F1, X27)
+    if (t.hits.length - hitsBefore >= ws.length) return void (g.stretches >= 3 && (this.guess = null));
     this.locator ??= new MushafLocator(m.quran);
     const found = this.readsAtOne(g.words, true);
     if (found && !t.ayat.includes(found.ayah)) {
@@ -4195,13 +4200,37 @@ export class RecitationSession {
     if (found.from <= 0) return found;
     const i0 = m.quran.indexOf(found.ayah);
     const before = m.quran[i0 - 1]?.s === found.ayah.s ? m.quran[i0 - 1] : undefined;
+    // (each start was read whole by two trackers, ~1 ms each per start on the VM: 0.1-0.7 s before a place 24-100 words
+    // into one long chunk, inside his transcript's handler; Codex #3, R1 F2, X27)
+    const trial = (ayah: Ayah, words: string[]) => {
+      const t = new PositionTracker();
+      t.setRange(rangeFrom(m.quran, ayah.s, ayah.a, 2, 4), false, m.diffs);
+      t.strict = this.praying;
+      t.feed(words.join(' ') + ' ');
+      return t;
+    };
+    // (…and only from a word that may be the ayah's first: one to four of his words from the first or the second, put
+    // together, near it; an ayah that opens with letters is always tried)
+    const firsts = new Map<Ayah, string[]>();
+    const mayOpen = (ayah: Ayah, rest: string[]) => {
+      if (!firsts.has(ayah)) {
+        const ws = normalizeTranscript(ayah.c || ayah.t).split(' ').filter(Boolean);
+        firsts.set(ayah, !ws[0] || ws[0].length <= 2 || OPENING_SAID.test(ws[0]) ? [] : [ws[0], ws[0] + (ws[1] ?? '')]);
+      }
+      const F = firsts.get(ayah)!;
+      if (!F.length) return true;
+      for (let s0 = 0; s0 < 2; s0++)
+        for (let n = 1, j = ''; n <= 4 && s0 + n <= rest.length; n++) {
+          j += rest[s0 + n - 1];
+          if (F.some((f) => sim(j, f) >= 0.5)) return true;
+        }
+      return false;
+    };
     for (let i = 0; i < found.from; i++) {
       const rest = this.unplaced.slice(i);
       for (const ayah of [found.ayah, ...(before ? [before] : [])]) {
-        const t = new PositionTracker();
-        t.setRange(rangeFrom(m.quran, ayah.s, ayah.a, 2, 4), false, m.diffs);
-        t.strict = this.praying;
-        t.feed(rest.join(' ') + ' ');
+        if (!mayOpen(ayah, rest)) continue;
+        const t = trial(ayah, rest);
         const h = t.hits;
         let gaps = 0;
         for (let j = 1; j < h.length; j++) gaps += h[j] <= h[j - 1] || h[j] > h[j - 1] + 2 ? 9 : h[j] - h[j - 1] - 1;
