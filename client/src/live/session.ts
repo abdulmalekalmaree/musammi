@@ -432,6 +432,16 @@ function notAyahWords(ws: string[]): string[] {
   }
   return out;
 }
+// Words said before an ayah's own that are never his slip at its head (wrongHead): the basmala, «قال تعالى» and the like,
+// the formulas' words (a piece of one the transcript wrote apart)
+const NOT_SLIP = new Set(['بسم', 'باسم', 'الله', 'الرحمن', 'الرحيم', 'قال', 'وقال', 'قوله', 'يقول', 'تعالي', 'عز', 'وجل', 'سبحانه', 'صدق', 'العظيم', 'امين', 'اعوذ', 'بالله', 'الشيطان', 'الرجيم', 'السميع', 'العليم', 'السلام', 'سلام', 'عليكم', 'ورحمه', 'وبركاته',
+  // (…a greeting, and the place named: «صباح الخير», «الآية», «سورة»; X28: each was held as a slip before a first word cut off)
+  'صباح', 'مساء', 'الخير', 'النور', 'مرحبا', 'اهلا', 'وسهلا', 'الايه', 'ايه', 'الايات', 'ايات', 'سوره', 'الجزء', 'الحزب', 'الربع', 'الثمن']);
+// …nor a word of a surah's name («يوسف» said before he begins inside 12:110: Codex #1 on X28)
+const surahNameWords = new WeakMap<object, Set<string>>();
+// …and what the teacher is told of it, with the text (its «أعِد» on what it heard, not on the app's word)
+const slipNote = (x: { said: string; due: string; a: number }) =>
+  `بدأ الآية ${x.a} بـ«${x.said}» حيث أولها «${x.due}»: إن سمعتَه قالها فهو خطأ، فقل «أعِد» وحدها؛ وإن لم تسمعه فاسكت.`;
 // Words written while an answer plays are his interruption only if the mic held this many frames at a voice's level
 // since the answer began: else they were said before it and written late (the held frames go out at the reopen)
 const SPOKE_OVER_LEVEL = 0.012, SPOKE_OVER_FRAMES = 3;
@@ -787,6 +797,7 @@ export class RecitationSession {
   private cutVoiced = 0;
   private cutMatched = false; // a chunk of the stretch last cut was followed
   private voiceUnmatched = 0; // ms of voice in stretches since the last followed chunk whose words matched nothing
+  private openSlip: { said: string; due: string; a: number } | null = null; // his first words before the ayah opened, a slip (heardBeforeOpen)
   private youOpening = ''; // the isti'adha / basmala he opened this stretch with (not ayah words: shown as said)
   private cutWords = 0; // words followed of the stretch last cut
   private openedAt = 0; // when the last opening (isti'adha / basmala, or a part of it) was heard
@@ -1092,11 +1103,60 @@ export class RecitationSession {
     return { s: best.s, a: best.a };
   }
 
+  /** His first phrase began inside its ayah, after a word that is none of the ayah's, said where the ayah's own first
+   *  words were due: a slip, held against him like any other. 12-05 23:36, 22 s, right after the isti'adha: «فلما استيأس
+   *  الرسل وظنوا…» for 12:110 «حتى إذا استيأس الرسل…» (12:80's «فلما استيأسوا»; both Whisper models «فلما», X1 §1). The
+   *  app placed him from «الرسل» (the locator's first word) and told the teacher, which had no text when he said it, «say
+   *  nothing now» with the text: no «أعِد» came (the guards would have let it play: the ayah's head is not read). Now the
+   *  note names the word he said and the words due, and asks for the «أعِد» if it heard him say it (X18).
+   *  `before`: the words he said before the first word followed (formulas already out); `h0`: the tracker's hits before
+   *  them. Only a word clearly heard: three letters or more, a word of the mushaf, not a formula's, the basmala's or
+   *  «قال تعالى»'s, no talk, and reading like none of the words due (a word that reads like one of them, «استيئس» for
+   *  «استيأس», is that word as the transcript wrote it, and half-alike is no clear word); at most three words before, the
+   *  first one followed at most the ayah's fourth. Not in salat or an exam. Null when nothing is held. */
+  private wrongHead(before: string[], h0: number): { said: string; due: string; a: number } | null {
+    const t = this.tracker, h = t.hits[h0];
+    if (h === undefined || !before.length || before.length > 3 || this.praying || this.exam) return null;
+    const ayah = t.ayahAt(h);
+    let a0 = h;
+    while (a0 > 0 && t.ayahAt(a0 - 1) === ayah) a0--;
+    if (h - a0 < 1 || h - a0 > 3 || isTalk(plain(before.join(' ')))) return null;
+    const due: string[] = [];
+    for (let k = a0; k < h; k++) due.push(t.plainAt(k));
+    const like = (w: string) => Math.max(...due.map((d) => sim(seatFold(w), seatFold(d))));
+    const wrong = before.filter((w) => like(w) < 0.6);
+    // (X28: more words of his than words due is something said before the ayah, a greeting or a name, with its first
+    // word cut off, not a slip in its place; and none of them a surah's name or a closing word of the ayah before)
+    const m = this.deps.mushaf, q = m.quran, qi = q.indexOf(ayah!);
+    const prevEnd = q[qi - 1]?.s === ayah!.s ? normalizeTranscript(q[qi - 1].c || q[qi - 1].t).split(' ').filter(Boolean).slice(-3) : [];
+    let names = surahNameWords.get(m.surahs);
+    if (!names) surahNameWords.set(m.surahs, (names = new Set(m.surahs.flatMap((x) => normalizeTranscript(x.name_ar).split(' ').filter(Boolean)))));
+    if (!wrong.length || wrong.length > h - a0 || wrong.some((w) => w.length < 3 || NOT_SLIP.has(w) || names!.has(w) || prevEnd.some((p) => sim(w, p) >= 0.8) || !this.locator?.has(w) || like(w) >= 0.5)) return null;
+    // (the words due from the first one he did not say up to the next one a word of his reads like: «حتى إذا», not «حتى
+    // إذا استيأس»; «إذا» after his «حتى فلما», not «حتى»: Codex #4 on X28)
+    const said = (k: number) => before.some((w) => sim(seatFold(w), seatFold(due[k - a0])) >= 0.6);
+    let from = a0;
+    while (from < h && said(from)) from++;
+    if (from >= h) return null;
+    let to = from + 1;
+    while (to < h && !said(to)) to++;
+    return { said: wrong.join(' '), due: t.printed(from, to), a: ayah!.a };
+  }
+
+  /** The words he said before the first one followed since the mark (left off the tracker: `dropped`; or on it, followed
+   *  nowhere), with their verdict (wrongHead), the event written. */
+  private headSlip(dropped: string[], m: ReturnType<PositionTracker['mark']>, h0: number): { said: string; due: string; a: number } | null {
+    const stray = this.tracker.strayedSince(m).filter((x) => x.due === m.at).map((x) => x.said);
+    const slip = this.wrongHead([...dropped, ...stray], h0);
+    if (slip) this.ev.onEvent(`his first words «${slip.said}» where «${slip.due}» is due: held as a slip`);
+    return slip;
+  }
+
   /** The teacher opens the ayah he has begun reciting, on hearing its first words (12-05 03:21: «لكن الله يشهد بما أنزل
    *  إليك», a breath, open_mushaf at 4:165): those words are read there. Left off the tracker, his next words leapt over
    *  them, and the «أعِد» on his right «أنزله بعلمه والملائكة» found «لكن الله يشهد بما» never read. Taken only when three
    *  of them or more are followed from the ayah's first words on, all inside it, with nothing passed over. */
-  private heardBeforeOpen(at: Ayah) {
+  private heardBeforeOpen(at: Ayah, noSlip = false) {
     const t = this.tracker;
     const recent = this.unplaced.length ? this.unplaced.join(' ') : normalizeTranscript(this.cuts.at(-1)?.said || this.you);
     if (recent.trim().split(' ').length < 3) return;
@@ -1132,6 +1192,7 @@ export class RecitationSession {
         continue;
       }
       this.ev.onEvent(`open ${at.s}:${at.a}: ${got} of his words before it read there${i ? ` (after ${i} that are not its words)` : ''}`);
+      this.openSlip = noSlip ? null : this.headSlip(ws.slice(0, i), m0, before.hits);
       // the stretches that held them begin at the place opened: the marks taken before it are of no range, or of
       // another (a guard reading from them found the ayah's first words passed over, from the range's head)
       this.stretchFrom = this.lastCut = m0;
@@ -4277,12 +4338,13 @@ export class RecitationSession {
     at = head.ayah;
     const left = this.tracker.current();
     if (confirmed) this.ev.onEvent(`moved ${left ? `${left.s}:${left.a}` : '?'}→${at.s}:${at.a} (a new place, from its first word: «${this.unplaced.slice(start).join(' ')}»)`);
-    this.placeAt(at, this.unplaced.slice(start), confirmed || !!was);
+    this.placeAt(at, this.unplaced.slice(start), confirmed || !!was, this.unplaced.slice(0, start));
   }
 
   /** His place is `at` now, read from `words` (findPlace, guessPlace); `fresh`: the stretches the next «أعِد» judges
-   *  begin there (also when nothing of his was followed before). The teacher gets the place's text. */
-  private placeAt(at: Ayah, words: string[], fresh: boolean) {
+   *  begin there (also when nothing of his was followed before). The teacher gets the place's text. `before`: his words
+   *  said before `words` (findPlace only), judged at his first place as a slip at the ayah's head (wrongHead, X18). */
+  private placeAt(at: Ayah, words: string[], fresh: boolean, before?: string[]) {
     const m = this.deps.mushaf;
     this.guess = null;
     const range = rangeFrom(m.quran, at.s, at.a, 3);
@@ -4292,7 +4354,10 @@ export class RecitationSession {
     this.tracker.setRange(range, false, m.diffs);
     this.tracker.strict = this.praying;
     const m0 = this.tracker.mark(), reached = this.tracker.reached;
+    const h0 = this.tracker.hits.length;
     this.tracker.feed(words.join(' ') + ' ');
+    // (his first words, said where the ayah's own were due, none of them: a slip, the teacher told so with the text)
+    const slip = none && before ? this.headSlip(before, m0, h0) : null;
     // ...and so his first place, found from his words (W18 12-05: placed at 4:165 from «لكن الله يشهد بما أنزل إليك»,
     // the «أعِد» on his right «أنزله بعلمه والملائكة» found nothing of his stretch read: move_1205 §2)
     if (fresh || none) {
@@ -4317,7 +4382,7 @@ export class RecitationSession {
     const ref = formatReference(range, m.surahs, m.diffs, riwayaOf(m.key).short);
     this.refUntil = range.length - 1;
     const who = this.praying ? 'المصلي' : 'القارئ';
-    this.send({ realtimeInput: { text: `(ملاحظة آلية من التطبيق: ${who} يقرأ الآن من سورة ${name}، الآية ${at.a}. هذا نصّها المرجعي فاحكم به، ولا تقل شيئاً الآن.)\n${ref}` } });
+    this.send({ realtimeInput: { text: `(ملاحظة آلية من التطبيق: ${who} يقرأ الآن من سورة ${name}، الآية ${at.a}. هذا نصّها المرجعي فاحكم به${slip ? `. ${slipNote(slip)})` : '، ولا تقل شيئاً الآن.)'}\n${ref}` } });
   }
 
   /** The tracker follows the expected answer, so a fath (asked, or after a long stop) comes from it and not from
@@ -4741,6 +4806,8 @@ export class RecitationSession {
             if (announced) this.endLesson('he recites');
             this.anchor = null;
             this.twin = null;
+            // (his words before it are a slip to name only at his first place, never in an exam: X28, Codex #2)
+            const noSlip = !!this.exam || !!this.tracker.matched;
             this.exam = null;
             // the ayat just behind the place are in the range too, as after a resume: he often takes the passage up an
             // ayah or two before it (12:41: 26:70 opened again, he went back to 26:69, outside the range: not followed,
@@ -4751,7 +4818,8 @@ export class RecitationSession {
             if (back) this.tracker.startAt(range[0], 0);
             this.guess = null;
             const opened = { m: this.tracker.mark(), hits: this.tracker.hits.length };
-            if (!announced) this.heardBeforeOpen(range[0]);
+            this.openSlip = null;
+            if (!announced) this.heardBeforeOpen(range[0], noSlip);
             if (this.tracker.hits.length > opened.hits) this.firstWordsRead(opened.m, opened.hits); // (the screen and the guards know it)
             this.expectedDone();
             this.refUntil = back + range.length - 1;
@@ -4766,7 +4834,8 @@ export class RecitationSession {
             if (this.onPage && announced && !this.mushafAudio) this.ev.onPlace?.({ id: range[0].id, k: 0 });
             this.prefetchFath();
             setTimeout(() => warmTwins(m.quran), 300); // (the similar-passage check's word counts: not at his first slip)
-            response = { result: formatReference(range, m.surahs, m.diffs, riwayaOf(m.key).short) };
+            response = { result: formatReference(range, m.surahs, m.diffs, riwayaOf(m.key).short) + (this.openSlip ? `\n(ملاحظة آلية من التطبيق: ${slipNote(this.openSlip)})` : '') };
+            this.openSlip = null;
           } else response = { error: `لا توجد هذه الآية في مصحف ${riwayaOf(m.key).short}` };
         } else if (c.name === 'show_ayah' && !(await this.askedToSee())) {
           this.ev.onEvent('show_ayah not asked for: not run');

@@ -109,6 +109,11 @@ export class MushafLocator {
     });
   }
 
+  /** The word (as normalizeTranscript writes it) is a word of the mushaf somewhere. */
+  has(w: string): boolean {
+    return this.at.has(w);
+  }
+
   /** The ayah, and the index in `recited` of the first word that belongs there. */
   /** `loose`: the best place even when another one comes close (the caller checks it word by word: the screen's line). */
   locate(recited: string[], skip: (a: Ayah) => boolean = () => false, loose = false): { ayah: Ayah; from: number } | null {
