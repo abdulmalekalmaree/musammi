@@ -24,9 +24,8 @@ let fails = 0;
 const OPEN: [string, string][] = [
   ['J3-1 ', 'twin place: the tracker stays in Hud 83 while he reads 29:36'],
   ['J3-5 ', '«وليحملن» written «ولا يحملن» by both hearings'],
-  ['J3-6 ', "«أن» dropped by the live transcript, heard by the ear; the ear's «passed over» rule refuses it"],
   ['J3-7 ', '«سيء بهم» written «في أبيهم», no ear words'],
-  ['J3-8 ', "«وضاقت» in the ear for «وضاق»: R3's item 3 (INT1 §0.1), the price of a fix"],
+  ['J3-8 ', "«وضاقت» in the ear for «وضاق»: R3's item 3 (INT1 §0.1), the price of a fix (X15's naql rule, which read it right, was not taken: X19, it also read real slips right)"],
   ['J3-9 «ولا تعثوا في الأرض» said again', "the second «أعد» after a real one on Hud's words"],
 ];
 let openN = 0, xpass = 0;

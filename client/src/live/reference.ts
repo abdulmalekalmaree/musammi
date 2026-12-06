@@ -426,6 +426,15 @@ const FIT_NEAR = 6; // words on either side of where a word of the stretch is du
  *  «nothing followed yet» had always held. Off is off.) Never in salat (strict). */
 export const OPENINGS_VOUCH: boolean = false;
 
+/** The mushaf's word k is a short word opening with a hamza right after a long vowel stretched to it (madd munfasil: the
+ *  word before ends with the madda sign), «وَلَمَّآ أَن», «إِلَّآ أَن», «عَلَيْكُمُۥٓ إِذْ» (599 places in Warsh): the long vowel
+ *  runs into the hamza, and a transcript loses the word inside it (X15, 12-06: 29:33 «ولما أن جاءت» read right twice,
+ *  11-26 23:30, 801 s and 898 s, written «ولما جاءت…» by the live transcript; the phoneme and CTC models and the second
+ *  ear have «أن»). */
+function afterMadd(prev: { t?: string } | undefined, W: { w: string; t?: string } | undefined): boolean {
+  return !!prev?.t && !!W?.t && /\u0653[\u06D6-\u06DC]*$/.test(prev.t) && W.w.length <= 2 && /^[\u0623\u0625]/.test(W.t);
+}
+
 /** How close heard `w` is to a word as this riwaya's mushaf has it, in the spellings a transcript gives it: `c`'s «ءا» is
  *  its «ا» («ءامنوا» / «امنوا»); `c`'s «اا», the madd after a hamza carried to the word before in Warsh («قَدْ كَانَتَ اٰيَٰتِے»,
  *  c «ااياتي»; «اٰيَٰتِنَا», «اَ۬لَاٰيَٰتِ»: where the word has another dagger alif the spoken form drops both), its one alif; the
@@ -1694,7 +1703,9 @@ export class PositionTracker {
       if (k < 0 || off(i)) continue;
       reach = Math.max(reach, k + 1);
       const p = i > from ? this.trail[i - 1] : -1;
-      if (passed < 0 && p >= 0 && !off(i - 1) && k > p + 1 && k <= p + 4 && !cuts.includes(i)) passed = p + 1;
+      // (not a short word lost inside the long vowel before it, afterMadd: the first hearing is no witness there that he
+      // left it out, and a second reading that has it is believed; X15)
+      if (passed < 0 && p >= 0 && !off(i - 1) && k > p + 1 && k <= p + 4 && !cuts.includes(i) && !(k === p + 2 && !this.strict && afterMadd(this.words[p], this.words[p + 1]))) passed = p + 1;
     }
     return { words: this.trail.length - from, reach, passed, head: this.said[from] ?? '', own, near };
   }
