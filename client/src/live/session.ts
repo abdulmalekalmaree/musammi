@@ -127,6 +127,7 @@ export interface SessionDeps {
   switchRiwaya: (key: RiwayaKey) => Promise<MushafData>; // loads it and updates the screen
   fromHafs: (surah: number, ayah: number) => Promise<{ s: number; a: number } | null>; // Kufi number → this riwaya
   pastSessions: () => string;
+  today?: () => string; // his earlier sessions today on this device, for session_review (utils/history.ts todayText)
   tafsir: (hafsId: number, book?: string) => Promise<Record<string, unknown>>;
   library: (book: string, query: string) => Promise<Record<string, unknown>>;
   nextExamQuestion: (opts: { surah?: number; juz?: number }) => Promise<{ n: number; title: string; cue: string; question: string; expected: string; ayat: { s: number; a: number }[] }>;
@@ -427,6 +428,14 @@ const LATIN_OPENINGS = ['بسم الله الرحمن الرحيم', 'اعوذ �
 // got three in 12 s, 22:30 four greetings on nothing. Judged on the reply's first words, like every mute.
 const INVITE_WORDS = new Set(['بسم', 'باسم', 'الله', 'الرحمن', 'الرحيم', 'تفضل', 'تفضلي', 'انا', 'معك', 'اسمعك', 'اسمع', 'خذ', 'وقتك', 'ابدا', 'بالراحه', 'هيا', 'يلا', 'متى', 'شئت', 'في', 'انتظارك', 'لك']);
 const INVITE_MS = 60000;
+// His isti'adha or basmala alone is no question: the teacher says nothing and listens (owner, recording 12-07 00:20:
+// «تقول له أعوذ بالله… يقول لك هو أعوذ بالله… بدل أن يستمع. تقول له بسم الله الرحمن الرحيم يقول لك بسم الله، ابدأ»).
+// Sessions 12-06 23:11 (the isti'adha echoed; «بسم الله الرحمن الرحيم، تفضل، أنا معك.»), 11-29 18:19, 11-26 23:30.
+const OPENING_HEARD = new Set(['اعوذ', 'بالله', 'من', 'الشيطان', 'الرجيم', 'السميع', 'العليم', 'بسم', 'باسم', 'الله', 'الرحمن', 'الرحيم']);
+const OPENING_REPLY = new Set([...INVITE_WORDS, ...OPENING_HEARD, 'ابدا', 'ابدء', 'اسمعك', 'استمع', 'اليك', 'تفضل']);
+// a welcome («أهلاً بك. أنا هنا في مجلسنا…») is said once a session: 12-07 00:20 said it twice, the second to his «أهلاً بك»
+const WELCOME = /^(اهلا|مرحبا|حياك|حياكم)( |$)/;
+const GREET_HEARD = new Set(['اهلا', 'بك', 'وسهلا', 'مرحبا', 'السلام', 'سلام', 'عليكم', 'ورحمه', 'الله', 'وبركاته', 'تعالي', 'شيخنا', 'شيخ', 'يا', 'صباح', 'مساء', 'الخير', 'النور']);
 // His words said before their place was open (the talk screen, no last place: open_mushaf comes after his first stretch):
 // a stretch closed with nothing followed takes its words on the screen when its place is opened this soon after
 const FIRST_WORDS_MS = 20000;
@@ -562,6 +571,9 @@ export function numberSaid(text: string): number {
 const DATA_ASKS: { rx: RegExp; tool: 'past_sessions' | 'session_review' }[] = [
   { rx: /(^| )(اين|فين|وين|في اي (ايه|سوره|موضع|صفحه)) ?(بقيت|وقفت|وصلت|توقفت|انتهيت|كنت)( |$).*(اخر مره|المره (الماضيه|السابقه|الفايته)|الجلسه (الماضيه|السابقه)|البارح|امس)|(^| )(فين|وين) (بقيت|وقفت|وصلت)( |$)|(^| )في اي ايه بقيت( |$)/, tool: 'past_sessions' },
   { rx: /(^| )(راجع الجلسه|ما (هي )?اخطائي|اين وصلنا|فين وصلنا)( |$)/, tool: 'session_review' },
+  // «ماذا قرأتُ اليوم / في هذه الحصة؟», «شنو قريت اليوم؟» (V1 #12: 12-08 11:27). Not «ماذا قرأتُ؟» alone: after a «أعِد»
+  // that asks what he said wrong (11-09 22:52, 284 s: answered «لقد قلتَ …، بينما المصحف هو …», replays FA-1215)
+  { rx: /(^| )(ماذا|شنو|اش|ايش|شو|اشنو) (قرات|قرانا|قريت|قرينا|تلوت|راجعت)( |$).*(اليوم|الحصه|الجلسه|الليله|الصباح)( |$)/, tool: 'session_review' },
 ];
 const DATA_ASK_MS = 15000;
 const NOTE_TURN_MS = 8000; // the mic's turn stays closed this long at most for the answer to a data note
@@ -841,6 +853,7 @@ export class RecitationSession {
   private cutWords = 0; // words followed of the stretch last cut
   private openedAt = 0; // when the last opening (isti'adha / basmala, or a part of it) was heard
   private lastInviteAt = 0; // when an invitation to start last played
+  private welcomedAt = 0; // when a welcome («أهلاً بك…») played: once a session
   private mutedWhy = '';
   // the last «أعد» taken back by a guard that read the stretch right (VOUCHED): when, and the tracker then
   private vouched: { at: number; m: ReturnType<PositionTracker['mark']>; of: Ayah[] } | null = null;
@@ -956,7 +969,7 @@ export class RecitationSession {
   private lastJudged = -1; // the last word of the last stretch that passed
   private standing = ''; // what he asked for every time, this session
   // Rung 0 of the riwaya check (campaign 2026-11-09): the robust farsh words he read in Hafs's form, one per place, and
-  // how many in this riwaya's own. Two in Hafs's and none in the own: the teacher asks once «أتقرأ لحفص؟».
+  // how many in this riwaya's own. Two in Hafs's and none in the own: the teacher asks once «أَتَقْرَأُ لِحَفْصٍ؟».
   private farshHafs = new Map<string, FarshHeard>();
   private farshOwn = 0;
   private riwayaAsked = false;
@@ -2535,6 +2548,14 @@ export class RecitationSession {
     if (redo && this.vouched && Date.now() - this.vouched.at < VOUCHED_MS && this.heardWords < 3 && this.vouched.of === this.tracker.ayat && this.tracker.ownSince(this.vouched.m)) return 'repeat';
     if (recent && !redo && norm === this.lastSaid.text && this.heardWords < 3) return 'repeat';
     if (!redo && isInvite(norm) && Date.now() - this.lastInviteAt < INVITE_MS) return 'invite again'; // (voice() notes the time)
+    // ...nor an answer to his isti'adha or basmala alone: no echo of it, no «بسم الله، أسمعك» (in salat too)
+    // (an invitation so muted counts as said for «invite again»: the model tries it again a moment later, replays FA-1215)
+    if (!redo && this.heardOnlyOpening() && norm.split(' ').filter(Boolean).every((w) => OPENING_REPLY.has(w))) {
+      if (isInvite(norm) || /(^| )(اسمعك|تفضل|ابدا)( |$)/.test(norm)) this.lastInviteAt = Date.now();
+      return 'after his opening';
+    }
+    // ...nor the welcome again, to his greeting (or its echo) said once more
+    if (!redo && this.welcomedAt && WELCOME.test(norm) && normalizeTranscript(this.heardText).split(' ').filter(Boolean).every((w) => GREET_HEARD.has(w) || NODS.has(w))) return 'welcome again';
     // ...nor an invitation in answer to a mere «طيب» / «نعم» / «خلاص»: he asked for nothing and is about to go on
     // (11-09 22:52 and its replay: «تفضّل، أسمعك» over the first words of his recitation; user: no invitation unasked)
     if (!redo && isInvite(norm) && onlyNod(this.heardText)) return 'unasked invite';
@@ -2542,6 +2563,9 @@ export class RecitationSession {
     // بتلاوة فنفّذ بلا تحية ولا تفضّل ولا دعوة للبدء»; 12-05 03:54: «بسم الله، أسمعك» at 10 s over 4:166, after open_mushaf)
     // (…the place just opened on his own words, read there: the invitation can come a generation after them)
     if (!redo && isInvite(norm) && (this.overRecitation() || Date.now() - this.firstReadAt < ASKED_MS)) return 'unasked invite';
+    // (…or what he said is the head of the ayah just opened, though the model called it announced: 12-07 01:08:45 «قل أعوذ
+    // برب الفلق.» → open_mushaf 113:1 announced=true → «بسم الله، أسمعك.» played over him)
+    if (!redo && isInvite(norm) && this.saidOpenedHead()) return 'unasked invite';
     // a greeting answered to words that hold none, while he recites («سلام إليك» for «أنزل إليك»: «وعليكم السلام ورحمة الله»)
     // (a bare «سلام» said alone is one)
     if (!redo && GREETS_BACK.test(norm) && (this.reciting || this.overRecitation()) && !GREETED.test(normalizeTranscript(`${this.lastAsked} ${this.you} ${this.heardText}`)) && !/^(ال)?سلام$/.test(normalizeTranscript(this.heardText)))
@@ -2574,6 +2598,7 @@ export class RecitationSession {
     this.lastTeacherAt = Date.now();
     this.lastActiveAt = Date.now();
     if (!redo && isInvite(normalizeTranscript(cleanSpoken(this.teacher)))) this.lastInviteAt = Date.now();
+    if (!redo && WELCOME.test(normalizeTranscript(cleanSpoken(this.teacher)))) this.welcomedAt = Date.now();
     if (redo) this.redoPlayedAt = Date.now();
     if (redo && this.sayWord(redo)) {
       // the recorded word plays; the model's audio for this turn (the word, and anything after it) is dropped
@@ -2659,6 +2684,26 @@ export class RecitationSession {
   /** What he has said since the teacher last spoke is recitation: two words or more, no word of talk among them, and
    *  half of them or more followed in the mushaf. What the teacher says then is said over a recitation. (With nothing
    *  written since, nothing is known: his voice that Google wrote no word of may be a question.) */
+  /** What he said since the last generation is only the isti'adha and/or the basmala (whole or cut short), and they are
+   *  not the mushaf's next words (27:30; al-Fatiha's first ayah in the counts that hold it). */
+  private heardOnlyOpening(): boolean {
+    const ws = normalizeTranscript(this.heardText).split(' ').filter(Boolean);
+    if (!ws.length || !ws.every((w) => OPENING_HEARD.has(w))) return false;
+    if (!ws.some((w) => w === 'اعوذ' || w === 'بسم' || w === 'باسم')) return false;
+    return !(ws.includes('بسم') && this.tracker.nextWords(2) === 'بسم الله');
+  }
+
+  /** What he said since the last generation begins with the first three words of the ayah the teacher has just opened. */
+  private saidOpenedHead(): boolean {
+    const at = this.current;
+    if (!at || !this.heardText) return false;
+    const x = this.deps.mushaf.quran.find((y) => y.s === at.s && y.a === at.a);
+    let said = notAyahWords(normalizeTranscript(this.heardText).split(' ').filter(Boolean));
+    if (said.slice(0, 4).join(' ') === 'بسم الله الرحمن الرحيم') said = said.slice(4);
+    const head = normalizeTranscript(x?.c ?? '').split(' ').filter(Boolean).slice(0, 3);
+    return head.length === 3 && said.length >= 3 && head.every((w, i) => said[i] === w);
+  }
+
   private overRecitation(): boolean {
     if (isTalk(plain(this.you || this.lastAsked))) return false;
     return this.heardWords >= 2 && (this.tracker.matched - this.heardFrom) * 2 >= this.heardWords;
@@ -4063,7 +4108,7 @@ export class RecitationSession {
   }
 
   /** After a judgement: two robust farsh words read Hafs's way and none his riwaya's way (each already a mistake, so
-   *  already «أعِد»): the teacher asks once, «أتقرأ لحفص؟» (user 2026-11-09: aloud, once, short; the «أعد» stays). Not in
+   *  already «أعِد»): the teacher asks once, «أَتَقْرَأُ لِحَفْصٍ؟» (user 2026-11-09: aloud, once, short; the «أعد» stays). Not in
    *  salat (asked after it), nor while he repeats a lesson's step. One Hafs form stays what it was: a mistake. */
   private askRiwaya() {
     if (this.riwayaAsked || this.praying || this.lesson?.waiting || this.farshOwn > 0 || this.farshHafs.size < 2) return;
@@ -4081,7 +4126,7 @@ export class RecitationSession {
     this.send({
       realtimeInput: {
         text: `(ملاحظة آلية من التطبيق: قرأ القارئ كلمات بصيغة حفص حيث تختلف ${short}، ولم يقرأ شيئاً منها بصيغة ${short}: ${list}. ` +
-          `اسأله الآن مرة واحدة بهذه الكلمات وحدها: «أتقرأ لحفص؟». ${yes}، وإن قال لا فلا تعد إلى السؤال، وصيغ حفص عنده أخطاء كما كانت.)`,
+          `اسأله الآن مرة واحدة بهذه الكلمات وحدها: «أَتَقْرَأُ لِحَفْصٍ؟». ${yes}، وإن قال لا فلا تعد إلى السؤال، وصيغ حفص عنده أخطاء كما كانت.)`,
       },
     });
   }
@@ -4607,7 +4652,11 @@ export class RecitationSession {
     const redos = this.redos.length
       ? `التنبيهات (${this.redos.length}):\n` + this.redos.map((r, i) => `${i + 1}) ${r.where} — سُمع: «${r.heard.slice(0, 80)}»؛ المصحف: «${r.printed.slice(0, 120)}»`).join('\n')
       : 'لا تنبيه («أعِد») حتى الآن.';
-    return `الجلسة منذ ${min} دقيقة. ما قُرئ: ${read}. ${now}\n${redos}\n(هذه وقائع التطبيق: اذكرها كما هي، باختصار؛ وما لم تسمعه أنت بوضوح فلا تزد عليه حكماً.)`;
+    // (a new session, after «إنهاء» or a reload, knows nothing of the one before it: today's earlier ones are told too.
+    // 12-08 11:27: «ماذا قرأت في هذه الحصة؟» 5 s after a 64-minute session → «لم تقرأ شيئاً بعد»)
+    const before = this.deps.today?.() ?? '';
+    const today = before ? `\nوقبل هذه الجلسة اليوم، على هذا الجهاز (جلسات منفصلة):\n${before}\n(إن سأل عمّا قرأ اليوم أو في هذه الحصة فاذكر هذه أيضاً.)` : '';
+    return `الجلسة منذ ${min} دقيقة. ما قُرئ: ${read}. ${now}\n${redos}${today}\n(هذه وقائع التطبيق: اذكرها كما هي، باختصار؛ وما لم تسمعه أنت بوضوح فلا تزد عليه حكماً.)`;
   }
 
   /** A generation is done. The tool answer or the note it replied to is answered now, so a later reply on nothing is no
@@ -4640,7 +4689,7 @@ export class RecitationSession {
       tool === 'ayah_count'
         ? `(ملاحظة آلية من التطبيق: سأل عن عدد آيات سورة ${x?.name_ar}: هي ${x?.ayah_count} آية في مصحف ${riwayaOf(m.key).short} (${riwayaOf(m.key).count}). أجبه بهذا العدد في جملة قصيرة، لا بما تحفظه من عدّ آخر.)`
         : tool === 'past_sessions'
-        ? `(ملاحظة آلية من التطبيق: سأل عن موضعه أو أخطائه في الجلسات السابقة، وهذا سجلّها على هذا الجهاز، الأحدث أولاً: ${this.deps.pastSessions() || 'لا توجد جلسات سابقة على هذا الجهاز.'} أجبه منه وحده في جملة قصيرة، ولا تذكر موضعاً ليس فيه.)`
+        ? `(ملاحظة آلية من التطبيق: سأل عن موضعه أو أخطائه في الجلسات السابقة، وهذا سجلّها على هذا الجهاز، الأحدث أولاً: ${this.deps.pastSessions() || 'لا توجد جلسات سابقة على هذا الجهاز.'} أجبه منه وحده في جملة قصيرة، ولا تذكر موضعاً ليس فيه؛ وإن سأل أين وقف فاذكر الكلمات التي وقف عندها كما هي مضبوطة فيه، ثم السورة ورقم الآية.)`
         : `(ملاحظة آلية من التطبيق: طلب مراجعة الجلسة، وهذه وقائعها من سجلّ التطبيق: ${this.sessionReview()} أجبه منها وحدها باختصار.)`;
     this.send({ realtimeInput: { text } });
   }

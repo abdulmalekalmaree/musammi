@@ -13,6 +13,7 @@ import type { Mode } from './live/prompt';
 import { isRedo, rewritten, withoutMistake } from './utils/writing';
 import { deviceLine, envLine, unsupported, worthSaving } from './utils/device';
 import { SessionSender } from './utils/saving';
+import { pastSessionsText, readRuns, redoCount, todayText, type HistoryOpts } from './utils/history';
 import { MushafScreen, type PageControls } from './mushaf/MushafScreen';
 import { Commands } from './mushaf/Commands';
 import { IdleAudio, menuTranslationAudio } from './mushaf/idleAudio';
@@ -28,7 +29,7 @@ import { TranslationLine, TranslationRoot, closeTranslation, followForTranslatio
 // gone: taken off the screen, still saved
 type Line = { id: number; who: 'you' | 'teacher'; text: string; live?: boolean; m?: string; words?: YouWord[]; gone?: boolean };
 // at: when the session started (its id: every save of it goes under it); end: when this copy of it was taken
-type Past = { at: number; end?: number; riwaya?: RiwayaKey; where?: { s: number; a: number }[]; lines: { who: 'you' | 'teacher'; text: string; m?: string; words?: YouWord[] }[]; events?: string[] };
+type Past = { at: number; end?: number; riwaya?: RiwayaKey; where?: { s: number; a: number }[]; lines: { who: 'you' | 'teacher'; text: string; m?: string; words?: YouWord[] }[]; events?: string[]; read?: [number, number][]; redos?: number };
 
 const ACCESS_KEY = 'hifz_warsh_access_key';
 const HISTORY_KEY = 'hifz_warsh_history';
@@ -173,25 +174,6 @@ function useMushafFont(key: RiwayaKey) {
   document.documentElement.style.setProperty('--ink', riwayaOf(key).color);
 }
 
-/** Past sessions as plain text for the past_sessions tool (newest first, the teacher's remarks with what preceded them). */
-function pastSessionsText(items: Past[]): string {
-  return items
-    .slice(0, 8)
-    .map((p) => {
-      const date = new Date(p.at).toLocaleString('ar-MA-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' });
-      const where = (p.where ?? []).map((w) => `سورة ${nameOf(w.s)} من الآية ${w.a}`).join('، ') || 'غير محدد';
-      const remarks: string[] = [];
-      p.lines.forEach((l, i) => {
-        if (l.who !== 'teacher') return;
-        const before = p.lines[i - 1]?.who === 'you' ? `بعد «${p.lines[i - 1].text.slice(-80)}»: ` : '';
-        remarks.push(`- ${before}${l.text.slice(0, 160)}`);
-      });
-      const riwaya = p.riwaya ? ` (رواية ${riwayaOf(p.riwaya).short})` : '';
-      return `## ${date}${riwaya} — ${where}\n${remarks.slice(-25).join('\n') || '- لا ملاحظات'}`;
-    })
-    .join('\n\n');
-}
-
 /** A request body gzipped (the Worker sees the gzip header bytes and inflates it); as is where the browser can't. */
 async function gzipped(json: string): Promise<{ body: Blob; type: string }> {
   const plain = { body: new Blob([json]), type: 'application/json' };
@@ -205,6 +187,9 @@ async function gzipped(json: string): Promise<{ body: Blob; type: string }> {
 }
 
 const sender = new SessionSender({ fetch: (url, init) => fetch(url, init), store, gzip: gzipped });
+
+/** What utils/history.ts needs to tell past sessions: the riwaya now (ayah ids are its own), its text, the surah names. */
+const historyOpts = (m: MushafData): HistoryOpts => ({ key: m.key, quran: m.quran, name: (s) => m.surahs.find((x) => x.no === s)?.name_ar ?? nameOf(s), riwayaShort: (k) => riwayaOf(k as RiwayaKey).short });
 
 function loadHistory(): Past[] {
   try {
@@ -874,7 +859,7 @@ export const App: React.FC = () => {
       };
       const ear = store.get(EAR_KEY) === 'off' ? undefined : new LiveEar(getEarToken, onEvent);
       s = new RecitationSession(
-        { getToken, getListenToken, mushaf, switchRiwaya, fromHafs, pastSessions: () => pastSessionsText(loadHistory().filter((p) => p.at !== startedAt.current)), tafsir, library, nextExamQuestion, resume, saved: lastPlace(Infinity), record, mode: modeRef.current, options: loadOptions(), setOption, ear },
+        { getToken, getListenToken, mushaf, switchRiwaya, fromHafs, pastSessions: () => pastSessionsText(loadHistory().filter((p) => p.at !== startedAt.current), historyOpts(mushaf)), today: () => todayText(loadHistory().filter((p) => p.at !== startedAt.current), historyOpts(mushaf), Date.now()), tafsir, library, nextExamQuestion, resume, saved: lastPlace(Infinity), record, mode: modeRef.current, options: loadOptions(), setOption, ear },
         {
           onState: (st, detail) => {
             if (session.current !== s) return; // replaced by a newer start(), or already stopped
@@ -962,7 +947,8 @@ export const App: React.FC = () => {
     const session: Past = { at: run.at, end: Date.now(), riwaya: run.riwaya, where: run.where, lines: kept, events: run.events };
     if (kept.length) {
       // the phone keeps a short copy (no events) for past_sessions and the list; a session with no line is not in it
-      const next = [{ ...session, lines: kept.slice(-KEPT_LINES), events: undefined }, ...loadHistory().filter((p) => p.at !== run.at)].slice(0, 30);
+      // (with the runs of ayat read, from all its lines: «ماذا قرأتُ اليوم؟» after a long session, utils/history.ts)
+      const next = [{ ...session, lines: kept.slice(-KEPT_LINES), events: undefined, read: readRuns(kept), redos: redoCount(kept) }, ...loadHistory().filter((p) => p.at !== run.at)].slice(0, 30);
       store.set(HISTORY_KEY, JSON.stringify(next));
       setHistory(next);
     }
