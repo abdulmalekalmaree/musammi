@@ -125,10 +125,24 @@ export class FathPlayer {
     this.piece(url, a, b).catch(() => {});
   }
 
-  /** Is this span already in memory? */
+  /** The piece asked for (fetched, or on its way) that holds these seconds of the file: the prefetched ayah's range for a
+   *  fath begun inside it, or a range of its own. The last one asked for that does, as play() takes it. */
+  private holding(url: string, a: number, b: number): Promise<Piece | null> | null {
+    let found: Promise<Piece | null> | null = null;
+    for (const [key, p] of this.pieces) {
+      if (!key.startsWith(url + ':')) continue;
+      const [from, to] = key.slice(url.length + 1).split(':').map(Number);
+      if (from <= a && to >= b) found = p;
+    }
+    return found;
+  }
+
+  /** Was this span asked for already (in memory, or on its way)? Any piece that holds it, as play() uses: a fath begun
+   *  inside the prefetched ayah was logged «(not prefetched)» while it played from that ayah's piece (12-15 21:25, 6:20
+   *  from its 18th word; only the exact range was looked up). */
   ready(span: Span): boolean {
     const [a, b] = this.rangeOf(span.start, span.end);
-    return this.pieces.has(`${span.url}:${a}:${b}`);
+    return !!this.holding(span.url, a, b);
   }
 
   /** Play the span (a slice of the piece that holds it, fetched now if it is not there); resolves when it ended: true,
