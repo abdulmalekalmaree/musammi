@@ -832,7 +832,7 @@ export class RecitationSession {
   private shownAt = 0;
   private hiddenAt = 0; // when the page was last hidden (0: shown); see idleLimit
   private lastHiddenAt = 0; // ...and that moment kept after it is shown again (endedAt)
-  private endAt = 0; // endedAt
+  private awayEndAt = 0; // endedAt
   private voiceEver = false; // a voiced frame of his reached the session (heardVoice)
   private lastMicAt = 0;
   private orphanAt = 0;
@@ -1700,14 +1700,14 @@ export class RecitationSession {
   private endedAway() {
     const now = Date.now();
     const away = this.hiddenAt > 0 || pageHidden() || (this.shownAt > 0 && now - this.shownAt < AWAY_END_MS);
-    if (away && this.lastHiddenAt > 0 && this.lastHiddenAt >= Math.max(this.lastActiveAt, this.lastRecitedAt)) this.endAt = this.lastHiddenAt;
+    if (away && this.lastHiddenAt > 0 && this.lastHiddenAt >= Math.max(this.lastActiveAt, this.lastRecitedAt)) this.awayEndAt = this.lastHiddenAt;
   }
 
   /** When the session really ended, if not now: a session that ended itself on a page put away. The saved `end` was
    *  the moment he came back to the phone, which may be hours later (S3 point 13: 12-09 19:23, used 46 s then put away,
    *  ended on his return 5 h 23 min later: saved as a session of 20074 s; 12-13 10:42 of 11221 s for 16 s of use). */
   endedAt(): number | undefined {
-    return this.endAt || undefined;
+    return this.awayEndAt || undefined;
   }
 
   /** How long without recitation or talk ends the session. A hidden page (hiddenAt also covers the frames a page thawed

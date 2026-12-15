@@ -919,6 +919,7 @@ await run('13. a session put away ends when it was put away', async () => {
   // a page never put away keeps its end as before (the idle rule's own moment)
   m = make();
   await begin(m);
+  await stretch(m.s, 3000); // (a cut: its own clock is no end)
   await mic(m.s, 4 * 60_000);
   check('ended as idle with the page shown: no earlier end', m.s.stopped === true && m.s.endedAt?.() === undefined, { stopped: m.s.stopped, endedAt: m.s.endedAt?.() });
 
