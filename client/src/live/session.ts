@@ -3438,7 +3438,8 @@ export class RecitationSession {
     // the request's stretch still open (FATH_CUT_WAIT_MS): the turn reopened after the last cut (its answer ended) and
     // the mic has had voice since, which is what Google wrote now (while the turn is closed nothing new is sent to it)
     const open = !this.closing && this.stretchVoiced > 0;
-    if (!this.deps.ear || (!open && (!c || Date.now() - c.at > FATH_STRETCH_MS))) return { thin: '', open };
+    // (an ear that is off is no ear: its «nothing» would refuse every quiet «افتح» for its minute off, T1 12-15 #5)
+    if (!this.deps.ear || this.deps.ear.off?.() || (!open && (!c || Date.now() - c.at > FATH_STRETCH_MS))) return { thin: '', open };
     const voiced = open ? this.stretchVoiced : this.cutVoiced;
     const t = open ? { level: this.tail.voiced ? this.tail.level / (this.tail.voiced / 100) : 0, gap: this.tail.gap } : this.cutTail;
     const own = this.seg.ownLevel, of = open ? ', its stretch not cut yet' : '';

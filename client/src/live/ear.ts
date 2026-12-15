@@ -41,6 +41,8 @@ export interface Ear {
   warm?(): void;
   /** The teacher's own connection is back after a drop: an ear that gave up on the same outage tries again now. */
   revive?(): void;
+  /** Off for a while after its connections failed (MAX_FAILS): no second ear to ask now. */
+  off?(): boolean;
   /** Nothing to hear for a while: the connection is let go. */
   rest?(): void;
   close(): void;
@@ -272,6 +274,10 @@ export class LiveEar implements Ear {
     if (this.closed || this.wanted || !this.gaveUp) return;
     this.retryAt = 0;
     this.warm();
+  }
+
+  off() {
+    return this.gaveUp;
   }
 
   rest() {

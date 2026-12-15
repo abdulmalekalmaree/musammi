@@ -219,6 +219,19 @@ const heard = (t: string): Heard => ({ text: t, stretches: 1 });
   await t.say(1.4, 0.2, null, 'افتح سورة');
   check('no second ear: the fath as before', t.asked() === 1 && !t.doubt(), [t.asked(), t.doubt()]);
 }
+// 5b. A second ear that is off (its connections failed: a phone's network blip, 12-15 21:24 «second ear off: Failed to
+//     fetch», off for a minute): no ear to ask, as in 5 (it answered every cut null, «heard nothing»: no fath; T1 #5).
+{
+  const t = await session();
+  t.s.deps.ear.off = () => true;
+  await t.say(1.4, 0.2, null, 'افتح');
+  check('the second ear off: a quiet «افتح» gets the fath at once, as with no ear', t.asked() === 1 && !t.doubt(), [t.asked(), t.doubt()]);
+  t.s.deps.ear.off = () => false;
+  await t.rest(2);
+  await t.say(1.4, 0.2, null, 'افتح سورة');
+  await sleep(120);
+  check('…the ear back on and hearing nothing: no fath, as before', t.asked() === 1 && t.doubt().endsWith('not played'), [t.asked(), t.doubt()]);
+}
 
 // 6. The stretch's pieces ask once.
 {
