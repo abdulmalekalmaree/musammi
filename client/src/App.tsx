@@ -951,7 +951,8 @@ export const App: React.FC = () => {
     }
   }
 
-  type Run = { at: number; riwaya: RiwayaKey; where: { s: number; a: number }[]; events: string[] };
+  // end: when the session really ended, if not at the save (a session that ended itself on a page put away: endedAt)
+  type Run = { at: number; riwaya: RiwayaKey; where: { s: number; a: number }[]; events: string[]; end?: number };
   const running = (): Run => ({ at: startedAt.current, riwaya: riwayaRef.current, where: where.current, events: events.current });
 
   /** Saves the session so far under its start time: each save replaces the one before, on this phone and the server. */
@@ -961,7 +962,7 @@ export const App: React.FC = () => {
     const sig = `${run.at}|${kept.length}|${kept.length ? kept[kept.length - 1].text.length : 0}|${run.events.length}|${run.where.length}|${run.riwaya}`;
     if (sig === savedSig.current && !final) return; // the last save is sent anyway: one before it may yet fail
     savedSig.current = sig;
-    const session: Past = { at: run.at, end: Date.now(), riwaya: run.riwaya, where: run.where, lines: kept, events: run.events };
+    const session: Past = { at: run.at, end: run.end ?? Date.now(), riwaya: run.riwaya, where: run.where, lines: kept, events: run.events };
     if (kept.length) {
       // the phone keeps a short copy (no events) for past_sessions and the list; a session with no line is not in it
       // (with the runs of ayat read, from all its lines: «ماذا قرأتُ اليوم؟» after a long session, utils/history.ts)
@@ -997,7 +998,7 @@ export const App: React.FC = () => {
 
   function stop() {
     if (startedAt.current) {
-      const run = running(); // taken now: a new start() replaces these
+      const run = { ...running(), end: session.current?.endedAt() }; // taken now: a new start() replaces these
       setLines((prev) => (save(run, prev, true), prev));
     }
     // where he READ last (stopPlace): a session that only opened a page (a misheard phrase, a request) keeps the place

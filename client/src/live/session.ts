@@ -189,6 +189,8 @@ const STANDING = /كل مره|دائما|وهكذا/;
 const TALK = /(^| )(هل|ماذا|لماذا|كيف|صحيح|طيب|يا شيخ|اعيد|الخطا|انا|قلت|نعم|اسف|عفوا|شكرا|اتمم|اكمل|كمل|لا لا)( |$)/;
 // He asks for the next words, as the second ear wrote it when the first transcript garbled the request («مثلنا ماذا
 // بعدها؟» written «مثلنا ما ذهبتا», 11-23 07:41 at 193 s: «أعِد» on it, J1's J15)
+// A question about words he quotes («ما فصل الخطاب؟», «ما معنى…», «فسّر…»): answered even when the words are followed
+const QUESTION_OF = /(^| )(ما|معني|معنا|تفسير|فسر|اشرح|يعني)( |$)/;
 const ASKS_NEXT = /(^| )(ما بعدها|ماذا بعد(ها|ه)?)( |$)/;
 // A surah's opening letters as a transcript writes them, joined or by their names (surahEnded)
 const OPENING_SAID = /^(الم|المص|الر|المر|كهيعص|طه|طسم|طس|يس|حم|عسق|حمعسق|طا|طاء|ها|هاء|يا|ياء|حا|حاء|را|راء|سين|ميم|لام|الف|عين|صاد|قاف|نون|كاف)$/;
@@ -293,8 +295,12 @@ const minutesAr = (ms: number) => {
   return n === 1 ? 'دقيقة' : n === 2 ? 'دقيقتين' : n <= 10 ? `${n} دقائق` : `${n} دقيقة`;
 };
 // A session that cannot recover says so and lets the mic go: since when the teacher has not heard him, and what to do.
-const LOST_MSG = (ms: number) => `انقطع الاتصال منذ ${minutesAr(ms)} ولم يعد، وما قرأتَه بعده لم يُسمع. اضغط الدائرة لتبدأ من جديد.`;
+// «وما قرأتَه بعده لم يُسمع» only when he did read after the loss: a page put away and reopened hours later was told so
+// though nothing was said (S3 point 13: 12-13 10:42, hidden at 16 s, «انقطع الاتصال منذ 3 ساعات ولم يعد، وما قرأتَه بعده
+// لم يُسمع»)
+const LOST_MSG = (ms: number, read = true) => `انقطع الاتصال منذ ${minutesAr(ms)} ولم يعد${read ? '، وما قرأتَه بعده لم يُسمع' : ''}. اضغط الدائرة لتبدأ من جديد.`;
 const DROPS_MSG = 'الاتصال ينقطع مرة بعد مرة، فانتهت الجلسة. اضغط الدائرة لتبدأ من جديد.';
+const AWAY_END_MS = 5000; // a session that ends this soon after the page is shown again ended while away (endedAway)
 const pageHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
 // Handover before Google's ~600 s cut. localStorage hifz_handover_s shortens it for tests.
 const HANDOVER_MS = (() => {
@@ -582,7 +588,7 @@ const SILENT_NOTE = /لا تقل شيئاً/;
 // - The mushaf text the model judges by is the riwaya's, sent in this context (REFERENCE TEXT…): without it a «أعد» is a guess.
 // - A question the app has the data for («أين بقيت؟» → past_sessions, «راجع الجلسة» → session_review) is answered from the
 //   tool or from the app's note, never from memory (11-06: «في أي آية بقيت» answered without past_sessions).
-type DataTool = 'past_sessions' | 'session_review' | 'ayah_count';
+type DataTool = 'past_sessions' | 'session_review' | 'ayah_count' | 'play_recitation';
 // «كم عدد آيات سورة الملك؟»: the count is the riwaya's mushaf's (31 in Warsh), and the model answers from memory with the
 // Kufi count Hafs's mushaf has (30: agent T's probes of 11-21, 2 of 3). No tool holds it: the app's note does (sendAskData).
 const AYAH_COUNT_ASK = /(^| )(كم|ما عدد|عدد) ((هي|هو|عدد|من|في) )*(ايه|ايات|اياتها|ايها)( |$)|(^| )كم (فيها|في (هذه )?السوره|في سوره \S+) (من )?(ايه|ايات)( |$)/;
@@ -612,6 +618,8 @@ const DATA_ASKS: { rx: RegExp; tool: 'past_sessions' | 'session_review' }[] = [
   // that asks what he said wrong (11-09 22:52, 284 s: answered «لقد قلتَ …، بينما المصحف هو …», replays FA-1215)
   { rx: /(^| )(ماذا|شنو|اش|ايش|شو|اشنو) (قرات|قرانا|قريت|قرينا|تلوت|راجعت)( |$).*(اليوم|الحصه|الجلسه|الليله|الصباح)( |$)/, tool: 'session_review' },
 ];
+// «ما الآية التي قبلها؟», «الآية السابقة؟»: the ayah before his place, which only a recording gives (askedData)
+const PREV_ASK = /(^| )(ال)?(تي|لي|اللي|الذي|الي) (من )?قبلها( |$)|(^| )الايه السابقه( |$)/;
 const DATA_ASK_MS = 15000;
 const NOTE_TURN_MS = 8000; // the mic's turn stays closed this long at most for the answer to a data note
 // a reply that says a setting was changed, after the tool refused it (11-09 22:51: «تم الانتقال إلى شاشة الكلام», nothing changed)
@@ -839,6 +847,8 @@ export class RecitationSession {
   private napUntil = 0;
   private shownAt = 0;
   private hiddenAt = 0; // when the page was last hidden (0: shown); see idleLimit
+  private lastHiddenAt = 0; // ...and that moment kept after it is shown again (endedAt)
+  private awayEndAt = 0; // endedAt
   private voiceEver = false; // a voiced frame of his reached the session (heardVoice)
   private lastMicAt = 0;
   private orphanAt = 0;
@@ -904,6 +914,7 @@ export class RecitationSession {
   private vouched: { at: number; m: ReturnType<PositionTracker['mark']>; of: Ayah[] } | null = null;
   private recitedLast = false; // his last finished stretch read at the tracker's place (not talk)
   private talkedLast = false; // his last finished stretch had a word of talk and hardly read at his place
+  private lastYouCount = { heard: 0, matched: 0 }; // his last finished stretch: its words, and those followed (askedInRecitation)
   private readLittleLast = false; // his last finished stretch hardly read at his place (under half its words followed)
   private wordPlayed: Word | '' = ''; // this turn's reply is the recorded word: the model's audio is dropped
   private words = new Map<Word, Promise<AudioBuffer | null>>();
@@ -1032,7 +1043,7 @@ export class RecitationSession {
   private promptStale = '';
   private everUp = false;
   private genAt = 0; // when the generation now streaming began
-  private dataAsk: { tool: DataTool; at: number; called: boolean; s?: number } | null = null;
+  private dataAsk: { tool: DataTool; at: number; called: boolean; s?: number; a?: number } | null = null;
   private toolFailed: { name: string; error: string; at: number } | null = null;
   private lastCall = { key: '', at: 0 };
   private dupToolAt = 0;
@@ -1085,7 +1096,7 @@ export class RecitationSession {
     this.stopRecording = this.deps.record?.(this.stream) ?? null;
     for (const w of Object.keys(WORDS) as Word[]) this.loadWord(w);
     document.addEventListener('visibilitychange', this.onVisible);
-    this.hiddenAt = pageHidden() ? Date.now() : 0; // (a page hidden before the listener was there)
+    this.hiddenAt = this.lastHiddenAt = pageHidden() ? Date.now() : 0; // (a page hidden before the listener was there)
     globalThis.addEventListener?.('online', this.onOnline);
     await this.keepScreenOn();
     this.resume();
@@ -1671,6 +1682,7 @@ export class RecitationSession {
     this.ev.onEvent(document.visibilityState);
     if (document.visibilityState !== 'visible') {
       this.hiddenAt ||= Date.now();
+      this.lastHiddenAt = this.hiddenAt;
       return;
     }
     // He is back: the idle clock starts again from now. The time the page was away is not «three minutes without a
@@ -1697,6 +1709,21 @@ export class RecitationSession {
     if (this.ready && this.ws?.readyState === WebSocket.OPEN) return;
     this.dropSocket();
     void this.reconnect(why);
+  }
+
+  /** The session ends itself (idle, or the connection given up) while the page is hidden, or as it is shown again
+   *  (AWAY_END_MS), and nothing happened since it was put away: its end is the moment it was put away (endedAt). */
+  private endedAway() {
+    const now = Date.now();
+    const away = this.hiddenAt > 0 || pageHidden() || (this.shownAt > 0 && now - this.shownAt < AWAY_END_MS);
+    if (away && this.lastHiddenAt > 0 && this.lastHiddenAt >= Math.max(this.lastActiveAt, this.lastRecitedAt)) this.awayEndAt = this.lastHiddenAt;
+  }
+
+  /** When the session really ended, if not now: a session that ended itself on a page put away. The saved `end` was
+   *  the moment he came back to the phone, which may be hours later (S3 point 13: 12-09 19:23, used 46 s then put away,
+   *  ended on his return 5 h 23 min later: saved as a session of 20074 s; 12-13 10:42 of 11221 s for 16 s of use). */
+  endedAt(): number | undefined {
+    return this.awayEndAt || undefined;
   }
 
   /** How long without recitation or talk ends the session. A hidden page (hiddenAt also covers the frames a page thawed
@@ -1935,6 +1962,7 @@ export class RecitationSession {
     const end = (detail: string, how: string) => {
       clearTimeout(lostTimer);
       this.ev.onEvent(`reconnect: gave up ${how}`);
+      this.endedAway();
       this.stop();
       this.ev.onState('closed', detail);
     };
@@ -1980,7 +2008,7 @@ export class RecitationSession {
         // milliseconds), and a session awake past the ten minutes ended on it: hidden 9.5 min in a pocket, taken out,
         // and the first slow try on 3G was the last (the second review of 11-21, S5).
         const since = Date.now() - began;
-        if ((slept || Date.now() - napAt > wait + SLEPT_MS) && since >= HIDDEN_MAX_MS) return end(LOST_MSG(since), `after ${Math.round(since / 1000)}s, ${tries} tries, the page asleep past the limit`);
+        if ((slept || Date.now() - napAt > wait + SLEPT_MS) && since >= HIDDEN_MAX_MS) return end(LOST_MSG(since, this.outageVoice >= UNHEARD_VOICE_MS), `after ${Math.round(since / 1000)}s, ${tries} tries, the page asleep past the limit`);
         // A session the idle rule would end on the new connection's first frame (nothing said or recited for longer than
         // it allows, the outage silent: see the reconnected branch) is ended now, without a connection opened for it:
         // a phone back after 14 min to 3.6 h reconnected, three times into a new context, only to end (11-19 21:53,
@@ -1988,6 +2016,7 @@ export class RecitationSession {
         if (this.idleOver() && this.outageVoice < UNHEARD_VOICE_MS) {
           clearTimeout(lostTimer);
           this.ev.onEvent(`reconnect: not tried, nothing said for ${Math.round((Date.now() - Math.max(this.lastActiveAt, this.lastRecitedAt)) / 1000)}s`);
+          this.endedAway();
           this.stop();
           this.ev.onState('closed', IDLE_MSG);
           return;
@@ -2044,7 +2073,7 @@ export class RecitationSession {
         const now = Date.now();
         const hidden = pageHidden();
         const how = `after ${Math.round((now - began) / 1000)}s, ${tries} tries${hidden ? ', the page hidden' : ''}`;
-        if (now - t0 >= (hidden ? HIDDEN_MAX_MS : RECONNECT_MS)) return quota ? end(QUOTA_MSG, `(quota) ${how}`) : end(LOST_MSG(now - began), how);
+        if (now - t0 >= (hidden ? HIDDEN_MAX_MS : RECONNECT_MS)) return quota ? end(QUOTA_MSG, `(quota) ${how}`) : end(LOST_MSG(now - began, this.outageVoice >= UNHEARD_VOICE_MS), how);
         if (hidden && !slow && now - t0 >= RECONNECT_MS) {
           slow = true;
           this.ev.onEvent(`reconnect: the page is hidden, one try every ${HIDDEN_RETRY_MS / 1000}s until it is shown`);
@@ -2349,6 +2378,7 @@ export class RecitationSession {
     if (this.holding) return;
     if (!this.myVoice) this.record(pcm);
     if (this.ready && this.idleOver(now)) {
+      this.endedAway();
       this.stop();
       this.ev.onState('closed', IDLE_MSG);
       return;
@@ -2670,6 +2700,7 @@ export class RecitationSession {
     if (!redo && GREETS_BACK.test(norm) && (this.reciting || this.overRecitation()) && !GREETED.test(normalizeTranscript(`${this.lastAsked} ${this.you} ${this.heardText}`)) && !/^(ال)?سلام$/.test(normalizeTranscript(this.heardText)))
       return 'unasked greeting';
     if (!redo && isPraise(norm) && this.praiseOverRecitation()) return 'unasked praise';
+    if (!redo && this.askedInRecitation()) return 'question of his recitation';
     if (this.praying) return redo ? (this.stretchWasRight() ? 'breath' : this.earMute()) : this.noOwnFath || !this.tracker.isNear(first) ? 'not a fath' : '';
     // (the second ear last: what the first transcript can vouch for needs no second reading)
     if (redo && this.surahEnded()) return 'surah ended';
@@ -2744,6 +2775,23 @@ export class RecitationSession {
     if (r && (r.broke || r.pass < r.words)) return false;
     const next = t.ayahAt(t.at() + 1), last = t.ayahAt(t.at() - 1);
     return !!next && !!last && next.s === last.s; // (two words or fewer left of the surah: its end is praised)
+  }
+
+  /** His stretch, written as a question, is his recitation at his place and one word more at most, a word that asks
+   *  nothing: the transcript's «؟» on recitation, with a word misheard or added. S2 bug 8: 12-08 11:50:36 188 s, «متى
+   *  وفصل الخطاب؟» written for his «وفصل الخطاب» (38:20), answered aloud over his recitation with 93 characters of tafsir
+   *  («قال ابن جُزَيّ: فصل الخطاب هو…»). A question in words of talk or a request («ما معنى…», «ماذا بعدها؟», «اقرأ…») is
+   *  answered as before, and so is anything the app asked or a tool answers. Checked on the reply's first words, with
+   *  what is already known: nothing waits on it. */
+  private askedInRecitation(): boolean {
+    if (this.praying || this.exam || this.lesson || this.afterTool || this.toolPending || this.fathPending || Date.now() - this.toolAt < ASKED_MS || Date.now() - this.typedAt < ASKED_MS) return false;
+    const open = !!this.you.trim();
+    const said = open ? this.you : Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : '';
+    if (!/[؟?]\s*$/.test(said)) return false;
+    const p = plain(said);
+    if (TALK.test(p) || REQUEST.test(p) || ASKING.test(p) || FATH_ASKED.test(p) || ASKS_NEXT.test(p) || ASKS_STEM.test(p) || QUESTION_OF.test(p)) return false;
+    const { heard, matched } = open ? { heard: this.heardOf(this.you), matched: this.tracker.matched - this.youMatched } : this.lastYouCount;
+    return heard >= 3 && matched >= heard - 1;
   }
 
   /** He has come to the end of the passage he said he would recite («سأقرأ من الآية 1 إلى 10», «سأقرأ خمس آيات»: passage.ts):
@@ -3470,6 +3518,7 @@ export class RecitationSession {
       this.recitedLast = heard >= 2 && matched >= heard * 0.6;
       this.talkedLast = heard >= 1 && this.talkIn(this.you) && matched < heard * 0.5;
       this.readLittleLast = heard >= 1 && matched < heard * 0.5; // (optionAsked: talk, whatever its words)
+      this.lastYouCount = { heard, matched };
       const words = this.youLine(heard);
       if (!this.redoEcho()) this.ev.onYou(this.you.trim(), true, this.youInMushaf(), words); // trimmed: App's already-shown check missed the untrimmed text, lines twice
       if (words) this.ev.onVerdict?.(words.some((w) => !w.ok || w.d) || matched < heard * 0.8 ? 'doubt' : 'right');
@@ -4866,15 +4915,21 @@ export class RecitationSession {
     const ask = this.dataAsk;
     if (ask && !ask.called && this.muted && this.mutedWhy.startsWith('no data')) {
       this.dataAsk = null;
-      this.sendAskData(ask.tool, ask.s);
+      this.sendAskData(ask.tool, ask.s, ask.a);
       return true;
     }
     return false;
   }
 
-  private sendAskData(tool: DataTool, s?: number) {
+  private sendAskData(tool: DataTool, s?: number, a?: number) {
     this.ev.onEvent(`data note: ${tool}`);
     const m = this.deps.mushaf;
+    if (tool === 'play_recitation') {
+      const name = m.surahs.find((y) => y.no === s)?.name_ar ?? String(s);
+      this.nudgedAt = Date.now(); // (the play_recitation this note brings answers his question: askedToPlay)
+      this.send({ realtimeInput: { text: `(ملاحظة آلية من التطبيق: سأل عن الآية التي قبل موضعه، وهي الآية ${a} من سورة ${name} بعدّ ${riwayaOf(m.key).short}. استدعِ play_recitation الآن بـ surah=${s} و from_ayah=${a} و to_ayah=${a} ليسمعها بصوت القارئ المسجّل، ولا تتلُها أنت، واسكت حتى تنتهي.)` } });
+      return;
+    }
     const x = tool === 'ayah_count' ? m.surahs.find((y) => y.no === s) : undefined;
     const text =
       tool === 'ayah_count'
@@ -4905,6 +4960,14 @@ export class RecitationSession {
         this.dataAsk = { tool: 'ayah_count', at: Date.now(), called: false, s };
         this.ev.onEvent(`asks ayah_count ${s}: «${said.slice(0, 40)}»`);
       }
+    }
+    // the ayah before his place (S2 bug 9: 12-08 12:15:07 26 s, «أسألك ما الآية التي قبلها؟» at 39:9 answered with 39:8
+    // recited in the model's own voice, Hafs spelling, against the prompt): a reply before play_recitation is called is
+    // muted and the model told to call it for that ayah, so that the recording is heard
+    const here = this.tracker.ayahAt(this.tracker.at() - 1) ?? this.current;
+    if (!ask && PREV_ASK.test(said) && !this.praying && !this.exam && !this.lesson && here && here.a > 1 && !(this.dataAsk?.tool === 'play_recitation' && Date.now() - this.dataAsk.at < DATA_ASK_MS)) {
+      this.dataAsk = { tool: 'play_recitation', at: Date.now(), called: false, s: here.s, a: here.a - 1 };
+      this.ev.onEvent(`asks play_recitation ${here.s}:${here.a - 1}: «${said.slice(0, 40)}»`);
     }
   }
 

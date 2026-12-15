@@ -865,5 +865,75 @@ await run('12. awake past the ten minutes, a try that times out', async () => {
     { stopped: z.s.stopped, tokens: tokens.length - k, ev: z.events(/^reconnect/).slice(-3), states: z.states.slice(-2) });
 });
 
+// ── 13. the end of a session put away (S3 point 13, FG-1215) ─────────────
+// 12-09 19:23:15: used 46 s, put away, frozen; ended by the idle rule on his return 5 h 23 min later and saved as a
+// session of 20074 s. 12-13 10:42:33: used 16 s, put away, the socket died at 81 s; on his return 3 h 07 min later
+// «انقطع الاتصال منذ 3 ساعات ولم يعد، وما قرأتَه بعده لم يُسمع» though he read nothing after it. Now the session's end
+// is the moment it was put away (endedAt, App saves it as `end`), and the lost message names no lost reading when he
+// said nothing after the loss.
+await run('13. a session put away ends when it was put away', async () => {
+  // the socket dies while hidden; back three hours later, silent all the while
+  let m = make();
+  await begin(m);
+  await mic(m.s, 6000);
+  page('hidden');
+  const hid = now;
+  await mic(m.s, 5000);
+  net.down = true;
+  last().drop(1006);
+  await mic(m.s, 60_000);
+  now += 3 * 3600_000; // frozen
+  net.down = false;
+  page('visible');
+  await mic(m.s, 5000);
+  const closed = m.states.find((x) => x.startsWith('closed: ')) ?? '';
+  check('12-13 10:42: the lost message says no reading was lost (he read nothing after the loss)', m.s.stopped === true && /^closed: انقطع الاتصال منذ 3 ساعات ولم يعد\. اضغط الدائرة/.test(closed), { closed });
+  check('…and the session ended when the page was put away, not on his return', m.s.endedAt?.() === hid, { endedAt: m.s.endedAt?.() && sec(m.s.endedAt() - T0), hid: sec(hid - T0) });
+
+  // he recited during the outage (the scenario of 11): the message keeps «وما قرأتَه بعده لم يُسمع»
+  m = make();
+  await begin(m);
+  net.down = true;
+  last().drop(1006);
+  await mic(m.s, 20_000, tone);
+  page('hidden');
+  await mic(m.s, 60_000);
+  now += 3 * 3600_000;
+  net.down = false;
+  page('visible');
+  await mic(m.s, 5000);
+  check('voice after the loss: the message still says what he read was not heard', m.states.some((x) => /^closed: انقطع الاتصال منذ 3 ساعات ولم يعد، وما قرأتَه بعده لم يُسمع/.test(x)), { states: m.states.slice(-1) });
+
+  // the connection held: the idle rule ends it on the first frame after a long freeze
+  m = make();
+  await begin(m);
+  await mic(m.s, 6000);
+  page('hidden');
+  const hid2 = now;
+  await mic(m.s, 3000);
+  now += 5 * 3600_000; // frozen five hours (12-09 19:23)
+  page('visible');
+  await mic(m.s, 2000);
+  check('12-09 19:23: ended as idle on his return, its end the moment it was put away', m.s.stopped === true && m.s.endedAt?.() === hid2, { stopped: m.s.stopped, states: m.states.slice(-1), endedAt: m.s.endedAt?.() && sec(m.s.endedAt() - T0), hid: sec(hid2 - T0) });
+
+  // a page never put away keeps its end as before (the idle rule's own moment)
+  m = make();
+  await begin(m);
+  await stretch(m.s, 3000); // (a cut: its own clock is no end)
+  await mic(m.s, 4 * 60_000);
+  check('ended as idle with the page shown: no earlier end', m.s.stopped === true && m.s.endedAt?.() === undefined, { stopped: m.s.stopped, endedAt: m.s.endedAt?.() });
+
+  // put away, then he came back and recited, then idle: the end is not the old hiding
+  m = make();
+  await begin(m);
+  page('hidden');
+  await mic(m.s, 5000);
+  page('visible');
+  await mic(m.s, 1000);
+  m.s.lastRecitedAt = now;
+  await mic(m.s, 4 * 60_000);
+  check('put away and back before his last recitation: no earlier end', m.s.stopped === true && m.s.endedAt?.() === undefined, { stopped: m.s.stopped, endedAt: m.s.endedAt?.() });
+});
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);
