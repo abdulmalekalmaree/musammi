@@ -1047,5 +1047,20 @@ await run('14e. a quiet resumed connection is not judged on silence: no trial ve
   check('no reconnect on a minute of silence', deafNow(m).length === 1 && up(s), deafNow(m));
 });
 
+await run('14f. the second ear is told when the teacher\'s connection is back after a drop (12-15 21:24)', async () => {
+  const m = make();
+  const { s } = m;
+  let revived = 0, warmed = 0;
+  s.deps.ear = { feed() {}, cut: async () => null, warm: () => void warmed++, revive: () => void revived++, close() {} };
+  await begin(m);
+  check('the first connection warms the ear, revives nothing', warmed === 1 && revived === 0, { warmed, revived });
+  net.down = true;
+  last().drop(1006);
+  await mic(s, 3000, tone);
+  net.down = false;
+  await mic(s, 5000, tone);
+  check('reconnected after the outage: revive() once', up(s) && m.events(/^reconnected/).length === 1 && revived === 1, { revived, e: m.events(/^reconnect/) });
+});
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

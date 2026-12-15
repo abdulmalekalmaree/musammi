@@ -1902,6 +1902,7 @@ export class RecitationSession {
               // reading of the stretches he began with, and a «أعِد» on them could not be checked (12-05 03:21, 20 s: the
               // false «أعِد» on «أنزله بعلمه والملائكة», the ear connected at the open_mushaf of 11 s, W6)
               if (first) this.deps.ear?.warm?.();
+              if (!first) this.deps.ear?.revive?.(); // (the second ear gave up in the same outage: it tries again now)
               if (fresh) {
                 this.deafProbe = null; // (a new context is no resumed one on trial)
                 if (!first) this.refMissing = true; // a new context has no mushaf text until a note or open_mushaf gives it

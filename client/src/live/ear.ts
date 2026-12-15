@@ -39,6 +39,8 @@ export interface Ear {
   cut(): Promise<Heard | null>;
   /** He recites: connect now, so that the stretches to come are heard. */
   warm?(): void;
+  /** The teacher's own connection is back after a drop: an ear that gave up on the same outage tries again now. */
+  revive?(): void;
   /** Nothing to hear for a while: the connection is let go. */
   rest?(): void;
   close(): void;
@@ -229,6 +231,7 @@ export class LiveEar implements Ear {
   private closed = false;
   private fails = 0;
   private retryAt = 0;
+  private gaveUp = false; // off after MAX_FAILS while wanted (revive)
   private upAt = 0;
   private open = false; // an activity is open on the connection
   private joined = false; // ...and it began with the stretch before, sent again
@@ -258,10 +261,21 @@ export class LiveEar implements Ear {
     if (!this.wanted && this.missed) this.whole = false;
     this.missed = false;
     this.wanted = true;
+    this.gaveUp = false;
     if (!this.ws && !this.connecting) void this.connect();
   }
 
+  /** (Its tries come 0.3 s and 0.6 s apart: a phone's outage of a few seconds, which the teacher's connection rides out,
+   *  put it off for RETRY_MS, 12-15 21:24: «second ear off: Failed to fetch» at 9 s, the teacher back at 13 s.) Only an
+   *  ear that gave up while wanted: one let go (rest) stays so. */
+  revive() {
+    if (this.closed || this.wanted || !this.gaveUp) return;
+    this.retryAt = 0;
+    this.warm();
+  }
+
   rest() {
+    this.gaveUp = false;
     this.wanted = false;
     this.fail();
     this.drop();
@@ -457,6 +471,7 @@ export class LiveEar implements Ear {
     if (lived) this.fails = 0;
     else if (++this.fails >= MAX_FAILS) {
       this.wanted = false;
+      this.gaveUp = true;
       this.retryAt = Date.now() + RETRY_MS;
       return this.note('second ear off: ' + why.slice(0, 80));
     }

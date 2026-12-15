@@ -508,5 +508,44 @@ Date.now = realNow;
   check('…and warm() does not try again at once', notes.length === 1, notes);
   ear.close();
 }
+{
+  // 12-15 21:24: the phone's network gone for ~5 s; the ear's three tries came within a second, «second ear off: Failed
+  // to fetch» at 9 s, the teacher's own connection back at 13 s: the ear was to stay off for RETRY_MS (60 s)
+  const notes: string[] = [];
+  let down = true;
+  const ear = new LiveEar(async () => {
+    if (down) throw new TypeError('Failed to fetch');
+    return { token: 'tok', model: 'models/x' };
+  }, (w) => notes.push(w));
+  ear.warm();
+  await sleep(1500);
+  const before = sockets.length;
+  check('12-15 21:24: the network down, three tries in a second: «second ear off: Failed to fetch»', notes.length === 1 && /^second ear off: .*Failed to fetch/.test(notes[0]), notes);
+  down = false;
+  ear.warm();
+  await tick();
+  check('…warm() within the minute: still no try (as before)', sockets.length === before, { sockets: sockets.length - before });
+  ear.revive();
+  await tick();
+  check('…revive() (the teacher\'s connection is back): it connects again at once', sockets.length === before + 1, { sockets: sockets.length - before });
+  const ws = sockets.at(-1)!;
+  ws.up();
+  for (let i = 0; i < 3; i++) ear.feed('f' + i, true);
+  const p = ear.cut();
+  ws.say({ serverContent: { inputTranscription: { text: 'لكن الله يشهد' }, generationComplete: true } });
+  check('…and hears the next stretch', (await p)?.text === 'لكن الله يشهد');
+  ear.revive();
+  await tick();
+  check('…revive() on an ear that is on: nothing new', sockets.length === before + 1, { sockets: sockets.length - before });
+  ear.close();
+  // an ear let go (rest) is not woken by revive
+  const e2 = new LiveEar(async () => ({ token: 'tok', model: 'models/x' }));
+  const b2 = sockets.length;
+  e2.rest();
+  e2.revive();
+  await tick();
+  check('an ear let go (rest): revive() opens nothing', sockets.length === b2, { sockets: sockets.length - b2 });
+  e2.close();
+}
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);
