@@ -2719,7 +2719,6 @@ export class RecitationSession {
     return words.some((w) => w.length > norm.length && w.startsWith(norm));
   }
 
-  /** Why this reply is not played (empty: it is). Checked on its first words, before any audio plays. */
   /** His stretch is only «أعد», a moment after the app played its own: the correction word coming back through the
    *  mic, not written as his line (12-07 00:36, 20 s: «أعد.» shown as his; rightly not played again, repeatHeard; S1 #11). */
   private redoEcho(): boolean {
@@ -2733,6 +2732,7 @@ export class RecitationSession {
     return WHY_REDO.test(his) || bare(this.you) || bare(this.lastAsked) || Date.now() - this.whyAt < ASKED_MS;
   }
 
+  /** Why this reply is not played (empty: it is). Checked on its first words, before any audio plays. */
   private whyMute(norm: string, first: string, redo: Word | ''): string {
     this.tracker.strict = this.praying; // (what the guards below read off the trail: no tolerance in salat)
     // the model's own annotations, spoken: «🧠[ar]<already ar>وجعلنا الليل لباسا✨», «🧠[ِا۬لَارْضَ]...» (11-09 campaign: 17
@@ -2859,8 +2859,6 @@ export class RecitationSession {
     if (redo) this.noteNowhere();
   }
 
-  /** While he recites, a reply whose words so far (fewer than `upTo`) are all the mushaf's near his place could be a
-   *  fath he did not ask for. */
   /** The reply so far opens as a correction stated in words («لقد قلتَ…», «الصواب…»), and nothing asked it one: held
    *  until CORRECTS can tell (whyMute «correction unasked»), a dozen words at most. Never a «أعِد» (redo replies are
    *  not held here): the correction word is as fast as ever. */
@@ -2870,6 +2868,8 @@ export class RecitationSession {
     return (CORRECTS_HEAD.test(norm) || /^(لقد|قد)$/.test(norm)) && norm.split(' ').length < 12 && !CORRECTS.test(norm) && !this.askedWhy();
   }
 
+  /** While he recites, a reply whose words so far (fewer than `upTo`) are all the mushaf's near his place could be a
+   *  fath he did not ask for. */
   private mayQuote(norm: string, upTo = 3): boolean {
     if (!(this.recitingNow() || this.lesson?.waiting || this.pageNoFath()) || this.fathPending || this.afterTool || this.exam || this.praying) return false;
     const ws = norm.split(' ').filter((w) => w.length >= 2);
@@ -2952,9 +2952,6 @@ export class RecitationSession {
     return heard >= 2 && this.tracker.matched - this.youMatched >= heard * 0.6;
   }
 
-  /** What he has said since the teacher last spoke is recitation: two words or more, no word of talk among them, and
-   *  half of them or more followed in the mushaf. What the teacher says then is said over a recitation. (With nothing
-   *  written since, nothing is known: his voice that Google wrote no word of may be a question.) */
   /** What he said since the last generation is only the isti'adha and/or the basmala (whole or cut short), and they are
    *  not the mushaf's next words (27:30; al-Fatiha's first ayah in the counts that hold it). */
   private heardOnlyOpening(): boolean {
@@ -2975,6 +2972,9 @@ export class RecitationSession {
     return head.length === 3 && said.length >= 3 && head.every((w, i) => said[i] === w);
   }
 
+  /** What he has said since the teacher last spoke is recitation: two words or more, no word of talk among them, and
+   *  half of them or more followed in the mushaf. What the teacher says then is said over a recitation. (With nothing
+   *  written since, nothing is known: his voice that Google wrote no word of may be a question.) */
   private overRecitation(): boolean {
     if (isTalk(plain(this.you || this.lastAsked))) return false;
     return this.heardWords >= 2 && (this.tracker.matched - this.heardFrom) * 2 >= this.heardWords;
@@ -3382,9 +3382,6 @@ export class RecitationSession {
     return a ? `${a.s}:${a.a}` : '?';
   }
 
-  /** The fath: in salat when the reciter stopped or repeated where they stopped (asking for what follows), out of it
-   *  when asked. The words come from the default reciter's recording (fath.ts); only a recording without word timings
-   *  for this surah leaves them to the model's whisper. */
   /** «افتح» as the first transcript wrote it, from a sound that can hardly hold the word: the whole stretch is under
    *  300 ms of voice, or its last sound (what follows the last pause inside it) is voice under 0.65 of his own level
    *  that went on from his words before it with no pause. Returns how it is thin, '' when it is not (a clear request,
@@ -3432,6 +3429,9 @@ export class RecitationSession {
     this.askFath('طلب القارئ الفتح');
   }
 
+  /** The fath: in salat when the reciter stopped or repeated where they stopped (asking for what follows), out of it
+   *  when asked. The words come from the default reciter's recording (fath.ts); only a recording without word timings
+   *  for this surah leaves them to the model's whisper. */
   private askFath(what: string) {
     this.lapseSent = true; // one fath per stop
     const next = this.tracker.nextPhrase();
