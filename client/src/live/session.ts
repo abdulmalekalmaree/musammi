@@ -35,7 +35,7 @@ import { marksOf, namesAnEnd, phraseSpan, printedWords, recitationSpan, reciterO
 import { FathPlayer } from './fath';
 import { riwayaOf, type RiwayaKey } from './riwayat';
 import { frameLevel, holdsStopWord, StopListener } from './stopword';
-import { asked, askedRange, askedToPlay, askedToSee, partRange, PART_NAME, thinPlayRequest, type Athman, type Played } from './requests';
+import { asked, askedRange, askedToPlay, askedToSee, ayahWith, partRange, PART_NAME, thinPlayRequest, type Athman, type Played } from './requests';
 import { namedPassage, passageEnd, type Passage } from './passage';
 import { QUIET, QuietGain, SALAT_GAIN } from './quiet';
 import { similarAyah, twinSlip, twinWording, warmTwins } from './similar';
@@ -5040,6 +5040,19 @@ export class RecitationSession {
             args.surah = same[0].s;
             args.from_ayah = same[0].a;
             args.to_ayah = same[same.length - 1].a;
+          }
+          // «شغّل الآية التي فيها «إنما يخشى»», «… من بدايتها»: that ayah wherever it is, from its head (12-08 12:15; V1 #13).
+          // The words he said are looked for when the model passed none (it named 39:28, the ayah number in the surah
+          // open: the words are 35:28's); a surah or ayah it guessed is only where they are looked for first.
+          const within = !run && !twin?.at && !onPage.length ? ayahWith(said) : null;
+          if (within?.phrase && !String(args.from_words ?? '').trim()) {
+            this.ev.onEvent(`asked the ayah with «${within.phrase.slice(0, 40)}»: looked for in the mushaf (the model passed ${JSON.stringify({ surah: args.surah, from_ayah: args.from_ayah })})`);
+            args.from_words = within.phrase;
+            if (!/(^| )(ال)?سوره( |$)/.test(plain(said))) args.anywhere = true;
+          }
+          if (within && String(args.from_words ?? '').trim()) {
+            args.whole_ayah = true;
+            delete args.start_at;
           }
           const ayahCount = (s: number) => m.surahs.find((x) => x.no === s)?.ayah_count ?? 0;
           // «حفظني ربع الحزب», «اقرأ الحزب 5», «الثمن التالي»: the mushaf's own division (user 2026-11-09), from his place

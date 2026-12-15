@@ -176,6 +176,25 @@ export function askedToPlay(said: string): boolean {
   return false;
 }
 
+/** «شغّل الآية التي فيها «إنما يخشى»», «الآيات اللي فيها…», «من بدايتها», «من بداية الآية» (owner 12-08 12:15, 02:43-04:00:
+ *  «لا لا، ليس هذه… من بدايتها، من بدايتها… من بداية الآية»): he asks for an ayah by words inside it, to be played from
+ *  its head. `phrase`: the words after «فيها» as he said them (the model's from_words when it passed none: 12-17-23 at
+ *  77 s it called from_ayah 28 in the surah open, 39:28, the words are 35:28's); `head`: play from the ayah's first word.
+ *  null: neither. */
+export function ayahWith(said: string): { phrase?: string; head: true } | null {
+  const t = prepare(said);
+  const HEAD = '(?:من )?(?:بدايتها|اولها|بدايه الايه|اول الايه|راس الايه|بدايه الايات|اول الايات)';
+  const m = t.match(new RegExp(`(?:^| )(?:(?:ال)?(?:ايه|ايات) )?(?:التي|اللي|الذي|اللتي|لي) (?:فيها|فيه|فيهم) (.+)$`));
+  if (m) {
+    // (not the surah named after them: «… في سورة فاطر»; the model passes that surah)
+    const phrase = m[1].replace(/ (في|من) (ال)?سوره .*$/, '').replace(new RegExp(`( ${HEAD}| من فضلك| عافاك| لو سمحت| يا شيخ)+$`), '').trim();
+    return phrase.length >= 3 ? { phrase, head: true } : { head: true };
+  }
+  // «من بدايتها» of an ayah, not of a surah or a page («اقرأ سورة يس من بدايتها», «الصفحة من أولها»)
+  if (new RegExp(`(?:^| )(?:من )(?:بدايتها|اولها|بدايه الايه|اول الايه|راس الايه)(?= |$)`).test(t) && !/(^| )(ال)?(سوره|صفحه|حزب|ثمن|ربع|جزء)( |$)/.test(t)) return { head: true };
+  return null;
+}
+
 // a request verb alone, as a transcription can make one up from a word of recitation (e-kou-067-wrongw, W17's live run
 // c.1 at 26 s: «طباقا» written «اقرأ», 42 s of the recorded mushaf played over him); with the pronoun too
 const PLAY_VERB = /^(و|ف)?(اقرا|اقراها|اقراه|قرا|اتل|اتلو|رتل|شغل|شغلها|شغله|تشغيل|زيد|زد|زيدني|اكمل|كمل|كملها|واصل|تابع|هات|هاتها|اسمع|اسمعني|سمعني|اسمعها|سمعها|عاود|عاودها|كرر|كررها|تاني)$/;
