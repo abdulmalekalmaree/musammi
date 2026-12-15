@@ -4,6 +4,10 @@
 // (03:25:00, 19:09:00, 10:00:59 UTC), was hidden 3-8 s later, and held the mic and a Live connection in silence until
 // Chrome froze it (archive/campaign-2026-12-05/M2-empty-sessions.md; the same shape on 11-26 and 11-27).
 // A session he started with a tap is never ended here.
+// After an update (owner's lean 2026-12-16, e-autostart: «لمسة واحدة بعد كل تحديث»; 12-07 01:32 an empty session started
+// by itself after one): the first open of each new build, by update.ts's reload or a cold launch onto it (he cannot
+// tell them apart), starts nothing and waits for one tap; once a session has started on that build, by tap or by
+// voice, the app starts by itself again as before (newBuild / startedBuild below).
 
 export const AUTO_HIDDEN_MS = 10_000;
 
@@ -23,10 +27,19 @@ export class AutoStart {
   private timer: ReturnType<typeof setTimeout> | undefined;
   constructor(private act: AutoActs) {}
 
-  /** The app was opened as the installed app (or with ?start). */
-  launched() {
-    if (this.act.hidden()) this.state = 'again';
-    else this.act.start();
+  /** The app was opened as the installed app (or with ?start). fresh: on a build no session has started on yet
+   *  (newBuild): nothing starts, now or when shown, until his tap; 'update' then, for the line that says so. */
+  launched(fresh = false): 'update' | 'again' | 'started' {
+    if (fresh) {
+      this.state = 'none';
+      return 'update';
+    }
+    if (this.act.hidden()) {
+      this.state = 'again';
+      return 'again';
+    }
+    this.act.start();
+    return 'started';
   }
 
   /** A session starts: by itself (auto) or by his tap. */
@@ -63,8 +76,38 @@ export class AutoStart {
   }
 }
 
+// The build a session last started on, on this phone (localStorage: both installed apps and every tab share it).
+export const STARTED_BUILD_KEY = 'hifz_warsh_started_build';
+function phoneStore(): PageStore | null {
+  try {
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** This page runs a build no session has started on yet: the first open after an update. '' (dev) or no storage
+ *  (a browser that refuses it): never new, or such a browser would never start by itself. */
+export function newBuild(build: string, store: PageStore | null = phoneStore()): boolean {
+  if (!build || !store) return false;
+  try {
+    return store.getItem(STARTED_BUILD_KEY) !== build;
+  } catch {
+    return false;
+  }
+}
+
+/** A session starts on this build (by his tap, or by itself on a build already started on): the next open starts by
+ *  itself. */
+export function startedBuild(build: string, store: PageStore | null = phoneStore()) {
+  if (!build) return;
+  try {
+    store?.setItem(STARTED_BUILD_KEY, build);
+  } catch {}
+}
+
 // The mark update.ts leaves for the page it reloads (sessionStorage: this tab only, kept across its reload). It only
-// names the load in the session's env line (`load=reload+update`): the reloaded page starts as any launch does.
+// names the load in the session's env line (`load=reload+update`); whether the page waits for a tap is newBuild's.
 export const UPDATE_RELOAD_KEY = 'hifz_warsh_update_reload';
 export const UPDATE_RELOAD_MS = 60_000; // an older mark is not this page's reload
 type PageStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;

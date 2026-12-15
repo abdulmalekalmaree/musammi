@@ -4,22 +4,25 @@ import { RecitationSession, type MushafData, type OptionName, type Options, type
 import { RIWAYAT, riwayaOf, type RiwayaKey } from './live/riwayat';
 import { recordMic } from './live/recorder';
 import { LiveEar } from './live/ear';
-import { loadRiwaya, loadedQuran, setRiwaya, type SurahMeta } from './services/quranData';
+import { loadRiwaya, loadedQuran, setRiwaya, type RiwayaData, type SurahMeta } from './services/quranData';
 import { generateTestExam, type TestQuestion } from './services/testGenerator';
 import { earTokenWithOwnKey, listenTokenWithOwnKey, loadGeminiKey, saveGeminiKey, tokenWithOwnKey } from './services/geminiKey';
 import { KeySheet } from './KeySheet';
-import { BookOpen } from 'lucide-react';
+import { BookOpen, Settings } from 'lucide-react';
 import type { Mode } from './live/prompt';
 import { isRedo, rewritten, withoutMistake } from './utils/writing';
 import { deviceLine, envLine, unsupported, worthSaving } from './utils/device';
 import { SessionSender } from './utils/saving';
 import { pastSessionsText, readRuns, redoCount, todayText, type HistoryOpts } from './utils/history';
-import { MushafScreen, type PageControls, type PageSet } from './mushaf/MushafScreen';
-import { REPEAT_KEY, TONE_KEY, ZOOM_KEY } from './mushaf/prefs';
+import { MushafScreen, loadGroups, type PageControls, type PageSet } from './mushaf/MushafScreen';
+import { AyahMenu } from './mushaf/AyahMenu';
+import { ayahCopy, ayahFacts, similarTo } from './mushaf/facts';
+import { BOOKMARKS_KEY, REPEAT_KEY, TONE_KEY, ZOOM_KEY, nextRepeat, parseBookmarks, repeatOf, toggleBookmark, toneOf } from './mushaf/prefs';
+import { SettingsSheet } from './mushaf/SettingsSheet';
 import { Commands } from './mushaf/Commands';
 import { IdleAudio, menuTranslationAudio } from './mushaf/idleAudio';
 import { BUILD, reloadIfStale } from './update';
-import { AutoStart, markUpdateReload, pageLoad, takeUpdateReload } from './utils/autoStart';
+import { AutoStart, markUpdateReload, newBuild, pageLoad, startedBuild, takeUpdateReload } from './utils/autoStart';
 import { cachedLoad, refreshEntryCopies } from './utils/entryCopies';
 import { firstAyahOn, loadLayout, pageIndex, pageWords, wordKey, type MushafLayout } from './mushaf/layout';
 import type { HafsMark, MushafMarks } from './mushaf/MushafView';
@@ -62,6 +65,11 @@ const LOST_NOTE = 'انقطع الاتصال وأحاول إعادته. شيخك
 const REFUSED_NOTE = 'هذه الجلسة لا تُحفظ إلا على هذا الجهاز: الرابط الخاص المحفوظ فيه مرفوض. افتح رابطك الخاص من جديد.';
 // with a Gemini key alone (no private link) nothing leaves the phone but the voice to Google: said where he starts
 const LOCAL_ONLY = 'جلساتك تُحفظ على هذا الجهاز وحده، ولا يُسجَّل صوتك.';
+// the first open of a new build waits for his tap (utils/autoStart.ts newBuild; owner's lean 2026-12-16, e-autostart)
+const UPDATE_NOTE = 'وصل تحديث للتطبيق: اضغط الدائرة لتبدأ';
+const TOAST_MS = 3800; // a word from the talk screen's ayah menu stays this long
+const REFUSED_PLACE = 'لا يتغيّر موضعك الآن: في اختبار، أو والتلاوة المسجّلة تُتلى.'; // (the page's own words, MushafScreen)
+const latinDigits = (t: string) => t.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).trim();
 
 const store = {
   get(key: string) {
@@ -252,6 +260,13 @@ export const App: React.FC = () => {
   const [notice, setNotice] = useState<{ id: number; text: string } | null>(null); // a word for the page's toast
   const [pageSet, setPageSet] = useState<PageSet | null>(null); // a page setting changed by voice (set_option tone/zoom/repeat)
   const [showSay, setShowSay] = useState(false); // «ماذا أستطيع أن أقول؟» on the conversation screen
+  const [showSettings, setShowSettings] = useState(false); // the settings sheet from the conversation screen's gear
+  // the ayah menu of a number tapped in the conversation screen's writing (owner's lean 2026-12-16, d-ayah-menu): the
+  // ayah in the riwaya on the screen, and that riwaya's data
+  const [ayahMenu, setAyahMenu] = useState<{ x: CompactAyah; rect: DOMRect; d: RiwayaData } | null>(null);
+  const [talkToast, setTalkToast] = useState<{ id: number; text: string } | null>(null);
+  const [pointAt, setPointAt] = useState<{ id: number; n: number } | null>(null); // a similar ayah the page opens on
+  const landing = useRef<number | null>(null); // the page the talk screen's menu sends him to (not the session's place)
   const freshTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [playWord, setPlayWord] = useState<string | null>(null);
   const [teacherNow, setTeacherNow] = useState<{ id: number; text: string } | null>(null);
@@ -287,6 +302,7 @@ export const App: React.FC = () => {
     session: () => session.current,
     hidden: () => document.visibilityState === 'hidden',
   });
+  const heldForUpdate = useRef(false); // this open of a new build did not start by itself: said in the next session's log
   const autosave = useRef(() => {});
   autosave.current = () => {
     if (startedAt.current) save(running(), linesNow.current);
@@ -389,9 +405,14 @@ export const App: React.FC = () => {
   }, [state, mushafMode]);
   const pageOf = useMemo(() => (layout ? pageIndex(layout) : null), [layout]);
   const wordsOn = useMemo(() => (layout ? pageWords(layout) : null), [layout]);
-  // switched to the page mid-session: it opens where he is
+  // switched to the page mid-session: it opens where he is (or where the talk screen's ayah menu sent him)
   useEffect(() => {
     if (!mushafMode || !pageOf || !book) return;
+    if (landing.current !== null) {
+      setPage(landing.current);
+      landing.current = null;
+      return;
+    }
     const at = session.current?.place();
     const id = at && [...book.quran.values()].find((x) => x.s === at.s && x.a === at.a)?.id;
     const p = id && pageOf.get(wordKey(id, 0));
@@ -406,6 +427,11 @@ export const App: React.FC = () => {
     document.documentElement.style.setProperty('--text-scale', String(textSize));
   }, [textSize]);
   useEffect(() => store.set(HIDDEN_KEY, hidden ? '1' : null), [hidden]);
+  useEffect(() => {
+    if (!talkToast) return;
+    const t = setTimeout(() => setTalkToast(null), TOAST_MS);
+    return () => clearTimeout(t);
+  }, [talkToast]);
 
   // The phone may kill the app (swiped away, screen off, out of memory) without «إنهاء»: save as it goes,
   // every minute and whenever the app is hidden (the last moment a page is sure to run).
@@ -437,7 +463,10 @@ export const App: React.FC = () => {
     document.addEventListener('pointerdown', onTouch, true);
     document.addEventListener('keydown', onTouch, true);
     const standalone = matchMedia('(display-mode: standalone)').matches;
-    if ((accessKey || geminiKey) && (standalone || new URLSearchParams(location.search).has('start'))) auto.launched();
+    if ((accessKey || geminiKey) && (standalone || new URLSearchParams(location.search).has('start')) && auto.launched(newBuild(BUILD)) === 'update') {
+      heldForUpdate.current = true;
+      setNote(UPDATE_NOTE);
+    }
     return () => {
       auto.dispose();
       document.removeEventListener('visibilitychange', onVis);
@@ -716,10 +745,13 @@ export const App: React.FC = () => {
   // ── the page's controls (mushaf/AyahMenu, Commands, SettingsSheet): each goes the way its voice command goes ──
   /** «استمع» / «من هنا» in an ayah's menu. With a session it plays as play_recitation does (the mic and the teacher
    *  know); with none the page plays it itself (mushaf/player.ts: listening needs no key). */
-  async function listenFrom(x: CompactAyah, onward: boolean, times: number): Promise<string> {
-    const to = onward ? (book?.surahs.find((y) => y.no === x.s)?.ayah_count ?? x.a) : x.a;
+  // (key: the riwaya of the ayah: the page's is Warsh; the talk screen's menu is in the riwaya on the screen, whose own
+  // reciters play it: the saved reciter is a Warsh one)
+  async function listenFrom(x: CompactAyah, onward: boolean, times: number, key: RiwayaKey = 'warsh'): Promise<string> {
+    const d = await loadRiwaya(key);
+    const to = onward ? (d.surahs.find((y) => y.no === x.s)?.ayah_count ?? x.a) : x.a;
     if (session.current) return session.current.playAyat(x.s, x.a, to, times);
-    return idleAudio().listen(await loadRiwaya('warsh'), x.s, x.a, to, times, loadOptions().reciter);
+    return idleAudio().listen(d, x.s, x.a, to, times, key === 'warsh' ? loadOptions().reciter : undefined);
   }
 
   /** The page's player with no session (mushaf/idleAudio.ts): its label is the screen's «playing», the orb stops it. */
@@ -753,7 +785,114 @@ export const App: React.FC = () => {
     }
   }
 
+  /** A page setting (tone / zoom / repeat) from the voice or the conversation screen's settings: kept on this phone as
+   *  the page's own sheet keeps it; the page, when it is on the screen, takes it at once (MushafScreen pageSet). */
+  function setPagePref(name: PageSet['name'], value: string) {
+    if (name === 'tone') store.set(TONE_KEY, value === 'night' ? null : value);
+    else if (name === 'zoom') store.set(ZOOM_KEY, value === 'on' ? '1' : null);
+    else store.set(REPEAT_KEY, Number(value) > 1 ? value : null);
+    setPageSet({ name, value, id: Date.now() });
+  }
+
+  /** «كتابة الحوار» in the settings (it was the talk bar's «الحوار» button until the owner's lean of 2026-12-16):
+   *  saved under the same key, so nobody's choice changed. Display only: a running session is not touched. */
+  const chooseTalkWriting = (on: boolean) => {
+    store.set(QURAN_ONLY_KEY, on ? 'off' : 'on');
+    setQuranOnly(!on);
+  };
+
   const stopPlaying = () => (session.current ? session.current.stopMushaf(true) : idle.current?.stop());
+
+  // ── the talk screen's ayah menu (owner's lean 2026-12-16, d-ayah-menu: «مع كل فاصلة يمكن الضغط عليها ويمكن اختيار نفس
+  // الخيارات التي الموجودة في وضع المصحف»): every riwaya; outside Warsh the page's own entries are hidden («أقرأ من
+  // هنا», «المتشابهات», «علامة», the page number); in Warsh «أقرأ من هنا» and «المتشابهات» go to the page ──
+  /** A tap in the writing: one listener for all its numbers (flow.tsx wordSpan), so nothing is added per word. */
+  function onWritingTap(e: React.MouseEvent) {
+    const b = (e.target as HTMLElement).closest?.('button.ayah-num') as HTMLButtonElement | null;
+    if (!b || (praying && active)) return;
+    const id = Number(b.dataset.ayah);
+    const rect = b.getBoundingClientRect();
+    const shown = latinDigits(b.textContent ?? '');
+    void loadRiwaya(riwayaRef.current).then((d) => {
+      const x = d.quran.find((y) => y.id === id);
+      // a number written before a riwaya switch (the conversation's lines keep the old riwaya's numbers): no menu
+      // rather than another ayah's
+      if (x && String(x.a) === shown) setAyahMenu({ x, rect, d });
+    }, () => {});
+  }
+  const tellTalk = (text: string) => setTalkToast({ id: Date.now(), text });
+  /** To the page at this page (Warsh): what the session's place says does not move it (the effect above). */
+  function toPage(p: number) {
+    setPage(p);
+    landing.current = p;
+    switchScreen(true, 'button');
+  }
+  /** «أقرأ من هنا» on the talk screen (Warsh): as on the page, then the page opens there. */
+  function readFromTalk(x: CompactAyah, d: RiwayaData) {
+    const name = d.surahs.find((y) => y.no === x.s)?.name_ar ?? String(x.s);
+    if (session.current) {
+      if (!session.current.openAt(x.id, x.p, 'chosen')) return tellTalk(REFUSED_PLACE);
+      setNotice({ id: Date.now(), text: `يتابعك شيخك من سورة ${name}، الآية ${x.a}` });
+    } else {
+      setStartFrom({ ayah: x, page: x.p });
+      setNotice({ id: Date.now(), text: `تبدأ جلستك من سورة ${name}، الآية ${x.a}: اضغط الدائرة واقرأ` });
+    }
+    clearTimeout(openTimer.current);
+    toPage(x.p);
+  }
+  /** A similar ayah picked (Warsh): the page opens on it, pointed for a moment, as when picked on the page. */
+  function goSimilar(id: number, d: RiwayaData) {
+    const y = d.quran.find((z) => z.id === id);
+    if (!y) return;
+    setPointAt({ id, n: Date.now() });
+    toPage(y.p);
+  }
+  function bookmarkTalk(x: CompactAyah) {
+    const list = parseBookmarks(store.get(BOOKMARKS_KEY));
+    const had = list.some((b) => b.id === x.id);
+    const next = toggleBookmark(list, x.id, Date.now());
+    store.set(BOOKMARKS_KEY, next.length ? JSON.stringify(next) : null); // the page's index reads it when it opens
+    tellTalk(had ? 'أُزيلت العلامة' : 'وُضعت العلامة: تجدها في فهرس المصحف');
+  }
+  function talkAyahMenu() {
+    if (!ayahMenu) return null;
+    const { x, rect, d } = ayahMenu;
+    const warsh = d.key === 'warsh';
+    const repeat = repeatOf(store.get(REPEAT_KEY));
+    return (
+      <AyahMenu
+        ayah={x}
+        facts={ayahFacts(x, d.surahs, warsh ? d.athman : [], warsh ? x.p : null)}
+        anchor={rect}
+        bookmarked={warsh && parseBookmarks(store.get(BOOKMARKS_KEY)).some((b) => b.id === x.id)}
+        repeat={repeat}
+        active={active}
+        onClose={() => setAyahMenu(null)}
+        onListen={(onward) => void listenFrom(x, onward, onward ? 1 : repeat, d.key).then((why) => why && tellTalk(why), () => tellTalk('تعذّر تشغيل التسجيل.'))}
+        onRepeat={() => setPagePref('repeat', String(nextRepeat(repeat)))}
+        onReadFrom={warsh ? () => readFromTalk(x, d) : undefined}
+        onBookmark={warsh ? () => bookmarkTalk(x) : undefined}
+        copyText={ayahCopy(x, d.surahs, warsh ? undefined : riwayaOf(d.key).name)}
+        loadSimilar={warsh ? () => loadGroups().then((g) => similarTo(x, d.quran, g)) : undefined}
+        surahName={(s) => d.surahs.find((y) => y.no === s)?.name_ar ?? String(s)}
+        onGo={(id) => goSimilar(id, d)}
+        onTranslate={() => openTranslation(x.id)}
+        onTranslationAudio={() =>
+          void menuTranslationAudio({
+            ayahId: x.id,
+            riwaya: d.key,
+            chosenKey: trState().lang,
+            device: navigator.languages?.length ? navigator.languages : [navigator.language],
+            mushaf: d,
+            idle: idleAudio(),
+            session: session.current,
+            openSheet: (id) => openTranslation(id),
+          }).then((why) => why && tellTalk(why), () => tellTalk('تعذّر تشغيل الترجمة المسموعة.'))
+        }
+        praying={praying && active}
+      />
+    );
+  }
   const pageControls: PageControls = {
     options: opts,
     onOption: changeOption,
@@ -762,6 +901,8 @@ export const App: React.FC = () => {
       store.set(EAR_KEY, on ? null : 'off'); // read when a session starts
       setEarOn(on);
     },
+    talkWriting: !quranOnly,
+    onTalkWriting: chooseTalkWriting,
     onListen: listenFrom,
     onReadFrom: (x, p) => {
       clearTimeout(openTimer.current); // the page he turned to a moment ago is not where he reads from
@@ -814,6 +955,7 @@ export const App: React.FC = () => {
       return;
     }
     autoRun.current.started(auto);
+    startedBuild(BUILD); // a session on this build: the next open starts by itself (utils/autoStart.ts)
     setNote('');
     setLines([]);
     setHideText(false);
@@ -843,6 +985,10 @@ export const App: React.FC = () => {
     if (BUILD) onEvent(`build ${BUILD}`);
     onEvent(`env ${envLine(accessKey, geminiKey, isGuest(accessKey), { load: PAGE_LOAD, age: performance.now() })}`);
     if (device.current) onEvent(`device ${device.current}`);
+    if (heldForUpdate.current) {
+      heldForUpdate.current = false;
+      onEvent('auto-start: held (new build), started by his tap');
+    }
     try {
       const lacks = unsupported();
       if (lacks) throw new Error(lacks);
@@ -857,13 +1003,7 @@ export const App: React.FC = () => {
       const setOption = (name: OptionName, value: string, save: boolean) => {
         // the page's own settings (by voice since V1 #7): kept on this phone as the settings sheet keeps them; the page,
         // when it is on the screen, takes them at once (MushafScreen pageSet)
-        if (name === 'tone' || name === 'zoom' || name === 'repeat') {
-          if (name === 'tone') store.set(TONE_KEY, value === 'night' ? null : value);
-          else if (name === 'zoom') store.set(ZOOM_KEY, value === 'on' ? '1' : null);
-          else store.set(REPEAT_KEY, Number(value) > 1 ? value : null);
-          setPageSet({ name, value, id: Date.now() });
-          return;
-        }
+        if (name === 'tone' || name === 'zoom' || name === 'repeat') return setPagePref(name, value);
         if (name === 'ear') {
           store.set(EAR_KEY, value === 'on' ? null : 'off'); // read when a session starts
           setEarOn(value === 'on');
@@ -902,7 +1042,11 @@ export const App: React.FC = () => {
           onPrayer: (on) => {
             setPraying(on);
             setVeil(true);
-            if (on) closeTranslation(); // nothing of the translations stays open under the veil (review M1)
+            if (on) {
+              closeTranslation(); // nothing of the translations stays open under the veil (review M1)
+              setShowSettings(false); // nor the settings (a modal sheet is drawn over the veil)
+              setAyahMenu(null); // nor the talk screen's ayah menu
+            }
           },
           onMushafAudio,
           onEvent,
@@ -1090,6 +1234,7 @@ export const App: React.FC = () => {
         }
         renderHistory={(onClose) => <History items={history} onClose={onClose} />}
         renderTalk={(onClose) => <Talk lines={lines} position={position} onClose={onClose} />}
+        pointAt={pointAt}
       />
       </>
     );
@@ -1100,6 +1245,11 @@ export const App: React.FC = () => {
       <header className="top">
         <h1 className="brand">المُسَمِّع</h1>
         <span className="top-tools">
+          {/* the settings, as on the page («المزيد» → «الإعدادات»): «كتابة الحوار» lives there since the owner's lean of
+              2026-12-16 (a-writing: out of the bar, out of reach of a stray thumb) */}
+          <button className="mode-btn" onClick={() => setShowSettings(true)} aria-label="الإعدادات" title="الإعدادات">
+            <Settings size={20} />
+          </button>
           <button className="mode-btn" onClick={() => switchScreen(true, 'button')} aria-label="وضع المصحف: صفحة المصحف بدل الكلام" title="المصحف">
             <BookOpen size={20} />
           </button>
@@ -1121,7 +1271,7 @@ export const App: React.FC = () => {
         <button
           ref={orb}
           className={`orb ${active ? 'on' : ''} ${speaking || mushaf ? 'speaking' : ''} ${busy ? 'busy' : ''} ${state === 'lost' ? 'lost' : ''} ${state === 'listening' && verdict ? verdict : ''} ${state === 'listening' && link !== 'quiet' ? link : ''}`}
-          onClick={mushaf ? () => session.current?.stopMushaf(true) : active ? stop : () => start()}
+          onClick={mushaf ? stopPlaying : active ? stop : () => start()}
           aria-label={mushaf ? 'إيقاف التلاوة' : active ? 'إنهاء الجلسة' : 'ابدأ'}
         >
           <span className="halo" aria-hidden="true" />
@@ -1148,7 +1298,7 @@ export const App: React.FC = () => {
         {lines.length > 0 && hideText ? (
           <p className="faint hidden-note">الكتابة مخفية في هذه الجلسة</p>
         ) : lines.length > 0 ? (
-          <div className="captions" ref={captions} aria-live="polite">
+          <div className="captions" ref={captions} aria-live="polite" onClick={onWritingTap}>
             {quranOnly ? quranFlow(lines, loadedQuran(riwaya)) : captionRows(lines)}
           </div>
         ) : (
@@ -1163,6 +1313,7 @@ export const App: React.FC = () => {
               <p>قل ما ستقرأ ثم اقرأ، واسأل شيخك عن الخطأ أو المعنى أو القراءات، أو قل «اختبرني».</p>
               <p className="faint">وللصلاة: اضغط ثم كبّر واقرأ؛ يعرف شيخك أنك تصلّي ويفتح عليك إذا نسيت. اترك الشاشة مفتوحة، فهي تُظلم وحدها.</p>
               <p className="faint">وصفحة المصحف بدل هذه الشاشة: قل «افتح المصحف» أو اضغط زرّ المصحف أعلاه.</p>
+              <p className="faint">وفي الكتابة: اضغط رقم الآية لقائمتها (استمع، الترجمة، نسخ…).</p>
               <button className="link" onClick={() => openTranslation(1)}>ترجمة المعاني بلغات أخرى</button>
               <span className="hint-links">
                 <button className="link" onClick={() => setShowSay(true)}>ماذا أستطيع أن أقول؟</button>
@@ -1186,8 +1337,8 @@ export const App: React.FC = () => {
             أ−
           </button>
           <button className="small" onClick={() => setHideText((h) => !h)}>{twoWay(hideText, 'إظهار الكتابة', 'إخفاء الكتابة')}</button>
-          {/* always there (disabled while the writing is hidden): the bar keeps its places (12-05 03:31 recording) */}
-          <button className="small" disabled={hideText} onClick={() => setQuranOnly((q) => (store.set(QURAN_ONLY_KEY, q ? 'off' : 'on'), !q))}>{twoWay(quranOnly, 'الحوار', 'القرآن وحده')}</button>
+          {/* («الحوار / القرآن وحده» left the bar for the settings' «كتابة الحوار», the header's gear: owner's lean
+              2026-12-16, a-writing; the bar keeps fixed places, 12-05 03:31 recording) */}
           <button className="small" onClick={() => setTextSize((x) => TEXT_SIZES[Math.min(TEXT_SIZES.length - 1, TEXT_SIZES.indexOf(x) + 1)])} aria-label="تكبير الخط" disabled={textSize === TEXT_SIZES[TEXT_SIZES.length - 1]}>
             أ+
           </button>
@@ -1201,7 +1352,34 @@ export const App: React.FC = () => {
         </button>
       )}
 
+      {talkAyahMenu()}
+      {talkToast && (
+        <p key={talkToast.id} className="talk-toast" role="status">
+          {talkToast.text}
+        </p>
+      )}
       {showHistory && <History items={history} onClose={() => setShowHistory(false)} />}
+      {showSettings && (
+        <SettingsSheet
+          talk
+          talkWriting={!quranOnly}
+          onTalkWriting={chooseTalkWriting}
+          options={opts}
+          onOption={changeOption}
+          ear={earOn}
+          onEar={pageControls.onEar}
+          repeat={repeatOf(store.get(REPEAT_KEY))}
+          onRepeat={(n) => setPagePref('repeat', String(n))}
+          zoom={store.get(ZOOM_KEY) === '1'}
+          onZoom={(on) => setPagePref('zoom', on ? 'on' : 'off')}
+          tone={toneOf(store.get(TONE_KEY))}
+          onTone={(t) => setPagePref('tone', t)}
+          hidden={hidden}
+          onHidden={setHidden}
+          active={active}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
       {showSay && <Commands mode={undefined} active={active && !praying} onSay={(text) => session.current?.say(text) ?? false} onClose={() => setShowSay(false)} />}
       {showKey && (
         <KeySheet

@@ -13,8 +13,8 @@ const check = (what: string, ok: boolean) => {
 const about = (m?: 'mushaf') => systemInstruction(riwayaOf('warsh'), m).split('## عن التطبيق')[1] ?? '';
 const talk = about(), page = about('mushaf');
 
-check('talk: the default writing is «القرآن وحده», with «الحوار» for the conversation', talk.includes('الكتابة الافتراضية «القرآن وحده»') && talk.includes('وبزرّ «الحوار»'));
-check('page: dim words on the hidden page only with «الحوار»', page.includes('إذا اخترتُ «الحوار» في شاشة الكلام'));
+check('talk: the default writing is «القرآن وحده», with «كتابة الحوار» in the settings for the conversation (lean 12-16)', talk.includes('الكتابة الافتراضية «القرآن وحده»') && talk.includes('وبـ«كتابة الحوار» في الإعدادات (زرّ الإعدادات أعلى الشاشة)'));
+check('page: dim words on the hidden page only with «كتابة الحوار» (settings, lean 12-16)', page.includes('إذا اخترتُ «كتابة الحوار» في الإعدادات'));
 for (const [n, a] of [['talk', talk], ['page', page]] as const) {
   check(`${n}: the orb no longer greys on a word not followed`, !a.includes('رمادية إذا لم تُتابع كلمة') && a.includes('لا تغيّر لونها: ليست خطأً'));
   check(`${n}: play_recitation / show_ayah only on his request`, a.includes('إلا إذا طلبتُ ذلك بكلامي'));
