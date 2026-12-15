@@ -1,0 +1,11 @@
+P4 speed study (2026-12-15), run on hifz-vm under ~/hw/N15/P4 (archive/campaign-2026-12-15/P4.md).
+turns.py      per-cut timings of logged live runs (ack, first answer, audio, ends, reopen cause, owed cut) → turns.tsv
+play.py       «أعد»: first audio → its text → the app's 'speaking' (the app's own delay)
+delayed.py    the «أعد» played ≥0.1 s after their audio, with the events around them
+stale.py      «turn end of the answer before this cut» events and what followed (note / fath / tool paths)
+tools.py      tool calls: how the turn reopened (answer end / barge-in / 2.5 s / 8 s wait)
+longstretch.py  stretch lengths of followed lines (rough: includes silence)
+replay_time.ts  X23's pinned replay driver (work/x23/replay_log.ts) + real CPU time per handle()/onMic/guard
+pin.sh        the 260 pinned replays of a tree with a driver (bash pin.sh <tree> replay_time <out>; LINK=1 JOBS=10)
+agg.py        CPU totals and slowest steps of a replay set; same.py: two replay sets line for line (timing lines out)
+ab.sh/abagg.py  6 heavy replays, base vs p4, one at a time, 3 rounds; prof.py/prof_under.py: node --cpu-prof summaries
