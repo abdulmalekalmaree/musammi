@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { RecitationSession, cleanSpoken } from '../client/src/live/session';
 import { PositionTracker, rangeFrom } from '../client/src/live/reference';
 import { normalizeTranscript as n } from '../client/src/utils/arabic';
+import { asked, askedRange } from '../client/src/live/requests';
 (globalThis as any).WebSocket = { OPEN: 1 };
 const R = 'client/public/riwayat/warsh/';
 const quran: any[] = JSON.parse(readFileSync(R + 'quran.json', 'utf8'));
@@ -106,6 +107,29 @@ function run(s0: number, a0: number, read: number, turns: Turn[], { from = s0 + 
   check('2 inside 39:9 (5 words read): 39:8 (as before)', asks(r).startsWith('asks play_recitation 39:8:'), asks(r));
   r = run(39, 9, 0, [ASK]);
   check('2 his place unknown (a range, nothing read, no place): no ask (as before)', !asks(r), asks(r));
+}
+
+// ── 3. The whole surah asked, the model leaves to_ayah out (L1 12-15 FB: «شغّل سورة الملك كلها آية آية إلى الأخير» →
+// play_recitation {surah 67, from_ayah 1}, «يُتلى الآن الآيات 1»): the app fills the surah's last ayah. An end the model
+// gave stays; a lesson, a page, a hizb part and a plain «شغّل الآية» are as before.
+{
+  const c = (no: number) => surahs.find((x) => x.no === no)?.ayah_count ?? 0;
+  const L1 = 'شغّل سورة الملك كلها آية آية إلى الأخير';
+  let f = askedRange({ surah: 67, from_ayah: 1 }, asked(L1), null, c, 67);
+  check('3 L1: {67, from 1}, no to_ayah → 1–31 (Warsh al-Mulk)', f.args.to_ayah === 31 && f.args.from_ayah === 1, f);
+  f = askedRange({ surah: 67 }, asked('اقرأ لي سورة الملك كاملة'), null, c, 67);
+  check('3 «اقرأ لي سورة الملك كاملة», {67} → 1–31', f.args.from_ayah === 1 && f.args.to_ayah === 31, f);
+  f = askedRange({ surah: 31, from_ayah: 10 }, asked('شغل سورة لقمان من الآية العاشرة حتى آخرها'), null, c, 31);
+  check('3 «… من الآية العاشرة حتى آخرها», {31, 10} → 10–33', f.args.from_ayah === 10 && f.args.to_ayah === 33, f);
+  f = askedRange({ surah: 67, from_ayah: 1, to_ayah: 30 }, asked(L1), null, c, 67);
+  check('3 an end the model gave stays (1–30)', f.args.to_ayah === 30 && !f.fixed.length, f);
+  f = askedRange({ surah: 67, from_ayah: 1 }, asked('شغل سورة الملك'), null, c, 67);
+  check('3 «شغّل سورة الملك» (no «كلها»): as before (no end filled)', !f.args.to_ayah, f);
+  f = askedRange({ surah: 67, from_ayah: 5 }, asked('اقرأ الآية الخامسة إلى آخرها'), null, c, 67);
+  check('3 «الآية … إلى آخرها» with no surah named: as before', !f.args.to_ayah, f);
+  check('3 «حفّظني السورة كلها آية آية»: a lesson as before (no whole)', !asked('حفظني السورة كلها اية اية').whole && asked('حفظني السورة كلها اية اية').chunk === 1);
+  check('3 «اقرأ الصفحة كلها»: not the surah', !asked('اقرأ الصفحة كلها').whole);
+  check('3 «اقرأ ربع الحزب كله من السورة»: a part, not the surah', !asked('اقرا ربع الحزب من السوره كلها').whole);
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
