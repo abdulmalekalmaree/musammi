@@ -59,18 +59,44 @@ export function formatReference(
   return lines.join('\n');
 }
 
+// sim: 1 − the edit distance over the longer word's length. Speed (P4, 2026-12-15): the same value as the two-array
+// version it replaces (the same distance, the same division), from two reused rows and a memo of the pairs already
+// measured. A «أعِد» is decided after the second ear's reading is placed in the range, word against word (ear.ts
+// read(), placeStretch's scan): up to 0.7 s of one VM core per «أعِد» in the 260 replays (more on a phone), all of it
+// before the word plays.
+let levPrev = new Int32Array(32), levCur = new Int32Array(32);
+const simMemo = new Map<string, Map<string, number>>();
+let simMemoSize = 0;
+const SIM_MEMO_MAX = 60000; // pairs kept (then all let go): a few MB at most on the phone
 export const sim = (a: string, b: string) => {
   if (a === b) return 1;
   const m = a.length, n = b.length;
   if (!m || !n) return 0;
-  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  let row = simMemo.get(a);
+  const known = row?.get(b);
+  if (known !== undefined) return known;
+  if (levPrev.length <= n) [levPrev, levCur] = [new Int32Array(n + 1), new Int32Array(n + 1)];
+  let prev = levPrev, cur = levCur;
+  for (let j = 0; j <= n; j++) prev[j] = j;
   for (let i = 1; i <= m; i++) {
-    const cur = [i];
-    for (let j = 1; j <= n; j++)
-      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    prev = cur;
+    cur[0] = i;
+    const c = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j++) {
+      const del = prev[j] + 1, ins = cur[j - 1] + 1, sub = prev[j - 1] + (c === b.charCodeAt(j - 1) ? 0 : 1);
+      cur[j] = del < ins ? (del < sub ? del : sub) : ins < sub ? ins : sub;
+    }
+    [prev, cur] = [cur, prev];
   }
-  return 1 - prev[n] / Math.max(m, n);
+  const v = 1 - prev[n] / Math.max(m, n);
+  if (simMemoSize >= SIM_MEMO_MAX) {
+    simMemo.clear();
+    simMemoSize = 0;
+    row = undefined;
+  }
+  if (!row) simMemo.set(a, (row = new Map()));
+  row.set(b, v);
+  simMemoSize++;
+  return v;
 };
 
 const OPENING_WORDS = ['اعوذ بالله السميع العليم من الشيطان الرجيم', 'اعوذ بالله من الشيطان الرجيم', 'بالله من الشيطان الرجيم', 'بسم الله الرحمن الرحيم'].map((x) => x.split(' '));
@@ -336,9 +362,19 @@ const openTa = (w: string) => {
   const t = w.slice(0, -1) + 'ت'; // (with a conjunction or a preposition before it: «وبنعمت», «لسنت»)
   return [0, 1, 2].some((n) => OPEN_TA.has(t.slice(n)) && /^[وفبل]*$/.test(t.slice(0, n))) ? t : w;
 };
-const simWord = (w: string, x: { w: string; h?: string; v?: string }) => {
+// (a word of the range is met again and again by the same heard word while a stretch is placed (placeStretch's fits
+// from each start): its value is kept with the word object, whose w, h and v never change once setRange made it. P4)
+const simWordMemo = new WeakMap<object, Map<string, number>>();
+export const simWord = (w: string, x: { w: string; h?: string; v?: string }) => {
+  let memo = simWordMemo.get(x);
+  const known = memo?.get(w);
+  if (known !== undefined) return known;
   const f = seatFold(w), o = openTa(w);
-  return Math.max(sim(w, x.w), x.h ? sim(w, x.h) : 0, x.v ? sim(w, x.v) : 0, f !== w ? sim(f, seatFold(x.w)) : 0, o !== w && o === x.w ? 1 : 0);
+  const v = Math.max(sim(w, x.w), x.h ? sim(w, x.h) : 0, x.v ? sim(w, x.v) : 0, f !== w ? sim(f, seatFold(x.w)) : 0, o !== w && o === x.w ? 1 : 0);
+  if (!memo) simWordMemo.set(x, (memo = new Map()));
+  else if (memo.size >= 128) memo.clear();
+  memo.set(w, v);
+  return v;
 };
 
 const SEATS = new Set('اءأإآئؤ'); // the hamza, its seats, the alif the transcription writes or drops («السموات»)

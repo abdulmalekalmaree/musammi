@@ -335,6 +335,12 @@ const FATH_QUIET = 0.65; // or its voice under this share of his own level (paus
 const FATH_PAUSE_MS = 700; // …with less than this of quiet between his words before it and its first sound
 const FATH_STRETCH_MS = 3000; // the cut that closed that stretch is this recent (else its measure is not this request's)
 const STALE_END = 'turn end of the answer before this cut: the turn stays closed'; // (staleTurnEnd; kept with the session)
+// A message of the model or a mic frame whose handling took this long on his device: kept with the session (`slow step`),
+// at most SLOW_STEPS times. P4 (2026-12-15): a «أعِد» was decided in 0.4-1 s of a VM core's time before it played (the
+// second ear's reading placed in the range); this tells what his phone spends. Date.now(): the replays' virtual clock
+// does not move inside a step, so they never log one.
+const SLOW_STEP_MS = 150;
+const SLOW_STEPS = 30;
 // No answer begins this soon after a cut: in 4,249 answers of the logged live runs the first message of one came
 // 0.42 s after the activityEnd at the least; the four that came sooner (0.02-0.20 s) were the answer to the turn before.
 // (As the client sees it, so the link's round trip is in it: 20 ms where that was measured. On a slower link an old
@@ -646,11 +652,14 @@ function toBase64(bytes: Uint8Array): string {
 const ayahTail = (x: Ayah) => normalizeTranscript(x.c || x.t).split(' ').filter((w) => w && !/^[\d٠-٩]+$/.test(w)).slice(-3).join(' ');
 const tails = new WeakMap<Ayah[], Map<string, number>>();
 /** How many ayat of the mushaf end with each three words (endSlide). */
-function tailCounts(q: Ayah[]): Map<string, number> {
+export function tailCounts(q: Ayah[]): Map<string, number> {
   let m = tails.get(q);
   if (!m) {
     m = new Map();
-    for (const x of q) m.set(ayahTail(x), (m.get(ayahTail(x)) ?? 0) + 1);
+    for (const x of q) {
+      const a = ayahTail(x);
+      m.set(a, (m.get(a) ?? 0) + 1);
+    }
     tails.set(q, m);
   }
   return m;
@@ -873,6 +882,7 @@ export class RecitationSession {
   private pending: string[] = []; // audio held until we know the turn is voiced
   private micMax = 0; // loudest frame in the last 30 s, and frames counted (diagnostics: is the mic alive?)
   private micFrames = 0;
+  private slowSteps = 0; // (SLOW_STEP_MS)
   private heard = 0; // transcript characters of the current stretch (diagnostics)
   private heardText = ''; // the transcript since the last generation, and the tracker when it began
   private heardFrom = 0;
@@ -955,6 +965,9 @@ export class RecitationSession {
   constructor(private deps: SessionDeps, private ev: SessionEvents) {
     for (const [k, v] of Object.entries(deps.options ?? {})) if (v) this.applyOption(k as OptionName, v);
     if (deps.mushaf) mushafPairs(deps.mushaf.quran); // (now, not at the first «أعِد» that asks for them)
+    // (…and the ayat endings endSlide counts: ~0.1 s of a VM core, once, spent at his first slide check, inside the
+    // handling of his words; counted a moment after the start instead, not in the way of the connection; P4 2026-12-15)
+    if (deps.mushaf) setTimeout(() => this.deps.mushaf && tailCounts(this.deps.mushaf.quran), 300);
   }
 
   /** The mushaf mode: the page is the screen (client/src/mushaf/); set at the start, or switched to and back (setMode). */
@@ -984,7 +997,11 @@ export class RecitationSession {
     await this.micCtx.audioWorklet.addModule(url);
     URL.revokeObjectURL(url);
     const tap = new AudioWorkletNode(this.micCtx, 'tap');
-    tap.port.onmessage = (e: MessageEvent<Float32Array>) => this.onMic(e.data);
+    tap.port.onmessage = (e: MessageEvent<Float32Array>) => {
+      const t0 = Date.now();
+      this.onMic(e.data);
+      this.slowStep(t0);
+    };
     this.micCtx.createMediaStreamSource(this.stream).connect(tap);
     this.stream.getAudioTracks()[0]?.addEventListener('ended', () => this.ev.onEvent('mic-ended'));
     this.stopRecording = this.deps.record?.(this.stream) ?? null;
@@ -1719,7 +1736,9 @@ export class RecitationSession {
               resolve();
               return;
             }
+            const t0 = Date.now();
             this.handle(msg);
+            this.slowStep(t0, msg);
           };
           sock.onerror = () => {
             errored = true; // the close that follows says why
@@ -2192,6 +2211,16 @@ export class RecitationSession {
     }
     this.ev.onMushafAudio(null);
     this.lastActiveAt = Date.now();
+  }
+
+  /** A step that held the page this long (SLOW_STEP_MS) is said in the session's events, with what it was. */
+  private slowStep(t0: number, msg?: any) {
+    const ms = Date.now() - t0;
+    if (ms < SLOW_STEP_MS || this.slowSteps >= SLOW_STEPS) return;
+    this.slowSteps++;
+    const sc = msg?.serverContent;
+    const what = !msg ? 'mic frame' : sc?.outputTranscription ? `teacher «${String(sc.outputTranscription.text ?? '').trim().slice(0, 20)}»` : sc?.inputTranscription ? 'his words' : msg.toolCall ? 'tool call' : sc?.generationComplete || sc?.turnComplete ? 'answer end' : 'message';
+    this.ev.onEvent(`slow step ${ms} ms: ${what}`);
   }
 
   private onMic(f32: Float32Array) {
@@ -2795,11 +2824,22 @@ export class RecitationSession {
     ear.cut().then(got, () => got(null));
   }
 
+  /** earOpinion() would say 'wait': the second ear's words of the last stretch are not in yet. Asked on its own where
+   *  only that is wanted (whether a «أعِد» waits): the whole opinion reads the ear's words against the range, the
+   *  costliest step of a «أعِد» (P4, 2026-12-15: 0.1–0.7 s of the VM's CPU each, and it was made twice). */
+  private earWaiting(): boolean {
+    if (!this.deps.ear || !this.guardFrom()) return false;
+    const t = this.tracker;
+    const e = this.cuts.filter((c) => c.of === t.ayat).at(-1)?.ear;
+    return !!e && e.heard === undefined;
+  }
+
   /** The second ear's reading of what a «أعِد» now is about, against the mushaf from his place when that audio began.
    *  It heard the last stretch, with the one before it as one when it could; the stretches the guards judge (guardFrom)
    *  must all be in what it heard. 'wait': its words are not in yet; null: no second reading (no ear, audio it did not
    *  get, a «أعِد» that may be about a stretch it did not hear). */
   private earOpinion(): (Opinion & { heard: string }) | 'wait' | null {
+    if (this.earWaiting()) return 'wait';
     const g = this.guardFrom();
     const t = this.tracker;
     if (!this.deps.ear || !g) return null;
@@ -2886,7 +2926,7 @@ export class RecitationSession {
     clearTimeout(w.timer);
     this.earWait = null;
     const redo = this.redoWord(normalizeTranscript(cleanSpoken(this.teacher)));
-    if (redo && this.earOpinion() === 'wait') this.ev.onEvent('second ear: no words in time');
+    if (redo && this.earWaiting()) this.ev.onEvent('second ear: no words in time');
     const why = redo ? this.redoEar(false) : '';
     // what the second ear added to the time a «أعِد» takes (feedback speed is the user's first priority): kept with the session
     this.ev.onEvent(`second ear: «أعِد» waited ${Date.now() - w.at} ms, ${why ? 'dropped' : 'played'}`);
@@ -3661,7 +3701,7 @@ export class RecitationSession {
       const held = soon || (!this.voiced && !this.muted && !redo && (this.countHeld() || this.mayQuote(norm)));
       if (!this.voiced && !this.muted && !held && !this.earWait && cleanSpoken(this.teacher)) {
         // no guard vouches for the stretch and the second ear's words of it are a moment away: the «أعِد» waits for them
-        if (redo && this.earOpinion() === 'wait') this.earWait = { timer: setTimeout(() => this.earDecide(), EAR_WAIT_MS), ended: [], at: Date.now() };
+        if (redo && this.earWaiting()) this.earWait = { timer: setTimeout(() => this.earDecide(), EAR_WAIT_MS), ended: [], at: Date.now() };
         else this.voice(redo);
       }
     }
@@ -4025,6 +4065,7 @@ export class RecitationSession {
     const next = await this.deps.switchRiwaya(riwayaOf(key).key);
     this.deps.mushaf = next;
     mushafPairs(next.quran);
+    tailCounts(next.quran);
     this.farshHafs.clear(); // the farsh are the new riwaya's now
     this.farshOwn = 0;
     this.endLesson('riwaya');
