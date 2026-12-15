@@ -59,6 +59,14 @@ export interface PageControls {
   onTranslationAudio?: (ayahId: number) => Promise<string>;
   /** something the page should say for a moment (a playlist that failed after it started) */
   notice?: { id: number; text: string } | null;
+  /** a page setting changed by voice (set_option tone / zoom / repeat): taken at once, as from the settings sheet */
+  pageSet?: PageSet | null;
+}
+
+export interface PageSet {
+  name: 'tone' | 'zoom' | 'repeat';
+  value: string;
+  id: number;
 }
 
 interface Props {
@@ -149,6 +157,13 @@ export const MushafScreen: React.FC<Props> = (p) => {
   useEffect(() => {
     if (controls.notice) tell(controls.notice.text);
   }, [controls.notice]);
+  useEffect(() => {
+    const x = controls.pageSet;
+    if (!x) return;
+    if (x.name === 'tone') setTone(toneOf(x.value));
+    else if (x.name === 'zoom') setZoom(x.value === 'on');
+    else setRepeat(repeatOf(x.value));
+  }, [controls.pageSet]);
 
   // the page's own keeping
   useEffect(() => store.set(BOOKMARKS_KEY, bookmarks.length ? JSON.stringify(bookmarks) : null), [bookmarks]);

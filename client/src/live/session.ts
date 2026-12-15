@@ -238,7 +238,20 @@ const LESSON_NEXT_MS = 1800; // a request that holds for the requests after it (
 const LESSON_HOLDS = 3; // readings of a step held for words not followed, before it goes on anyway
 const QUICK_TOOLS = new Set(['open_mushaf', 'show_ayah', 'set_riwaya', 'prayer_mode', 'play_recitation', 'set_option', 'play_reciter', 'session_review', 'play_translation']);
 // Settings the reciter changes by voice (set_option): kept here for the session, by the app when saved.
-export type OptionName = 'reciter' | 'text' | 'voice' | 'ayat_per_play' | 'screen';
+export type OptionName = 'reciter' | 'text' | 'voice' | 'ayat_per_play' | 'screen' | PageOption;
+/** The page's own settings (the settings sheet; mushaf/prefs.ts), by voice too (owner 12-07 00:40 12:27-12:50: «هذه
+ *  الإعدادات ينبغي أن تكون كلها متاحة صوتيا لمن طلبها… لمن كان يقينا يطلبها… لا اشتباها مع التلاوة»): the page's tone,
+ *  the larger page, how many times «استمع» repeats, the second ear. Kept on this phone, like the sheet's. */
+export type PageOption = 'tone' | 'zoom' | 'repeat' | 'ear';
+export const PAGE_OPTIONS: PageOption[] = ['tone', 'zoom', 'repeat', 'ear'];
+// what his own words must name for each (not the model's reading of them): a set_option on one of these runs only when
+// the stretch it answers names it and is talk, not recitation followed («الخيط الأسود» 2:187, «وربك فكبر» 74:3)
+const OPTION_SAID: Record<PageOption, RegExp> = {
+  tone: /(^| )(و|ف)?(لون|اللون|الوان|الالوان|ليلي|الليلي|ورقي|الورقي|ورقيه|ورقيا|اسود|الاسود|سوداء|ابيض|فاتح|داكن|مظلم|مظلمه|الخلفيه|خلفيه|الوضع الليلي|النهاري|نهاري)( |$)/,
+  zoom: /(^| )(و|ف)?(كبر|كبري|كبرها|اكبر|تكبير|التكبير|صغر|صغرها|اصغر|تصغير|التصغير|كبير|صغير|حجم|الحجم|زووم|zoom)( |$)/,
+  repeat: /(^| )(و|ف)?(استمع|مرات|مره|مرتين|تكرار|التكرار|كرر|يكرر|تكرر|تكررها|يعيد|تعيد)( |$)/,
+  ear: /(^| )(و|ف)?(السمع الثاني|سمع ثاني|الاذن الثانيه|الاذن الاخري|اذن ثانيه|السمع الاخر|السمع|الاذن|التحقق)( |$)/,
+};
 export type Options = Partial<Record<OptionName, string>>;
 const VOICE_SCALE: Record<string, number> = { low: 0.6, normal: 1, loud: 1.35 };
 // The screen switched mid-session (setMode): what holds from now on, until the handover brings the mode's own prompt.
@@ -836,6 +849,7 @@ export class RecitationSession {
   private vouched: { at: number; m: ReturnType<PositionTracker['mark']>; of: Ayah[] } | null = null;
   private recitedLast = false; // his last finished stretch read at the tracker's place (not talk)
   private talkedLast = false; // his last finished stretch had a word of talk and hardly read at his place
+  private readLittleLast = false; // his last finished stretch hardly read at his place (under half its words followed)
   private wordPlayed: Word | '' = ''; // this turn's reply is the recorded word: the model's audio is dropped
   private words = new Map<Word, Promise<AudioBuffer | null>>();
   private wordBufs = new Map<Word, AudioBuffer>(); // the decoded ones, for a synchronous play
@@ -1426,6 +1440,19 @@ export class RecitationSession {
     await this.wordsSoon();
     if (!this.you.trim()) return this.talkedLast && Date.now() - this.lastAskedAt < ASKED_MS;
     return isTalk(plain(this.you)) && this.tracker.matched - this.youMatched < this.heardOf(this.you) * 0.5;
+  }
+
+  /** A page setting by voice (PAGE_OPTIONS) runs only on his clear request: the words the call answers (the stretch still
+   *  open, else the last one) name that setting (OPTION_SAID) and are talk, under half of them followed in the mushaf;
+   *  or he typed it. (Owner 12-07 00:40: «لمن كان يقينا يطلبها… لا اشتباها مع التلاوة».) */
+  private async optionAsked(name: PageOption): Promise<boolean> {
+    if (Date.now() - this.typedAt < ASKED_MS) return true;
+    await this.wordsSoon();
+    const open = !!this.you.trim();
+    const said = open ? this.you : Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : '';
+    if (!OPTION_SAID[name].test(plain(said).trim())) return false;
+    // (the last stretch, closed: as it was judged when it closed)
+    return open ? this.tracker.matched - this.youMatched < this.heardOf(this.you) * 0.5 : this.readLittleLast;
   }
 
   /** His words of the stretch a tool call answers may still be on their way when the call comes: waited for a moment. */
@@ -3250,6 +3277,7 @@ export class RecitationSession {
       const matched = this.tracker.matched - this.youMatched;
       this.recitedLast = heard >= 2 && matched >= heard * 0.6;
       this.talkedLast = heard >= 1 && this.talkIn(this.you) && matched < heard * 0.5;
+      this.readLittleLast = heard >= 1 && matched < heard * 0.5; // (optionAsked: talk, whatever its words)
       const words = this.youLine(heard);
       this.ev.onYou(this.you.trim(), true, this.youInMushaf(), words); // trimmed: App's already-shown check missed the untrimmed text, lines twice
       if (words) this.ev.onVerdict?.(words.some((w) => !w.ok || w.d) || matched < heard * 0.8 ? 'doubt' : 'right');
@@ -3332,6 +3360,7 @@ export class RecitationSession {
     this.lastRecitedAt = this.firstReadAt = Date.now();
     this.recitedLast = true;
     this.talkedLast = false;
+    this.readLittleLast = false;
     this.cutMatched = true;
     this.voiceUnmatched = 0;
     this.cutWords += t.hits.length - hits;
@@ -5166,6 +5195,9 @@ export class RecitationSession {
           }
         } else if (c.name === 'play_translation') {
           response = await playTranslationTool({ mushaf: m, praying: this.praying, current: this.current, reciter: this.prefReciter || undefined, said: this.you || (Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : ''), play: (clips) => this.playClips(clips), onEvent: (e) => this.ev.onEvent(e) }, args);
+        } else if (c.name === 'set_option' && (PAGE_OPTIONS as string[]).includes(String(args.name)) && !(await this.optionAsked(String(args.name) as PageOption))) {
+          this.ev.onEvent(`set_option ${args.name} not asked for: not run («${this.playWords().slice(-60)}»)`);
+          response = { result: 'لم يُنفَّذ: لم يطلب القارئ هذا الإعداد بكلامه، بل هو يتلو أو يتكلّم في غيره. لا تغيّر إعداداً إلا إذا سمّاه بكلامه، ولا تقل شيئاً وتابع الاستماع.' };
         } else if (c.name === 'set_option') {
           response = await this.setOption(String(args.name), String(args.value ?? ''), args.save === true || String(args.save) === 'true');
         } else if (c.name === 'translation') {
@@ -5251,7 +5283,7 @@ export class RecitationSession {
   /** A setting changed by voice: applied here, and handed to the app (the screen, and storage when saved). */
   private async setOption(name: string, value: string, save: boolean): Promise<Record<string, unknown>> {
     const m = this.deps.mushaf;
-    const names: OptionName[] = ['reciter', 'text', 'voice', 'ayat_per_play', 'screen'];
+    const names: OptionName[] = ['reciter', 'text', 'voice', 'ayat_per_play', 'screen', ...PAGE_OPTIONS];
     if (!names.includes(name as OptionName)) return { error: `لم يتغيّر شيء: لا إعداد بهذا الاسم. الإعدادات: ${names.join('، ')}` };
     const n = name as OptionName;
     let set = value.trim();
@@ -5275,6 +5307,22 @@ export class RecitationSession {
       save = false; // this session: the address the app was opened or installed from decides the next time
       if (set === 'mushaf' && m.key !== 'warsh') switched = await this.applyRiwaya('warsh');
       note = this.setMode(set === 'mushaf' ? 'mushaf' : undefined, 'voice');
+    } else if (n === 'tone') {
+      const v = plain(set.toLowerCase());
+      set = /night|ليل|داكن|مظلم/.test(v) ? 'night' : /paper|ورق|ابيض|فاتح|نهار|light/.test(v) ? 'paper' : /black|اسود|سوداء/.test(v) ? 'black' : '';
+      if (!set) return { error: 'القيمة: night (ليلي) أو paper (ورقي) أو black (أسود)' };
+      save = true; // kept on this phone, as the settings sheet keeps it
+    } else if (n === 'zoom' || n === 'ear') {
+      const v = plain(set.toLowerCase());
+      // (the off words first: «ألغِ التكبير», «أطفئ السمع الثاني»)
+      set = /off|false|الغ|الغي|اوقف|اطفئ|اطف|اغلق|عطل|بدون|بلا|ازل|صغر|اصغر|تصغير|عادي|العادي|لا /.test(` ${v} `) ? 'off' : /on|true|كبر|اكبر|تكبير|شغل|فعل|افتح|نعم|اعد|ارجع/.test(v) ? 'on' : '';
+      if (!set) return { error: 'القيمة: on أو off' };
+      save = true;
+    } else if (n === 'repeat') {
+      const k = Number(set.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))) || ({ مره: 1, واحده: 1, مرتين: 2, اثنتين: 2, ثلاث: 3, خمس: 5, عشر: 10 } as Record<string, number>)[plain(set).replace(/^(ال)/, '')] || 0;
+      if (![1, 2, 3, 5, 10].includes(k)) return { error: 'لم يتغيّر شيء: مرات «استمع» واحدة من 1 أو 2 أو 3 أو 5 أو 10' };
+      set = String(k);
+      save = true;
     } else {
       const k = Number(set.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))));
       if (!(k >= 1 && k <= 10)) return { error: 'عدد من 1 إلى 10' };
@@ -5287,6 +5335,14 @@ export class RecitationSession {
       return { error: String(e) };
     }
     this.ev.onEvent(`option ${n}=${set}${save ? ' (saved)' : ''}`);
+    const page = this.onPage ? '' : ' (على صفحة المصحف)';
+    const pageSaid: Record<PageOption, string> = {
+      tone: `لون الصفحة الآن: ${set === 'paper' ? 'ورقي' : set === 'black' ? 'أسود' : 'ليلي'}${page}`,
+      zoom: `${set === 'on' ? 'كُبّرت الصفحة' : 'عادت الصفحة إلى حجمها'}${page}`,
+      repeat: `«استمع» في قائمة الآية يتلو الآية ${set === '1' ? 'مرة واحدة' : set === '2' ? 'مرتين' : `${set} مرات`}`,
+      ear: `السمع الثاني ${set === 'on' ? 'يعمل' : 'مطفأ'} من الجلسة القادمة (هذه الجلسة تبقى كما بدأت)`,
+    };
+    if ((PAGE_OPTIONS as string[]).includes(n)) return { result: `${pageSaid[n as PageOption]}، محفوظ على هذا الهاتف.` };
     const said = n === 'reciter' ? `القارئ الافتراضي الآن: ${set}` : n === 'text' ? (set === 'hidden' ? 'أُخفيت الكتابة' : 'أُظهرت الكتابة') : n === 'voice' ? `مستوى الصوت: ${set === 'low' ? 'منخفض' : set === 'loud' ? 'مرتفع' : 'عادي'}` : n === 'screen' ? (set === 'mushaf' ? 'صار المصحف على الشاشة' : 'عادت شاشة الكلام') : `في كل تشغيل ${set} آيات: مرّر to_ayah = from_ayah + ${Number(set) - 1} في كل play_recitation ما لم يذكر نهاية أخرى`;
     const warsh = switched ? ` وصارت الرواية ${riwayaOf(switched.key).name}: احكم بها من الآن، واستدعِ open_mushaf للموضع إذا قرأ.\n${riwayaBrief(riwayaOf(switched.key))}` : '';
     return { result: `${said}${save ? '، محفوظ للجلسات القادمة' : n === 'text' ? ' (لهذه الجلسة)' : n === 'screen' ? '' : '، لهذه الجلسة'}.${warsh}${note ? `\n${note}` : ''}` };

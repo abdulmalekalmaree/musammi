@@ -245,6 +245,51 @@ r = await call('play_recitation', { surah: 33, from_ayah: 25 }, 'أكمل');
 check('the model calls play_recitation on the same «أكمل» after the app went on: not run', bare(last()).includes('الأحزاب 24 «إن الله') && events.some((e) => /went on with the recording/.test(e)), last());
 await played();
 
+// ── #7 ── every page setting by voice, on a clear request only (12-07 00:40 12:27-12:50)
+const setCalls: string[] = [];
+S.deps.setOption = (n: string, v: string, save: boolean) => setCalls.push(`${n}=${v}${save ? ' saved' : ''}`);
+const setOpt = async (name: string, value: string, said: string) => {
+  reset();
+  setCalls.length = 0;
+  S.lastAskedAt = 0;
+  return call('set_option', { name, value }, said);
+};
+for (const [name, value, said, want] of [
+  ['tone', 'paper', 'اجعل لون الصفحة ورقياً', 'tone=paper saved'],
+  ['tone', 'أسود', 'أريد الصفحة سوداء', 'tone=black saved'],
+  ['tone', 'night', 'ارجع إلى الوضع الليلي', 'tone=night saved'],
+  ['zoom', 'on', 'كبّر الصفحة', 'zoom=on saved'],
+  ['zoom', 'إلغاء', 'ألغِ تكبير الصفحة', 'zoom=off saved'],
+  ['repeat', '3', 'اجعل الاستماع ثلاث مرات', 'repeat=3 saved'],
+  ['repeat', 'خمس', 'كرر الآية خمس مرات في استمع', 'repeat=5 saved'],
+  ['ear', 'off', 'أطفئ السمع الثاني', 'ear=off saved'],
+  ['ear', 'on', 'شغّل السمع الثاني', 'ear=on saved'],
+] as const) {
+  const r = await setOpt(name, value, said);
+  check(`«${said}» → set_option ${name}=${value}: ${want}`, setCalls.join() === want && !r.error, `${setCalls.join()} | ${String(r.result ?? r.error).slice(0, 70)}`);
+}
+let o = await setOpt('repeat', '4', 'اجعل الاستماع أربع مرات');
+check('repeat 4: not one of 1/2/3/5/10, nothing changed', !setCalls.length && /لم يتغيّر|لم يتم/.test(String(o.result ?? o.error)), String(o.result ?? o.error).slice(0, 60));
+o = await setOpt('tone', 'paper', 'وجعلنا الليل لباسا');
+check('words of an ayah naming no setting (78:10 «الليل» is no «ليلي»): not run', !setCalls.length && /لم يطلب القارئ هذا الإعداد/.test(String(o.result)), String(o.result).slice(0, 60));
+o = await setOpt('ear', 'off', 'لا تقل شيئا');
+check('talk that names no setting: not run', !setCalls.length, String(o.result).slice(0, 60));
+// his recitation of 2:187 («…من الخيط الأسود») followed at his place, and the model calls tone=black on it
+reset();
+setCalls.length = 0;
+S.tracker.setRange(mushaf.quran.filter((x) => x.s === 2 && x.a >= 186 && x.a <= 188));
+S.youMatched = S.tracker.matched;
+S.handle({ serverContent: { inputTranscription: { text: 'حتى يتبين لكم الخيط الأبيض من الخيط الأسود من الفجر ' } } });
+sent.length = 0;
+S.handle({ toolCall: { functionCalls: [{ id: String(++n), name: 'set_option', args: { name: 'tone', value: 'black' } }] } });
+for (let i = 0; i < 100 && !sent.some((m) => m.toolResponse); i++) await sleep(5);
+o = sent.find((m) => m.toolResponse)?.toolResponse.functionResponses[0].response ?? {};
+check('2:187 recited («…من الخيط الأسود») and followed: tone=black not run', !setCalls.length && /لم يطلب القارئ هذا الإعداد/.test(String(o.result)), `matched ${S.tracker.matched - S.youMatched} | ${String(o.result).slice(0, 50)}`);
+S.finishYou?.();
+S.you = '';
+o = await setOpt('voice', 'low', 'وجعلنا الليل لباسا');
+check('the voice settings as before (no new check on them)', setCalls.join() === 'voice=low', setCalls.join());
+
 S.stopMushaf();
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);
