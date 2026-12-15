@@ -98,6 +98,35 @@ function session(at: [number, number, number?], withEar = false) {
   check('#15 control: an answer with a Persian kaf in it kept', cleanSpoken('السکوت علامة الرضا') !== '', cleanSpoken('السکوت علامة الرضا'));
 }
 
+// ── #8 a correction stated in words, unasked ────────────────────────────────────────────────────────────────────────
+{
+  const x = session([4, 168, 0], true);
+  await x.read(4, { text: 'إن الذين كفروا وظلموا لم يكن الله ليغفر لهم', stretches: 1 }, 'إن الذين كفروا وظلموا لم يكن الله', 'غير الله');
+  const a = await x.reply('أعِد');
+  check('#8 its «أعِد» on 4:168 read right: muted (second ear: followed), as live', !a.redo && a.muted.startsWith('muted (second ear'), a);
+  await x.read(1.5, null, 'نذهب اداه.');
+  const b = await x.reply('لقد قلت "غير الله"، ', 'والصواب هو: "ليغفر لهم".');
+  check('#8 «لقد قلت "غير الله"، والصواب هو: "ليغفر لهم"» next: not played (not even its first words)', !b.said && !b.playedAfter.some(Boolean) && b.muted.startsWith('muted (correction unasked)'), b);
+}
+{
+  // he asked what he got wrong: the same words are his answer
+  const x = session([4, 168, 0], true);
+  await x.read(4, { text: 'إن الذين كفروا وظلموا لم يكن الله ليغفر لهم', stretches: 1 }, 'إن الذين كفروا وظلموا لم يكن الله', 'غير الله');
+  await x.reply('أعِد');
+  await x.read(1.5, null, 'هل أخطأت؟');
+  const b = await x.reply('لقد قلت "غير الله"، ', 'والصواب هو: "ليغفر لهم".');
+  check('#8 control: after «هل أخطأت؟» the correction in words plays', b.said && !b.muted, b);
+}
+{
+  // a reply that only begins like one is held a moment, then played
+  const x = session([4, 168, 0]);
+  await x.read(3, null, 'إن الذين كفروا وظلموا لم يكن الله ليغفر لهم');
+  x.silent();
+  await x.read(1.5, null, 'هل تسمعني؟');
+  const b = await x.reply('قلت ', 'إنك تسمعني؟ نعم، أسمعك.');
+  check('#8 control: «قلت إنك تسمعني؟ نعم، أسمعك.» plays', b.said && !b.muted, b);
+}
+
 // ── #9 why-notes and the fath ──────────────────────────────────────────────────────────────────────────────────────
 {
   const x = session([33, 17, 0]);

@@ -402,6 +402,9 @@ const REDO_ECHO_MS = 6000; // his «أعد» this soon after the app's: its echo
 // ...but not a why about the fath («لماذا فتحت؟»: 12-07 16:59 at 199 s, Google's writing of his «ما فتحت» = «you did not give
 // me the fath», sent as a why-«أعِد» note; S1 #9)
 const WHY_FATH = /^(لا )*(و)?(لماذا|ليش|علاش|لمذا|لاش) (فتحت|فتحتي|فتحتها|فتح|تفتح|ما فتحت)$/;
+// a reply that names what he said and the mushaf's word («لقد قلتَ «…»، والصواب هو: «…»», «قلت … بينما المصحف …», «الصواب: …»)
+const CORRECTS = /(^| )(قلت|قرات|نطقت)( .*)? (والصواب|الصواب|والصحيح|الصحيح|بينما|والمصحف|وفي المصحف|بدل|بدلا من)( |$)|^(الصواب|والصواب|الصحيح|والصحيح) (هو |هي )?/;
+const CORRECTS_HEAD = /^(لقد |قد )?(قلت|قرات|نطقت)( |$)|^(و)?(الصواب|الصحيح)( |$)/;
 // A skip the tracker reports is trusted only when he could not have read what was left out: a stretch the transcription
 // garbled looks like a skip (2026-11-05 17:51: 25:18 read whole, written as «تحتهم واباؤهم», then four «أعد» for a
 // skipped ayah that was not skipped). Time enough for the words, or heard words that matched nothing, make it a doubt.
@@ -2493,6 +2496,13 @@ export class RecitationSession {
     return Date.now() - this.redoPlayedAt < REDO_ECHO_MS && /^(اعد|اعد اعد)$/.test(plain(this.you).trim());
   }
 
+  /** He asked why the last «أعِد», or what he got wrong, in his words since the last answer. */
+  private askedWhy(): boolean {
+    const his = plain(`${this.lastAsked} ${this.you} ${this.heardText}`).trim();
+    const bare = (x: string) => WHY_BARE.test(plain(x).trim()) && !WHY_FATH.test(plain(x).trim());
+    return WHY_REDO.test(his) || bare(this.you) || bare(this.lastAsked) || Date.now() - this.whyAt < ASKED_MS;
+  }
+
   private whyMute(norm: string, first: string, redo: Word | ''): string {
     this.tracker.strict = this.praying; // (what the guards below read off the trail: no tolerance in salat)
     // the model's own annotations, spoken: «🧠[ar]<already ar>وجعلنا الليل لباسا✨», «🧠[ِا۬لَارْضَ]...» (11-09 campaign: 17
@@ -2532,6 +2542,11 @@ export class RecitationSession {
     if (this.dataAsk && !this.dataAsk.called && Date.now() - this.dataAsk.at < DATA_ASK_MS && !redo && this.dataAsk.tool !== 'ayah_count') return `no data: ${this.dataAsk.tool}`;
     // the tool refused the change and the reply says it is done
     if (this.toolFailed && Date.now() - this.toolFailed.at < ASKED_MS && !redo && SAYS_DONE.test(norm)) return `tool failed: ${this.toolFailed.name}`;
+    // a correction stated in words, which he did not ask for: «أعِد» is bare, the reason only if asked (owner). 12-07
+    // 01:35, 17 s: its «أعِد» on 4:168 read right was muted (second ear: followed), then «لقد قلت "غير الله"، والصواب هو:
+    // "ليغفر لهم"» played over his «ماذا بعدها؟» (S1 #8). Not after a note or a tool (a why-note, session_review's
+    // mistakes), nor when he asked why or what was wrong, nor in a lesson or an exam
+    if (!redo && !asked && !this.lesson && CORRECTS.test(norm) && !this.askedWhy()) return 'correction unasked';
     // a call repeated on nothing (not run again): its reply has nothing to say
     if (this.dupToolAt && Date.now() - this.dupToolAt < ASKED_MS && !redo && this.heardWords === 0) return 'repeated tool';
     // the same remark again, with hardly anything new heard
@@ -2602,6 +2617,14 @@ export class RecitationSession {
 
   /** While he recites, a reply whose words so far (fewer than `upTo`) are all the mushaf's near his place could be a
    *  fath he did not ask for. */
+  /** The reply so far opens as a correction stated in words («لقد قلتَ…», «الصواب…»), and nothing asked it one: held
+   *  until CORRECTS can tell (whyMute «correction unasked»), a dozen words at most. Never a «أعِد» (redo replies are
+   *  not held here): the correction word is as fast as ever. */
+  private mayCorrect(norm: string): boolean {
+    if (this.lesson || this.exam || this.afterTool || this.toolPending || this.fathPending || Date.now() - this.toolAt < ASKED_MS || Date.now() - this.noteAt < ASKED_MS) return false;
+    return CORRECTS_HEAD.test(norm) && norm.split(' ').length < 12 && !CORRECTS.test(norm) && !this.askedWhy();
+  }
+
   private mayQuote(norm: string, upTo = 3): boolean {
     if (!(this.recitingNow() || this.lesson?.waiting || this.pageNoFath()) || this.fathPending || this.afterTool || this.exam || this.praying) return false;
     const ws = norm.split(' ').filter((w) => w.length >= 2);
@@ -3738,7 +3761,7 @@ export class RecitationSession {
       if (this.voiced && this.spoken) this.spoken.text = this.teacher;
       // the mushaf's words at his place may be the start of an unasked fath: held until three words tell (whyMute
       // judges a quote on three; on the first one it let «…ربهم وأولئك…» and «أن لهم أجراً حسناً» play, 11-09 campaign)
-      const held = soon || (!this.voiced && !this.muted && !redo && (this.countHeld() || this.mayQuote(norm)));
+      const held = soon || (!this.voiced && !this.muted && !redo && (this.countHeld() || this.mayQuote(norm) || this.mayCorrect(norm)));
       if (!this.voiced && !this.muted && !held && !this.earWait && cleanSpoken(this.teacher)) {
         // no guard vouches for the stretch and the second ear's words of it are a moment away: the «أعِد» waits for them
         if (redo && this.earWaiting()) this.earWait = { timer: setTimeout(() => this.earDecide(), EAR_WAIT_MS), ended: [], at: Date.now() };
