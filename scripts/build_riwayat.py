@@ -16,6 +16,7 @@ github.com/thetruetruth/quran-data-kfgqpc) into client/public/riwayat/<key>/:
 (to_hafs.json is also kept in data/riwayat/<key>/ for the server).
 """
 import json, os, re, shutil, difflib
+from riwayat_repairs import repair
 from collections import defaultdict
 
 BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
@@ -151,6 +152,7 @@ for key in KEYS:
         surahs[x['s']]['ayah_count'] += 1
         ayat.append({'id': int(x['id']), 's': x['s'], 'a': x['a'], 'p': page, 'j': int(x['jozz']), 'h': None, 'th': None, 't': clean(x['aya_text']), 'c': normalize_arabic(x['aya_text'])})
     diff, to_hafs = ({}, {f"{x['s']}:{x['a']}": x['id'] for x in H}) if key == 'hafs' else compare(R, H, hid)
+    repair(ayat, diff)  # the KFGQPC text's «اللاتي» without its dagger alif (riwayat_repairs.py)
     out = os.path.join(PUBLIC, key)
     os.makedirs(out, exist_ok=True)
     dump = lambda name, obj: json.dump(obj, open(os.path.join(out, name), 'w'), ensure_ascii=False, separators=(',', ':'))
