@@ -42,7 +42,7 @@ function session(key: string, open: [number, number], mode?: 'mushaf') {
       s.handle({ serverContent: { generationComplete: true } });
     }
   };
-  const asked = () => notes.filter((x) => x.includes('«أتقرأ لحفص؟»'));
+  const asked = () => notes.filter((x) => x.includes('«أَتَقْرَأُ لِحَفْصٍ؟»')); // (voweled since FA-1215, V1 #16)
   return { s, events, notes, hear, asked };
 }
 

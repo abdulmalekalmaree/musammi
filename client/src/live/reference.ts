@@ -59,18 +59,44 @@ export function formatReference(
   return lines.join('\n');
 }
 
+// sim: 1 − the edit distance over the longer word's length. Speed (P4, 2026-12-15): the same value as the two-array
+// version it replaces (the same distance, the same division), from two reused rows and a memo of the pairs already
+// measured. A «أعِد» is decided after the second ear's reading is placed in the range, word against word (ear.ts
+// read(), placeStretch's scan): up to 0.7 s of one VM core per «أعِد» in the 260 replays (more on a phone), all of it
+// before the word plays.
+let levPrev = new Int32Array(32), levCur = new Int32Array(32);
+const simMemo = new Map<string, Map<string, number>>();
+let simMemoSize = 0;
+const SIM_MEMO_MAX = 60000; // pairs kept (then all let go): a few MB at most on the phone
 export const sim = (a: string, b: string) => {
   if (a === b) return 1;
   const m = a.length, n = b.length;
   if (!m || !n) return 0;
-  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  let row = simMemo.get(a);
+  const known = row?.get(b);
+  if (known !== undefined) return known;
+  if (levPrev.length <= n) [levPrev, levCur] = [new Int32Array(n + 1), new Int32Array(n + 1)];
+  let prev = levPrev, cur = levCur;
+  for (let j = 0; j <= n; j++) prev[j] = j;
   for (let i = 1; i <= m; i++) {
-    const cur = [i];
-    for (let j = 1; j <= n; j++)
-      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    prev = cur;
+    cur[0] = i;
+    const c = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j++) {
+      const del = prev[j] + 1, ins = cur[j - 1] + 1, sub = prev[j - 1] + (c === b.charCodeAt(j - 1) ? 0 : 1);
+      cur[j] = del < ins ? (del < sub ? del : sub) : ins < sub ? ins : sub;
+    }
+    [prev, cur] = [cur, prev];
   }
-  return 1 - prev[n] / Math.max(m, n);
+  const v = 1 - prev[n] / Math.max(m, n);
+  if (simMemoSize >= SIM_MEMO_MAX) {
+    simMemo.clear();
+    simMemoSize = 0;
+    row = undefined;
+  }
+  if (!row) simMemo.set(a, (row = new Map()));
+  row.set(b, v);
+  simMemoSize++;
+  return v;
 };
 
 const OPENING_WORDS = ['اعوذ بالله السميع العليم من الشيطان الرجيم', 'اعوذ بالله من الشيطان الرجيم', 'بالله من الشيطان الرجيم', 'بسم الله الرحمن الرحيم'].map((x) => x.split(' '));
@@ -121,7 +147,13 @@ export class MushafLocator {
     let best = -1, bestScore = 0;
     for (const st of votes.keys()) {
       const sc = score(st);
-      if (sc > bestScore) [best, bestScore] = [st, sc];
+      // a tie (the ±2 window gives a start and the one two words before it the same count): the start his first voting
+      // word opens there too, and more of his words fall on exactly, is his. Before, the earlier start won: 17:51 read
+      // whole was placed at 17:50 (his «أو» taken as 17:50's «أو»), 26:88, 112:4, 3:167, 30:6… (X14 §2, 59 readings).
+      // A tie between starts his words begin at differently («يا قوم» written as two words shifts the votes after it
+      // by one, 11-26 23:55 29:36) keeps the start his first voting word opens, as before (X14's plain tie-break by
+      // exact votes lost 6 words there; P5, 12-15).
+      if (sc > bestScore || (sc === bestScore && first.get(st) === first.get(best) && (votes.get(st) ?? 0) > (votes.get(best) ?? 0))) [best, bestScore] = [st, sc];
     }
     let second = 0;
     for (const st of votes.keys()) if (Math.abs(st - best) > 8) second = Math.max(second, score(st));
@@ -274,6 +306,18 @@ const WHAT = /^(?:\u0628\u0650|\u0644\u0650|\u0641\u0650[\u0649\u064A\u06CC\u06D
 const SMALL_LETTER = /[\u06E7\u06E8]/;
 const saidSmall = (printed: string) => printed.replace(/\u06E7/g, 'ي').replace(/\u06E8/g, 'ن');
 
+/** A tanween merged into the «و» or «ي» that begins the next word (idgham with ghunna: «وَوَالِدٖ وَمَا» is said
+ *  «ووالدِوّما»): the transcript gives the word a «ي» (an open kasra tanween, U+0656 in these mushafs) or a «و» (an open
+ *  damma tanween, U+065E). 12-07 01:07 (90:3): Google wrote «ووالدي وما ولد», a «أعِد» was played on the ayah read right
+ *  (the Quran whisper wrote «وَوَالِدٍ وَمَا») and the ayah was not written (archive/campaign-2026-12-15/I1.md #22).
+ *  853 words of Warsh. `w`: the word as `c` has it. */
+export function idghamForm(printed: string, next: string | undefined, w: string): string | undefined {
+  if (!next || !/^[^\u0621-\u064A]*[\u0648\u064A]/.test(next)) return undefined;
+  if (/[\u0656\u064D][\u06D6-\u06ED]*$/.test(printed)) return w + 'ي';
+  if (/[\u065E\u064C][\u06D6-\u06ED]*$/.test(printed)) return w + 'و';
+  return undefined;
+}
+
 export function spokenForm(printed: string): string | undefined {
   if (WHAT.test(printed)) return normalizeTranscript(printed) + 'ا';
   // the small ya that is a letter said («يُحْيِۦ» → «يحيي», «ءَات۪يٰنِۦَ» → «آتاني», the ya'at Warsh adds: «اَ۬لدَّاعِۦٓ», «دَعَانِۦ»: 72
@@ -336,9 +380,19 @@ const openTa = (w: string) => {
   const t = w.slice(0, -1) + 'ت'; // (with a conjunction or a preposition before it: «وبنعمت», «لسنت»)
   return [0, 1, 2].some((n) => OPEN_TA.has(t.slice(n)) && /^[وفبل]*$/.test(t.slice(0, n))) ? t : w;
 };
-const simWord = (w: string, x: { w: string; h?: string; v?: string }) => {
+// (a word of the range is met again and again by the same heard word while a stretch is placed (placeStretch's fits
+// from each start): its value is kept with the word object, whose w, h and v never change once setRange made it. P4)
+const simWordMemo = new WeakMap<object, Map<string, number>>();
+export const simWord = (w: string, x: { w: string; h?: string; v?: string }) => {
+  let memo = simWordMemo.get(x);
+  const known = memo?.get(w);
+  if (known !== undefined) return known;
   const f = seatFold(w), o = openTa(w);
-  return Math.max(sim(w, x.w), x.h ? sim(w, x.h) : 0, x.v ? sim(w, x.v) : 0, f !== w ? sim(f, seatFold(x.w)) : 0, o !== w && o === x.w ? 1 : 0);
+  const v = Math.max(sim(w, x.w), x.h ? sim(w, x.h) : 0, x.v ? sim(w, x.v) : 0, f !== w ? sim(f, seatFold(x.w)) : 0, o !== w && o === x.w ? 1 : 0);
+  if (!memo) simWordMemo.set(x, (memo = new Map()));
+  else if (memo.size >= 128) memo.clear();
+  memo.set(w, v);
+  return v;
 };
 
 const SEATS = new Set('اءأإآئؤ'); // the hamza, its seats, the alif the transcription writes or drops («السموات»)
@@ -1189,7 +1243,8 @@ export class PositionTracker {
       ws.forEach((w0, k) => {
         let w = w0;
         const t = printed.length === ws.length ? printed[k] : undefined;
-        const v = t ? spokenForm(t) : undefined;
+        // (else a tanween merged into the next word's «و»/«ي»: idghamForm)
+        const v = t ? spokenForm(t) ?? idghamForm(t, printed[k + 1], w0) : undefined;
         const h = hafs.get(k);
         // (the word with its small ya or nun as the letter it is: what the transcript writes; see SMALL_LETTER)
         if (t && SMALL_LETTER.test(t)) w = normalizeTranscript(saidSmall(t)).split(' ').join('') || w;
@@ -1310,6 +1365,17 @@ export class PositionTracker {
 
   /** Feed incremental transcription chunks. Returns true when the position moved. */
   feed(chunk: string): boolean {
+    // a piece held at the end of the stretch before (heldFrom, a «يا»), and this stretch, after the cut, opens with the
+    // whole word it was a piece of, or says the piece again: he began the word anew, the piece is gone. Kept, it was
+    // read as a word of its own before the word («…وأهلي من» held at a cut, then «مما يعملون»: «من مما يعملون», the
+    // stretch not followed; R1-review-int F4, P5 12-15).
+    if (this.opens && this.pending.trim() && chunk.trim()) {
+      const H = normalizeTranscript(this.pending).split(' ').filter(Boolean), C = normalizeTranscript(chunk).split(' ').filter(Boolean);
+      // (…not when the piece and the same letters after it are the mushaf's one word: «من | من» is «مِمَّن» written in two, 2:113)
+      const again = C.length >= H.length && H.every((w, j) => w === C[j]) && this.fit([...H, ...C.slice(0, H.length)].join(' ')).split(' ').length === 2 * H.length;
+      const whole = !!C.length && [this.ptr - 1, this.ptr, this.ptr + 1].some((k) => k >= 0 && k < this.words.length && this.isWord(k, C[0]) && this.opensWord(H, k, 0));
+      if (H.length && (again || whole)) this.pending = '';
+    }
     this.pending += chunk;
     // Only consume complete words (a chunk may end mid-word).
     let lastSpace = this.pending.lastIndexOf(' ');

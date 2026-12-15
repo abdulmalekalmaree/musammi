@@ -77,7 +77,10 @@ function page(state: 'visible' | 'hidden') {
 // net.refuse: the setup is refused with this reason. answer: what the server does with a stretch (activityEnd).
 type Answer = 'words' | 'gen' | 'ack' | 'none';
 // net.hang: the token request never answers (a network that is there and carries nothing): the try runs to its timeout.
-const net = { down: false, hang: false, refuse: '' as string, answer: 'words' as Answer, text: 'بسم الله الرحمن الرحيم' };
+// net.heldUntil: Google still holds the handle's session for the old socket until then: a setup with a handle is refused
+// «already connected», one without is not (as live: R7 2026-12-15).
+const net = { down: false, hang: false, refuse: '' as string, heldUntil: 0, answer: 'words' as Answer, text: 'بسم الله الرحمن الرحيم' };
+const HELD = 'BidiGenerateContent session is already connected to an existing client';
 let tokens: { handle: string | null; at: number }[] = [];
 let sockets: FakeWS[] = [];
 
@@ -116,6 +119,7 @@ class FakeWS {
     if (m.setup) {
       setTimeout(() => {
         if (net.refuse) return this.drop(1008, net.refuse);
+        if (now < net.heldUntil && tokens[Number(/access_token=T(\d+)/.exec(this.url)?.[1])]?.handle) return this.drop(1008, HELD);
         this.msg({ setupComplete: {} });
         this.msg({ sessionResumptionUpdate: { resumable: true, newHandle: 'H' + this.n } });
       }, 50);
@@ -168,7 +172,7 @@ function make() {
   listeners.clear();
   now = T0;
   doc.visibilityState = 'visible';
-  Object.assign(net, { down: false, hang: false, refuse: '', answer: 'words', text: 'بسم الله الرحمن الرحيم' });
+  Object.assign(net, { down: false, hang: false, refuse: '', heldUntil: 0, answer: 'words', text: 'بسم الله الرحمن الرحيم' });
   late = 0;
   const log: { t: number; e: string }[] = [], states: string[] = [];
   const ev: any = new Proxy(
@@ -685,16 +689,75 @@ await run('9. the rules kept: a refused handle is dropped, a quota error ends at
 
 // ── 10. the first connection ────────────────────────────────────────────
 // 2026-11-19 21:45:35: «9s start failed: Failed to fetch», those words on the screen; started again by hand 25 s later.
-// ── 9b. «already connected» three times: the handle kept (seven sessions of 11-23 → 11-27 lost it after two) ──
-await run('9b. «already connected» on three tries: the next one resumes with the handle', async () => {
+// ── 9b. «already connected»: the handle dropped soon, the new context at once (R7 12-15) ──
+// 9 sessions of 12-06 → 12-14: 24 tries refused «already connected» with the handle kept for five (the 11-28 rule), 2 of 9
+// outages recovered (17 s, 57 s); Google held the old socket's session 5 to 65+ s, and no try without the handle was
+// ever refused so. 12-09 19:22 (deaf check: refused at +4 s and +8 s, he left), 12-10 01:52 (1006: refused at +4, +8,
+// +13 s, he left and a new session connected 10 s later), 12-13 10:42 (1006, shown again: refused 4 times, then hidden).
+await run('9b. a network drop, the old socket\'s session held for a minute: one refusal, then a new context at once', async () => {
   const m = make();
   await begin(m);
-  net.refuse = 'BidiGenerateContent session is already connected to an existing client';
+  const at = now;
+  net.heldUntil = now + 60_000;
   last().drop(1006);
-  await mic(m.s, 6500); // tries 1–3 (backoff 1 s, 2 s)
+  await mic(m.s, 3000);
+  const back = m.events(/^reconnected/);
+  check('reconnected in a new context within 1 s of the refusal (not after 5 refused tries)', up(m.s) && back.length === 1 && /new context/.test(back[0]) && parseFloat(back[0]) - sec(at - T0) < 1.5 && m.events(/already connected/).length === 1,
+    m.events(/^reconnect|^resumption/));
+  check('…said why in the events', m.events(/^resumption refused: new context \(the old connection still held\)/).length === 1, m.events(/^resumption/));
+  check('…and the new context is told his place and text at its first turn', /الآية \d+ بعدّ/.test(m.s.noteOnReopen + JSON.stringify(last().sent)), String(m.s.noteOnReopen).slice(0, 80));
+});
+
+await run('9c. the deaf check (the app closed the socket itself): one more try with the handle, then a new context', async () => {
+  // released ~2 s after the close: resumed with the handle (11-19 22:13, 11-23 01:22: refused at +1 s, resumed at +3 s)
+  let m = make();
+  await begin(m);
+  const deaf = (x: Made) => {
+    const old = x.s.ws;
+    x.s.ws = null;
+    x.s.ready = false;
+    old.onclose = null;
+    old.close();
+    x.s.reconnect('no reply in 18s with voice (mic max=0.144)');
+  };
+  net.heldUntil = now + 1000;
+  deaf(m);
+  await mic(m.s, 4000);
+  check('released after a second: resumed with the handle at the second try', up(m.s) && m.events(/^reconnected \(with resume handle\)/).length === 1 && m.events(/already connected/).length === 1 && !m.events(/^resumption refused/).length,
+    m.events(/^reconnect|^resumption/));
+  // held on (12-07 16:55: refused at +5 s and +11 s, resumed at +17 s; 12-06 13:36: refused to the end)
+  m = make();
+  await begin(m);
+  const at = now;
+  net.heldUntil = now + 120_000;
+  deaf(m);
+  await mic(m.s, 5000);
+  const back = m.events(/^reconnected/);
+  check('held on: two refusals, then a new context within ~1.5 s', up(m.s) && back.length === 1 && /new context/.test(back[0]) && m.events(/already connected/).length === 2 && parseFloat(back[0]) - sec(at - T0) < 2.5,
+    m.events(/^reconnect|^resumption/));
+});
+
+// 12-12 13:43: «reconnect try 5 failed: You exceeded your current quota» ended the session «the day's quota is spent»;
+// his next session, 32 s later, ran 15 min. The R7 probe (12-15): the 6th setup in 16 s refused so, one 20 s later fine.
+await run('9d. a reconnect\'s try refused for the quota: tried again after 10 s, ended with the quota line only when the tries run out', async () => {
+  let m = make();
+  await begin(m);
+  net.refuse = 'You exceeded your current quota, please check your plan and billing details.';
+  last().drop(1006);
+  await mic(m.s, 15_000);
   net.refuse = '';
-  await mic(m.s, 6000);
-  check('resumed with the handle, no new context', up(m.s) && tokens.at(-1)?.handle != null && !m.events(/^resumption refused/).length && m.events(/^reconnected \(with resume handle\)/).length === 1, m.events(/^reconnect|^resumption/));
+  await mic(m.s, 12_000);
+  check('a passing quota refusal: reconnected with the handle, not ended', up(m.s) && !m.s.stopped && m.events(/^reconnected \(with resume handle\)/).length === 1 && !m.events(/^resumption refused/).length,
+    m.events(/^reconnect|^resumption/));
+  m = make();
+  await begin(m);
+  net.refuse = 'You exceeded your current quota, please check your plan and billing details.';
+  const at = now;
+  last().drop(1006);
+  await mic(m.s, 80_000);
+  const gave = m.events(/^reconnect: gave up/);
+  check('quota to the end: ended after the minute\'s tries, told with the quota line', m.s.stopped === true && gave.length === 1 && /\(quota\)/.test(gave[0]) && parseFloat(gave[0]) - sec(at - T0) >= 60 && m.states.some((x) => /^closed: .*الحصة/.test(x)) && tokens.length - 1 <= 8,
+    { gave, tries: tokens.length - 1 });
 });
 
 await run('10. the first connection on a network that fails it', async () => {
