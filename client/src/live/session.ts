@@ -35,7 +35,7 @@ import { marksOf, namesAnEnd, phraseSpan, printedWords, recitationSpan, reciterO
 import { FathPlayer } from './fath';
 import { riwayaOf, type RiwayaKey } from './riwayat';
 import { frameLevel, holdsStopWord, StopListener } from './stopword';
-import { asked, askedRange, askedToPlay, askedToSee, partRange, PART_NAME, thinPlayRequest, type Athman, type Played } from './requests';
+import { asked, askedRange, askedToPlay, askedToSee, partRange, PART_NAME, thinPlayRequest, unreadPlay, type Athman, type Played } from './requests';
 import { namedPassage, passageEnd, type Passage } from './passage';
 import { QUIET, QuietGain, SALAT_GAIN } from './quiet';
 import { similarAyah, twinSlip, twinWording, warmTwins } from './similar';
@@ -131,6 +131,7 @@ export interface SessionDeps {
   library: (book: string, query: string) => Promise<Record<string, unknown>>;
   nextExamQuestion: (opts: { surah?: number; juz?: number }) => Promise<{ n: number; title: string; cue: string; question: string; expected: string; ayat: { s: number; a: number }[] }>;
   resume?: Place & { ago: number }; // the last session stopped here a few minutes ago (ago: minutes)
+  saved?: Place & { ago: number }; // where the last session stopped, however long ago (play_recitation last_read: unreadPlay)
   options?: Options; // the saved settings (set_option with save=true), applied at the start
   setOption?: (name: OptionName, value: string, save: boolean) => void; // the app's side of a setting (the screen, storage)
   record?: (stream: MediaStream) => () => void; // keeps the session's audio (recorder.ts, the owner only); returns its stop
@@ -4948,9 +4949,23 @@ export class RecitationSession {
           // from_words: found by the client (audio.ts)
           // «what he just read», and he has read nothing yet: nothing to play. Without this the call fell through to the
           // surah on the screen from its first ayah (2026-11-19 21:07: «شغّل» at 2 s on page 440 played Fatir 1)
-          const nothingRead = !run && (args.last_read === true || String(args.last_read) === 'true') && !args.surah && !args.from_ayah && !String(args.from_words ?? '').trim() && !onPage.length && !part;
+          let nothingRead = !run && (args.last_read === true || String(args.last_read) === 'true') && !args.surah && !args.from_ayah && !String(args.from_words ?? '').trim() && !onPage.length && !part;
+          // …unless he asks to go on after what played in this session, or a place was saved by a session before (and
+          // none opened in this one): 12-10 01:56 «اقرأ الآية التالية», 12-14 23:21 «أكمل أكمل أكمل التلاوة» (R7)
+          const saved = this.deps.saved?.riwaya === m.key && !this.current ? this.deps.saved : null;
+          const instead = nothingRead ? unreadPlay(said, this.lastPlayed, saved, ayahCount) : null;
+          let insteadNote = '';
+          if (instead) {
+            nothingRead = false;
+            this.ev.onEvent(`play_recitation last_read: nothing read yet, ${instead.why === 'played' ? 'after the last played' : `the saved place (${saved!.ago} min ago)`}: ${instead.s}:${instead.from}–${instead.to}`);
+            insteadNote = instead.why === 'played'
+              ? 'لم يقرأ شيئاً بعدُ في هذه الجلسة، فهذا ما بعد آخر ما شُغّل له. '
+              : `لم يقرأ شيئاً بعدُ في هذه الجلسة، فهذا من آخر موضع وقف عنده في جلسة سابقة (قبل ${minutesAr(saved!.ago * 60000)}). `;
+          }
           if (nothingRead) this.ev.onEvent('play_recitation last_read: nothing read yet, not played');
-          const r = nothingRead
+          const r = instead
+            ? await recitationSpan(m, { reciter: args.reciter || this.prefReciter || undefined, surah: instead.s, from_ayah: instead.from, to_ayah: instead.to }, instead.s)
+            : nothingRead
             ? { error: 'لم يقرأ القارئ شيئاً بعد في هذه الجلسة، فلا شيء يُعاد سماعه. قل له ذلك في جملة قصيرة، وإن أراد سماع موضع فليسمّه.' }
             : twin?.error
             ? { error: twin.error }
@@ -4967,7 +4982,7 @@ export class RecitationSession {
             const missing = r.span.missing ? `ليس في التطبيق تسجيل لـ«${args.reciter}» برواية ${riwayaOf(m.key).short}، فأخبره بذلك. ` : '';
             const what = played ? `الآيات ${played.from}${played.to > played.from ? '–' + played.to : ''} ` : '';
             const times = fit.times > 1 ? ` ${fit.times} مرات متتالية في هذا الاستدعاء الواحد (لا تستدعِه مرة أخرى للتكرار)` : '';
-            response = { result: `${twin?.note ?? ''}${missing}${partNote}${r.note}يُتلى الآن ${what}بصوت ${r.span.reciter} برواية ${riwayaOf(m.key).short}${times}. اسكت حتى ينتهي.${step}` };
+            response = { result: `${insteadNote}${twin?.note ?? ''}${missing}${partNote}${r.note}يُتلى الآن ${what}بصوت ${r.span.reciter} برواية ${riwayaOf(m.key).short}${times}. اسكت حتى ينتهي.${step}` };
           }
         } else if (c.name === 'play_translation') {
           response = await playTranslationTool({ mushaf: m, praying: this.praying, current: this.current, reciter: this.prefReciter || undefined, said: this.you || (Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : ''), play: (clips) => this.playClips(clips), onEvent: (e) => this.ev.onEvent(e) }, args);

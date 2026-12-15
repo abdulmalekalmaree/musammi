@@ -852,7 +852,7 @@ export const App: React.FC = () => {
       };
       const ear = store.get(EAR_KEY) === 'off' ? undefined : new LiveEar(getEarToken, onEvent);
       s = new RecitationSession(
-        { getToken, getListenToken, mushaf, switchRiwaya, fromHafs, pastSessions: () => pastSessionsText(loadHistory().filter((p) => p.at !== startedAt.current)), tafsir, library, nextExamQuestion, resume, record, mode: modeRef.current, options: loadOptions(), setOption, ear },
+        { getToken, getListenToken, mushaf, switchRiwaya, fromHafs, pastSessions: () => pastSessionsText(loadHistory().filter((p) => p.at !== startedAt.current)), tafsir, library, nextExamQuestion, resume, saved: lastPlace(Infinity), record, mode: modeRef.current, options: loadOptions(), setOption, ear },
         {
           onState: (st, detail) => {
             if (session.current !== s) return; // replaced by a newer start(), or already stopped
@@ -917,11 +917,11 @@ export const App: React.FC = () => {
     }
   }
 
-  function lastPlace(): (Place & { ago: number }) | undefined {
+  function lastPlace(maxMs = RESUME_MS): (Place & { ago: number }) | undefined {
     try {
       const p = JSON.parse(store.get(PLACE_KEY) || 'null') as (Place & { at: number }) | null;
       const ago = p ? Date.now() - p.at : Infinity;
-      return p && ago >= 0 && ago < RESUME_MS ? { ...p, ago: Math.round(ago / 60000) } : undefined;
+      return p && ago >= 0 && ago < maxMs ? { ...p, ago: Math.round(ago / 60000) } : undefined;
     } catch {
       return undefined;
     }
