@@ -3435,16 +3435,21 @@ export class RecitationSession {
       // ends it (stopMushaf) instead of ending the session
       const long = span.end - span.start > FATH_TAP_S;
       if (long) this.ev.onMushafAudio(`${span.reciter} · فتح`);
+      let played = false;
       try {
-        await this.fath.play(span, VOICE_GAIN);
+        played = await this.fath.play(span, VOICE_GAIN);
       } catch (e) {
         this.ev.onEvent('fath clip failed: ' + String(e).slice(0, 80));
       }
       if (long) this.ev.onMushafAudio(null);
       this.fathClip = false;
       this.fathClipEnd = Date.now();
-      this.heardLast = { kind: 'fath', span, words: next, at: Date.now() };
-      this.fathEnd = span.to ? { s: span.s, a: span.to.ayah, w: span.to.word } : null;
+      // what he heard last, and where a fath took him: only a clip that sounded (one stopped while it downloaded, or
+      // that failed, is not his «أعد»'s to replay nor «أكمل»'s to go on from: RV 12-15 #2)
+      if (played) {
+        this.heardLast = { kind: 'fath', span, words: next, at: Date.now() };
+        this.fathEnd = span.to ? { s: span.s, a: span.to.ayah, w: span.to.word } : null;
+      }
       if (!this.stopped) this.reopen();
       return;
     }
