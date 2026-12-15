@@ -726,6 +726,11 @@ export class RecitationSession {
   private connectedAt = 0; // when the current connection's setup completed
   private lostAt = 0; // when a connection was last lost (reconnect)
   private everFollowed = false; // a word of his followed in the mushaf since the session started
+  // where words of his were last followed (place() then), and whether any were since the last open_mushaf: the place a
+  // session stopped at is the one he read, not a page opened on a misheard phrase or on a request (stopPlace; S3 point 4:
+  // «أين وقفت آخر مرة؟» → 40:26, 40:16, «النساء، الآية الأولى» when he had stopped at 40:35)
+  private readPlace: Place | null = null;
+  private readSinceOpen = false;
   private switching = false; // a handover is under way
   private answered = false; // the model finished a generation since the last cut
   // Whose answer is ending. turnNo: the activityEnd sent so far (each closes a turn), endAt: when the last one went;
@@ -1071,6 +1076,22 @@ export class RecitationSession {
     if (!at) return null;
     const run = this.lastRead?.s === at.ayah.s ? this.lastRead : null;
     return { riwaya: this.deps.mushaf.key, s: at.ayah.s, a: at.ayah.a, w: at.word, ...(run && { read: { from: run.from, to: run.to } }) };
+  }
+
+  /** Words of his were followed just now. */
+  private noteRead() {
+    this.everFollowed = true;
+    this.readSinceOpen = true;
+    if (this.deps.mushaf) this.readPlace = this.place() ?? this.readPlace; // (a test's session may have no mushaf)
+  }
+
+  /** The place to keep as where this session stopped (the next session's resume, «أين وقفتُ؟», last_read): where he
+   *  is if he read since the last place was opened; else where he last read in this session; undefined when he read
+   *  nothing (the place kept from before stays); null in an exam (nothing to go on from, as place()). */
+  stopPlace(): Place | null | undefined {
+    if (this.exam) return null;
+    if (this.readSinceOpen) return this.place() ?? this.readPlace ?? undefined;
+    return this.readPlace ?? undefined;
   }
 
   /** The last session stopped a few minutes ago: the tracker and the teacher start where it stopped. */
@@ -3371,6 +3392,7 @@ export class RecitationSession {
         const prev = this.runs.at(-1);
         if (prev && prev.s === this.lastRead.s && this.lastRead.from <= prev.to + 1 && this.lastRead.to >= prev.from - 1) this.runs[this.runs.length - 1] = { s: prev.s, from: Math.min(prev.from, this.lastRead.from), to: Math.max(prev.to, this.lastRead.to) };
         else this.runs.push(this.lastRead);
+        if (this.readSinceOpen && this.deps.mushaf) this.readPlace = this.place() ?? this.readPlace; // (its run now holds this stretch)
       }
     }
     this.you = '';
@@ -3422,7 +3444,7 @@ export class RecitationSession {
    *  (App fills its words in). `m`, `hits`: the tracker when the place was opened, before those words. */
   private firstWordsRead(m: ReturnType<PositionTracker['mark']>, hits: number) {
     const t = this.tracker;
-    this.everFollowed = true;
+    this.noteRead();
     this.lastRecitedAt = this.firstReadAt = Date.now();
     this.recitedLast = true;
     this.talkedLast = false;
@@ -3622,7 +3644,7 @@ export class RecitationSession {
         this.reveal(moved);
         this.heardWords += chunkWords;
         const got = chunkHits();
-        if (got > 0) this.everFollowed = true;
+        if (got > 0) this.noteRead();
         if (got > 0) [this.judgedFollowed, this.followedPos, this.talkAfter] = [this.judgedFollowed + got, this.tapePos, 0];
         else this.talkAfter += chunkWords;
         this.skipWords = got;
@@ -3952,7 +3974,7 @@ export class RecitationSession {
     this.ev.onHeard();
     this.cutsUnheard = 0;
     const got = this.tracker.matched - m0;
-    if (got > 0) this.everFollowed = true;
+    if (got > 0) this.noteRead();
     // not heardWords: a reply after a stretch written only in Latin stays «on nothing heard» as before (11-09 campaign:
     // the «أعد» muted so on al-Kouchi's «shuhada», «siratal» were false; counting them would have played them)
     this.cutWords += got;
@@ -5035,6 +5057,7 @@ export class RecitationSession {
             const back = this.behind(range[0]);
             const i = m.quran.indexOf(range[0]);
             this.tracker.setRange(back ? [...m.quran.slice(i - back, i), ...range] : range, false, m.diffs);
+            this.readSinceOpen = false; // (nothing read at the new place yet: stopPlace)
             if (back) this.tracker.startAt(range[0], 0);
             this.guess = null;
             const opened = { m: this.tracker.mark(), hits: this.tracker.hits.length };

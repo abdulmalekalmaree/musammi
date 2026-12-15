@@ -34,6 +34,12 @@ export interface HistoryOpts {
   riwayaShort?: (key: string) => string;
 }
 
+export interface SavedPlace {
+  riwaya?: string;
+  s: number;
+  a: number;
+  w: number; // the word to go on from (resumeAt): the words before it in that ayah are read
+}
 const MIN_RUN_WORDS = 3; // a run of fewer placed words is a stray match (a lone «الله»), not reading
 // pause marks (ۖ ۗ ۚ ۛ ۜ) and the ayah number glyph are not words to say
 const PAUSES = /[ۖ-ۜ]/g;
@@ -46,7 +52,8 @@ export function readRuns(lines: PastLine[]): [number, number][] {
   for (const l of lines) {
     if (l.who !== 'you') continue;
     for (const w of l.words ?? []) {
-      if (w.at == null || w.at % 1000 === 999) continue;
+      // (only the words followed: a word shown in doubt at a page opened on a misheard phrase is no reading, S3 point 4)
+      if (w.at == null || w.at % 1000 === 999 || !w.ok) continue;
       const id = Math.floor(w.at / 1000);
       if (cur && id >= cur.from - 1 && id <= cur.to + 2) {
         cur.from = Math.min(cur.from, id);
@@ -76,7 +83,7 @@ export function lastStop(lines: PastLine[]): { id: number; w: number } | undefin
     const ws = lines[i].words ?? [];
     for (let j = ws.length - 1; j >= 0; j--) {
       const at = ws[j].at;
-      if (at == null || at % 1000 === 999) continue;
+      if (at == null || at % 1000 === 999 || !ws[j].ok) continue;
       const id = Math.floor(at / 1000);
       if (id >= from && id <= to) return { id, w: at % 1000 };
     }
@@ -120,6 +127,17 @@ export function stopText(stop: { id: number; w: number }, o: HistoryOpts): strin
   return `وقف عند قوله تعالى: «${said}» (سورة ${o.name(x.s)}، الآية ${x.a}${w + 1 < ws.length ? '، في وسطها' : '، آخرها'})${next}`;
 }
 
+/** The app's own record of where the last session that read anything stopped (PLACE_KEY, session.stopPlace): its last
+ *  word read, as lastStop gives one. */
+export function savedStop(saved: SavedPlace | null | undefined, o: HistoryOpts): { id: number; w: number } | undefined {
+  if (!saved || (saved.riwaya ?? 'warsh') !== o.key) return undefined;
+  const x = o.quran.find((y) => y.s === saved.s && y.a === saved.a);
+  if (!x) return undefined;
+  if (saved.w > 0) return { id: x.id, w: saved.w - 1 };
+  const prev = byId(o.quran, x.id - 1);
+  return prev ? { id: prev.id, w: printed(prev).length - 1 } : { id: x.id, w: 0 };
+}
+
 const sameRiwaya = (p: PastSession, key: string) => (p.riwaya ?? 'warsh') === key;
 const runsOf = (p: PastSession) => p.read ?? readRuns(p.lines);
 /** The «أعِد» played in these lines. */
@@ -128,12 +146,16 @@ const clock = (t: number) => new Date(t).toLocaleTimeString('ar-MA-u-nu-latn', {
 
 /** Past sessions as plain text for the past_sessions tool (newest first): where he stopped in the ayah's words, what he
  *  read, and the teacher's remarks with what preceded them. */
-export function pastSessionsText(items: PastSession[], o: HistoryOpts): string {
-  return items
+export function pastSessionsText(items: PastSession[], o: HistoryOpts, saved?: SavedPlace | null): string {
+  // the app's record of where he stopped comes first: «أين وقفتُ آخر مرة؟» is answered from it (S3 point 4: the places
+  // a session OPENED, phantom pages included, were taken for where he stopped)
+  const stop = savedStop(saved, o);
+  const head = stop ? `آخر موضع وقف عنده (سجلّ التطبيق، آخر جلسة قرأ فيها): ${stopText(stop, o)}.\n\n` : '';
+  return head + items
     .slice(0, 8)
     .map((p) => {
       const date = new Date(p.at).toLocaleString('ar-MA-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' });
-      const where = (p.where ?? []).map((w) => `سورة ${o.name(w.s)} من الآية ${w.a}`).join('، ') || 'غير محدد';
+      const opened = (p.where ?? []).map((w) => `سورة ${o.name(w.s)} من الآية ${w.a}`).join('، ');
       const remarks: string[] = [];
       p.lines.forEach((l, i) => {
         if (l.who !== 'teacher') return;
@@ -142,13 +164,16 @@ export function pastSessionsText(items: PastSession[], o: HistoryOpts): string {
       });
       const riwaya = p.riwaya && o.riwayaShort ? ` (رواية ${o.riwayaShort(p.riwaya)})` : '';
       const facts: string[] = [];
+      let read = '';
       if (sameRiwaya(p, o.key)) {
-        const stop = lastStop(p.lines);
-        if (stop) facts.push(`- آخر موضع: ${stopText(stop, o)}.`);
-        const read = runsText(runsOf(p), o);
+        const last = lastStop(p.lines);
+        if (last) facts.push(`- آخر ما قرأ فيها: ${stopText(last, o)}.`);
+        read = runsText(runsOf(p), o);
         if (read) facts.push(`- ما قرأ: ${read}.`);
       }
-      return `## ${date}${riwaya} — ${where}\n${[...facts, ...(remarks.slice(-25).length ? remarks.slice(-25) : ['- لا ملاحظات'])].join('\n')}`;
+      // (the places opened are told only for a session that read nothing, and named as such)
+      if (!read && opened) facts.push(`- لم يُتابَع فيها شيء من تلاوته؛ مواضع فُتحت فقط (ليست موضع وقوفه): ${opened}.`);
+      return `## ${date}${riwaya}\n${[...facts, ...(remarks.slice(-25).length ? remarks.slice(-25) : ['- لا ملاحظات'])].join('\n')}`;
     })
     .join('\n\n');
 }
