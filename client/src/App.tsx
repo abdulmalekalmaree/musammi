@@ -18,6 +18,7 @@ import { Commands } from './mushaf/Commands';
 import { IdleAudio, menuTranslationAudio } from './mushaf/idleAudio';
 import { BUILD, reloadIfStale } from './update';
 import { AutoStart, markUpdateReload, pageLoad, takeUpdateReload } from './utils/autoStart';
+import { refreshEntryCopies } from './utils/entryCopies';
 import { firstAyahOn, loadLayout, pageIndex, pageWords, wordKey, type MushafLayout } from './mushaf/layout';
 import type { HafsMark, MushafMarks } from './mushaf/MushafView';
 import type { CompactAyah } from './services/quranData';
@@ -358,6 +359,13 @@ export const App: React.FC = () => {
     };
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+
+  // a Back onto the app loads the copy Chrome cached, unasked (12-07 01:00: the 11-21 build): 3 s after load, ask the
+  // server for the addresses a Back can land on, so an old copy is replaced (utils/entryCopies.ts)
+  useEffect(() => {
+    const t = setTimeout(() => void refreshEntryCopies(location.pathname, location.search), 3000);
+    return () => clearTimeout(t);
   }, []);
 
   // the mode on the screen: its title, address and manifest (what «Install app» installs); the mushaf's data, once
