@@ -6,6 +6,14 @@
 // client messages differ from the live run's, as a check).
 // The second ear (EAR=on|observe, for a run logged with one: its `ear` lines): each stretch's second reading comes back
 // as logged, the same number of ms after the cut; EAR=observe logs its verdicts (`earWould`) without dropping a «أعِد».
+// EAR=on hands the n-th logged reading to the replay's n-th cut: once the replay cuts once more or once less than the
+// live run did (a turn held closed by newer code, a stop, an extra dip), every later cut gets another stretch's reading
+// (X23 2026-12-06: 702 of 4540 matched cuts in the 260 W20 replays, 85 of 540 «أعِد» decisions with an ear).
+// EAR=pin (or observe-pin): each replay cut gets the reading of the logged cut it stands for, found by time: the latest
+// logged cut nearest to it, at most EAR_PIN_BACK s before or EAR_PIN_AHEAD s after (after the last one used); none →
+// no reading (the app's «audio it did not get»). Its words come at their logged time (never before this cut), and the
+// stretches they cover are counted in the replay's own cuts. `earPin` lines say which reading each cut got.
+// LINK=1: handovers and reconnects of the replay get a new (fake) connection; see `capture` below.
 // FORCE=t1,t2,… (audio seconds): at each, what the app would do with a «أعِد» said then (`force` lines): the guards whyMute
 // runs for a «أعد», in its order, then the second ear's opinion (waiting up to EAR_WAIT_MS for its words, as the app
 // does). Each one not dropped counts as played for the ones after it (same breath, the guards' window). Used to judge
@@ -62,6 +70,8 @@ const out = (o: Record<string, unknown>) => {
 const { RecitationSession } = await import('../../client/src/live/session');
 const { normalizeTranscript } = await import('../../client/src/utils/arabic');
 const { riwayaOf } = await import('../../client/src/live/riwayat');
+// NOISE='{"on":false}' (any of pauses.ts NOISE's fields): the segmenter's noise rules for this replay
+if (process.env.NOISE) Object.assign((await import('../../client/src/live/pauses')).NOISE, JSON.parse(process.env.NOISE));
 
 function loadRiwaya(k: string) {
   const dir = `${PUB}/riwayat/${k}/`;
@@ -187,9 +197,36 @@ if (process.env.EAR) {
       return new Promise((done) => setTimeout(() => done(h && h.text !== null ? { text: h.text, stretches: h.n ?? 1 } : null), h ? h.ms : 0));
     },
   };
+  if (/pin/.test(process.env.EAR)) {
+    // the live run's cuts (its `cut` lines; activityEnd in older logs), the i-th with the i-th `ear` line
+    let lc: number[] = log.filter((e) => e.k === 'ev' && /^cut /.test(e.w)).map((e) => e.t);
+    if (!lc.length) lc = log.filter((e) => e.k === 'activityEnd' && e.t >= 0).map((e) => e.t);
+    const at = new Map<number, number>(log.filter((e) => e.k === 'ear').map((e) => [e.i, e.t]));
+    const back = +(process.env.EAR_PIN_BACK ?? 4), ahead = +(process.env.EAR_PIN_AHEAD ?? 1);
+    const rc: number[] = [];
+    let used = 0; // logged cuts (1-based) up to this one are taken
+    deps.ear.cut = () => {
+      const t = T();
+      rc.push(t);
+      let i = 0;
+      for (let k = used + 1; k <= lc.length && lc[k - 1] <= t + ahead; k++)
+        if (lc[k - 1] >= t - back && (!i || Math.abs(lc[k - 1] - t) <= Math.abs(lc[i - 1] - t))) i = k;
+      const h = i ? heard.get(i) : undefined;
+      let stretches = 0;
+      if (h && h.text !== null) {
+        // the audio it heard began at the live cut before its first stretch: the replay's stretches since then
+        const from = i - (h.n ?? 1) >= 1 ? lc[i - (h.n ?? 1) - 1] : -Infinity;
+        stretches = Math.max(1, rc.filter((x) => x > from + 0.3).length);
+      }
+      out({ k: 'earPin', cut: rc.length, i, live: i ? lc[i - 1] : null, skipped: i ? i - used - 1 : 0, stretches, text: h?.text ?? null });
+      if (i) used = i;
+      const wait = h ? Math.max(0, ((at.get(i) ?? t + h.ms / 1000) - t) * 1000) : 0;
+      return new Promise((done) => setTimeout(() => done(h && h.text !== null ? { text: h.text, stretches } : null), wait));
+    };
+  }
 }
 const s: any = new RecitationSession(deps, ev);
-if (process.env.EAR === 'observe') {
+if (/observe/.test(process.env.EAR ?? '')) {
   const earMute = s.earMute.bind(s);
   s.earMute = () => {
     const why = earMute();
@@ -205,15 +242,35 @@ for (const w of ['aad', 'subhan']) s.loadWord(w);
 await flush();
 // what the app sends: compared with the live run's client lines (activityStart/End, notes, tool responses)
 const sent: string[] = [];
-s.ws = {
-  readyState: 1, bufferedAmount: 0, close() {},
-  send(x: string) {
-    const o = JSON.parse(x).realtimeInput ?? {};
-    if (o.activityStart) sent.push('activityStart');
-    else if (o.activityEnd) sent.push('activityEnd');
-    else if (o.text) sent.push('note');
-  },
+const capture = (x: string) => {
+  const o = JSON.parse(x).realtimeInput ?? {};
+  if (o.activityStart) sent.push('activityStart');
+  else if (o.activityEnd) sent.push('activityEnd');
+  else if (o.text) sent.push('note');
 };
+s.ws = { readyState: 1, bufferedAmount: 0, close() {}, send: capture };
+// LINK=1: a handover or reconnect of the replayed session gets a new connection (X23 2026-12-06). Without it the stub
+// above is no WebSocket constructor: every handover/reconnect fails and the session stays offline to the end, with no
+// cut after it (50 of the 260 W20 runs, 2476 s of their audio). Its setup completes when the live run's reconnect or
+// handover near then was done (its «… done in Xs» / «reconnected … in Xs»), else after LINK_MS (1000) ms.
+if (process.env.LINK) {
+  const ups = log.filter((e) => e.k === 'ev' && /^(handover done in|reconnected .*in) [\d.]+s/.test(e.w)).map((e) => e.t as number);
+  (globalThis as any).WebSocket = class {
+    static OPEN = 1;
+    readyState = 1; bufferedAmount = 0; binaryType = '';
+    onopen: any = null; onmessage: any = null; onerror: any = null; onclose: any = null;
+    constructor() {
+      const t = T();
+      const up = ups.find((u) => u >= t && u <= t + 3);
+      const ms = up !== undefined ? Math.max(100, (up - t) * 1000) : +(process.env.LINK_MS ?? 1000);
+      out({ k: 'link', up: +(t + ms / 1000).toFixed(2), live: up !== undefined });
+      setTimeout(() => this.onopen?.(), 50);
+      setTimeout(() => this.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) }), ms);
+    }
+    send(x: string) { capture(x); }
+    close() {}
+  };
+}
 if (deps.resume) s.resume();
 const pageOf = (id: number) => mushaf.quran.find((x: any) => x.id === id)?.p;
 if (st.kind === 'page') {

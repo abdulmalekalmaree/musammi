@@ -1,0 +1,7 @@
+# The app's HTML is never kept: a Back onto a copy cached before a deploy ran the old build (client/src/utils/entryCopies.ts)
+/
+  Cache-Control: no-store
+/index.html
+  Cache-Control: no-store
+/mushaf
+  Cache-Control: no-store

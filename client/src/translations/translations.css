@@ -309,6 +309,12 @@
   cursor: pointer;
   max-height: 6.4em;
   overflow: hidden;
+  /* four lines at most, and «…» where it is cut (a long ayah on a 360 px phone stopped mid-sentence with no sign that
+     a tap shows the rest) */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
 }
 .tr-line-off {
   color: var(--faint, #7d7f99);

@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { quranFlow, wordSpan } from './flow';
 import { RecitationSession, type MushafData, type OptionName, type Options, type Place, type SessionState, type ShownCard, type VoiceLink, type WordAt, type YouWord, type Verdict } from './live/session';
 import { RIWAYAT, riwayaOf, type RiwayaKey } from './live/riwayat';
 import { recordMic } from './live/recorder';
 import { LiveEar } from './live/ear';
-import { loadRiwaya, setRiwaya, type SurahMeta } from './services/quranData';
+import { loadRiwaya, loadedQuran, setRiwaya, type SurahMeta } from './services/quranData';
 import { generateTestExam, type TestQuestion } from './services/testGenerator';
 import { earTokenWithOwnKey, listenTokenWithOwnKey, loadGeminiKey, saveGeminiKey, tokenWithOwnKey } from './services/geminiKey';
 import { KeySheet } from './KeySheet';
@@ -12,10 +13,14 @@ import type { Mode } from './live/prompt';
 import { isRedo, rewritten, withoutMistake } from './utils/writing';
 import { deviceLine, envLine, unsupported, worthSaving } from './utils/device';
 import { SessionSender } from './utils/saving';
-import { MushafScreen, type PageControls } from './mushaf/MushafScreen';
+import { pastSessionsText, readRuns, redoCount, todayText, type HistoryOpts } from './utils/history';
+import { MushafScreen, type PageControls, type PageSet } from './mushaf/MushafScreen';
+import { REPEAT_KEY, TONE_KEY, ZOOM_KEY } from './mushaf/prefs';
 import { Commands } from './mushaf/Commands';
 import { IdleAudio, menuTranslationAudio } from './mushaf/idleAudio';
 import { BUILD, reloadIfStale } from './update';
+import { AutoStart, markUpdateReload, pageLoad, takeUpdateReload } from './utils/autoStart';
+import { cachedLoad, refreshEntryCopies } from './utils/entryCopies';
 import { firstAyahOn, loadLayout, pageIndex, pageWords, wordKey, type MushafLayout } from './mushaf/layout';
 import type { HafsMark, MushafMarks } from './mushaf/MushafView';
 import type { CompactAyah } from './services/quranData';
@@ -25,7 +30,7 @@ import { TranslationLine, TranslationRoot, closeTranslation, followForTranslatio
 // gone: taken off the screen, still saved
 type Line = { id: number; who: 'you' | 'teacher'; text: string; live?: boolean; m?: string; words?: YouWord[]; gone?: boolean };
 // at: when the session started (its id: every save of it goes under it); end: when this copy of it was taken
-type Past = { at: number; end?: number; riwaya?: RiwayaKey; where?: { s: number; a: number }[]; lines: { who: 'you' | 'teacher'; text: string; m?: string; words?: YouWord[] }[]; events?: string[] };
+type Past = { at: number; end?: number; riwaya?: RiwayaKey; where?: { s: number; a: number }[]; lines: { who: 'you' | 'teacher'; text: string; m?: string; words?: YouWord[] }[]; events?: string[]; read?: [number, number][]; redos?: number };
 
 const ACCESS_KEY = 'hifz_warsh_access_key';
 const HISTORY_KEY = 'hifz_warsh_history';
@@ -34,6 +39,8 @@ const RIWAYA_KEY = 'hifz_warsh_riwaya';
 const PLACE_KEY = 'hifz_warsh_last_place'; // where the last session stopped
 const RESUME_MS = 15 * 60 * 1000; // a session started this soon after goes on from there
 const SHOWN_LINES = 60; // on screen; the whole session is kept and saved
+const EMPTY_SET: Set<string> = new Set(); // (the page's dim words, none in the Quran-only writing)
+const QURAN_ONLY_KEY = 'hifz_warsh_quran_only'; // 'off': the conversation's lines (talk and the teacher's) are written too
 const MISTAKE_MS = 8000; // a mistake stays this long after «أعد», so that he sees what he said (user, 2026-10-30)
 const KEPT_LINES = 120; // per session in this phone's history (localStorage is ~5 MB)
 const SAVE_EVERY = 60_000; // a running session is saved this often (when something changed), so a killed app loses little
@@ -79,6 +86,7 @@ const store = {
 // or the mushaf button, and back; the address follows, so a reload or an installed app keeps the mode.
 const PATH_MUSHAF = /^\/mushaf(\/|$)/.test(location.pathname);
 const TITLE = document.title;
+const PAGE_LOAD = pageLoad(takeUpdateReload()); // how this page was loaded, for the env line (+update: update.ts's reload)
 const MUSHAF_TITLE = 'المُسَمِّع · وضع المصحف';
 
 // Guests the owner lets try the app on his Gemini key: their key starts «g-» (worker GUEST_KEYS). Their audio is not kept.
@@ -119,23 +127,10 @@ function shownLines(lines: Line[]): (Line & { parts?: Line[] })[] {
 }
 
 /** A word of his line: in doubt (dim), or with the letters read the Hafs way marked in place (user 2026-11-09). */
-function wordSpan(w: YouWord, key: string) {
-  if (!w.d?.length) return <span key={key} className={w.ok ? 'bright' : 'dim'}>{w.t} </span>;
-  const parts: React.ReactNode[] = [];
-  let k = 0;
-  for (const [a, b] of w.d) {
-    if (a > k) parts.push(w.t.slice(k, a));
-    parts.push(<span key={a} className="riwaya-diff">{w.t.slice(a, b)}</span>);
-    k = b;
-  }
-  if (k < w.t.length) parts.push(w.t.slice(k));
-  return <span key={key} className="bright">{parts} </span>;
-}
-
 /** The conversation as written: the main screen's captions, and the mushaf screen's «المحادثة» sheet. */
 function captionRows(lines: Line[]) {
   return shownLines(lines).slice(-SHOWN_LINES).map((l) => (
-    <p key={l.id} className={`line ${l.who} ${l.live ? 'live' : ''} ${!l.parts && l.m ? 'mushaf' : ''} ${l.who === 'teacher' && isRedo(l.text) ? 'redo' : ''}`}>
+    <p key={l.id} className={`line ${l.who} ${l.live ? 'live' : ''} ${!l.parts && l.m ? 'mtext' : ''} ${l.who === 'teacher' && isRedo(l.text) ? 'redo' : ''}`}>
       {l.parts
         ? l.parts.map((p) =>
             p.words
@@ -145,6 +140,17 @@ function captionRows(lines: Line[]) {
         : (l.m ?? l.text)}
     </p>
   ));
+}
+
+/** A toggle's label, as wide as its longer one: both are laid in the same cell, the other one unseen, so that a tap does
+ *  not change the button's width and move the bar's other buttons («القرآن وحده» ↔ «الحوار» shrank «إنهاء» by 38 px). */
+function twoWay(on: boolean, whenOn: string, whenOff: string) {
+  return (
+    <span className="two-way">
+      <span aria-hidden={!on}>{whenOn}</span>
+      <span aria-hidden={on}>{whenOff}</span>
+    </span>
+  );
 }
 
 function loadOptions(): Options {
@@ -169,25 +175,6 @@ function useMushafFont(key: RiwayaKey) {
   document.documentElement.style.setProperty('--ink', riwayaOf(key).color);
 }
 
-/** Past sessions as plain text for the past_sessions tool (newest first, the teacher's remarks with what preceded them). */
-function pastSessionsText(items: Past[]): string {
-  return items
-    .slice(0, 8)
-    .map((p) => {
-      const date = new Date(p.at).toLocaleString('ar-MA-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' });
-      const where = (p.where ?? []).map((w) => `سورة ${nameOf(w.s)} من الآية ${w.a}`).join('، ') || 'غير محدد';
-      const remarks: string[] = [];
-      p.lines.forEach((l, i) => {
-        if (l.who !== 'teacher') return;
-        const before = p.lines[i - 1]?.who === 'you' ? `بعد «${p.lines[i - 1].text.slice(-80)}»: ` : '';
-        remarks.push(`- ${before}${l.text.slice(0, 160)}`);
-      });
-      const riwaya = p.riwaya ? ` (رواية ${riwayaOf(p.riwaya).short})` : '';
-      return `## ${date}${riwaya} — ${where}\n${remarks.slice(-25).join('\n') || '- لا ملاحظات'}`;
-    })
-    .join('\n\n');
-}
-
 /** A request body gzipped (the Worker sees the gzip header bytes and inflates it); as is where the browser can't. */
 async function gzipped(json: string): Promise<{ body: Blob; type: string }> {
   const plain = { body: new Blob([json]), type: 'application/json' };
@@ -201,6 +188,9 @@ async function gzipped(json: string): Promise<{ body: Blob; type: string }> {
 }
 
 const sender = new SessionSender({ fetch: (url, init) => fetch(url, init), store, gzip: gzipped });
+
+/** What utils/history.ts needs to tell past sessions: the riwaya now (ayah ids are its own), its text, the surah names. */
+const historyOpts = (m: MushafData): HistoryOpts => ({ key: m.key, quran: m.quran, name: (s) => m.surahs.find((x) => x.no === s)?.name_ar ?? nameOf(s), riwayaShort: (k) => riwayaOf(k as RiwayaKey).short });
 
 function loadHistory(): Past[] {
   try {
@@ -228,6 +218,7 @@ export const App: React.FC = () => {
   const [history, setHistory] = useState<Past[]>(loadHistory);
   const [showHistory, setShowHistory] = useState(false);
   const [hideText, setHideText] = useState(false); // the writing hidden, this session only (user 2026-11-06)
+  const [quranOnly, setQuranOnly] = useState(() => store.get(QURAN_ONLY_KEY) !== 'off'); // (owner 2026-11-28: the default)
   const [textSize, setTextSize] = useState(() => (TEXT_SIZES.includes(Number(store.get(TEXT_SIZE_KEY))) ? Number(store.get(TEXT_SIZE_KEY)) : 1));
   const [riwaya, setRiwayaState] = useState<RiwayaKey>(() => (PATH_MUSHAF ? 'warsh' : riwayaOf(store.get(RIWAYA_KEY)).key));
   const [showRiwayat, setShowRiwayat] = useState(false);
@@ -259,6 +250,7 @@ export const App: React.FC = () => {
   const [startFrom, setStartFrom] = useState<{ ayah: CompactAyah; page: number } | null>(null);
   const idle = useRef<IdleAudio | null>(null); // what the page plays with no session: a recitation, a recorded translation
   const [notice, setNotice] = useState<{ id: number; text: string } | null>(null); // a word for the page's toast
+  const [pageSet, setPageSet] = useState<PageSet | null>(null); // a page setting changed by voice (set_option tone/zoom/repeat)
   const [showSay, setShowSay] = useState(false); // «ماذا أستطيع أن أقول؟» on the conversation screen
   const freshTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [playWord, setPlayWord] = useState<string | null>(null);
@@ -283,6 +275,18 @@ export const App: React.FC = () => {
   const errors = useRef(0); // page errors kept with the running session (20 at most)
   const refused = useRef(false); // the server refused a save: said once
   const savedSig = useRef(''); // what the last save held, so an unchanged session is not sent again
+  const latest = useRef({ start: (_auto?: boolean) => {}, stop: () => {} }); // this render's start/stop, for listeners made once
+  // the installed app's start without a tap, and its end when the page is put away before a word (utils/autoStart.ts)
+  const autoRun = useRef<AutoStart | null>(null) as { current: AutoStart };
+  autoRun.current ??= new AutoStart({
+    start: () => latest.current.start(true),
+    stop: (event) => {
+      events.current.push(`${Math.round((Date.now() - startedAt.current) / 1000)}s ${event}`);
+      latest.current.stop();
+    },
+    session: () => session.current,
+    hidden: () => document.visibilityState === 'hidden',
+  });
   const autosave = useRef(() => {});
   autosave.current = () => {
     if (startedAt.current) save(running(), linesNow.current);
@@ -332,15 +336,37 @@ export const App: React.FC = () => {
   // a page left open across a deploy runs old code (update.ts): shown again with no session, it reloads onto a newer
   // build (checked once a minute at most; it was only after 5 min away, and a page he came back to sooner, or never
   // left, kept its old code against the server's new prompt: the two 11-09 sessions before 22:52)
+  // (and at once on a load Chrome may have served from its cache, Back/Forward or a discarded app restored, and on a
+  // page restored from the back-forward cache: 12-07 01:00, Back from «دليل البدء» ran the 11-21 build for 7 sessions;
+  // utils/entryCopies.ts. A session already started by then is never cut: the check reloads only when idle)
   useEffect(() => {
     let checkedAt = Date.now();
+    // (not while a start is still connecting: session.current is set only once the session is built)
+    const check = () => void reloadIfStale(() => !session.current && !startedAt.current, () => markUpdateReload());
     const onVis = () => {
       if (document.hidden || session.current || Date.now() - checkedAt < 60_000) return;
       checkedAt = Date.now();
-      reloadIfStale(() => !session.current);
+      check();
     };
+    const onShow = (e: PageTransitionEvent) => {
+      if (!e.persisted) return;
+      checkedAt = Date.now();
+      check();
+    };
+    if (cachedLoad(PAGE_LOAD)) check();
     document.addEventListener('visibilitychange', onVis);
-    return () => document.removeEventListener('visibilitychange', onVis);
+    window.addEventListener('pageshow', onShow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pageshow', onShow);
+    };
+  }, []);
+
+  // a Back onto the app loads the copy Chrome cached, unasked (12-07 01:00: the 11-21 build): 3 s after load, ask the
+  // server for the addresses a Back can land on, so an old copy is replaced (utils/entryCopies.ts)
+  useEffect(() => {
+    const t = setTimeout(() => void refreshEntryCopies(location.pathname, location.search), 3000);
+    return () => clearTimeout(t);
   }, []);
 
   // the mode on the screen: its title, address and manifest (what «Install app» installs); the mushaf's data, once
@@ -402,9 +428,22 @@ export const App: React.FC = () => {
 
   // Opened as the installed app («Hey Google, open حفظ ورش») or with ?start: start listening without a tap.
   // Chrome allows audio without a gesture for home-screen apps; elsewhere start() asks for the tap.
+  // Only on a page he can see; put away before a word, it ends and starts again when shown (utils/autoStart.ts).
   useEffect(() => {
+    const auto = autoRun.current;
+    const onVis = () => auto.visibility();
+    const onTouch = () => auto.touched();
+    document.addEventListener('visibilitychange', onVis);
+    document.addEventListener('pointerdown', onTouch, true);
+    document.addEventListener('keydown', onTouch, true);
     const standalone = matchMedia('(display-mode: standalone)').matches;
-    if ((accessKey || geminiKey) && (standalone || new URLSearchParams(location.search).has('start'))) start(true);
+    if ((accessKey || geminiKey) && (standalone || new URLSearchParams(location.search).has('start'))) auto.launched();
+    return () => {
+      auto.dispose();
+      document.removeEventListener('visibilitychange', onVis);
+      document.removeEventListener('pointerdown', onTouch, true);
+      document.removeEventListener('keydown', onTouch, true);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -547,7 +586,9 @@ export const App: React.FC = () => {
         return [...rest, { ...last, text, live: !done, m, words: ws }];
       }
       // the stretch's final text arrives after the teacher's reply already closed its line
-      if (done && prev.slice(-3).some((l) => l.who === 'you' && (l.text === text || l.text.endsWith(' ' + text)))) return prev;
+      // (…or its place was opened after it was written, and it is read there now: the line takes its words, session.firstWordsRead)
+      if (done && prev.slice(-3).some((l) => l.who === 'you' && (l.text === text || l.text.endsWith(' ' + text))))
+        return ws ? prev.map((l, i) => (i >= prev.length - 3 && l.who === 'you' && l.text === text && !l.words ? { ...l, m, words: ws } : l)) : prev;
       return [...(done ? rewritten(prev, ws) : prev), { id: ++lineId.current, who: 'you' as const, text, live: !done, m, words: ws }];
     });
   }
@@ -587,7 +628,11 @@ export const App: React.FC = () => {
   /** The orb's colour: right and doubt hold until the next stretch, the «أعد» flashes and clears. */
   function onVerdict(v: Verdict) {
     clearTimeout(verdictTimer.current);
-    setVerdict(v);
+    // «doubt» is no verdict on his reading: a word the transcript lost or the tracker did not follow (32% of his lines
+    // with mushaf words since 11-20, 187 of 591, a «أعد» after 14 of them; a mistake is the teacher's «أعد», which is 'redo'). Shown as
+    // «كلمة لم أتابعها في المصحف» and a cooled ring, it told him of a mistake while he recited right (12-05 02:43, his
+    // screen recording; W6 §6). The owner wants no mistake shown: it now shows as a right stretch, on both screens.
+    setVerdict(v === 'doubt' ? 'right' : v);
     if (v === 'redo') verdictTimer.current = setTimeout(() => setVerdict(''), 1500);
   }
 
@@ -747,6 +792,7 @@ export const App: React.FC = () => {
       });
     },
     notice,
+    pageSet,
   };
 
   /** The screen: the mushaf page or the conversation (set_option screen, or the buttons). The session is told: its
@@ -767,6 +813,7 @@ export const App: React.FC = () => {
       if (!auto) setShowKey(true);
       return;
     }
+    autoRun.current.started(auto);
     setNote('');
     setLines([]);
     setHideText(false);
@@ -794,7 +841,7 @@ export const App: React.FC = () => {
       if (log.length > 20000) log.splice(0, 1000);
     };
     if (BUILD) onEvent(`build ${BUILD}`);
-    onEvent(`env ${envLine(accessKey, geminiKey, isGuest(accessKey))}`);
+    onEvent(`env ${envLine(accessKey, geminiKey, isGuest(accessKey), { load: PAGE_LOAD, age: performance.now() })}`);
     if (device.current) onEvent(`device ${device.current}`);
     try {
       const lacks = unsupported();
@@ -808,6 +855,20 @@ export const App: React.FC = () => {
       const resume = chosen ? undefined : !mushafMode || (backId && pageOf?.get(wordKey(backId, 0)) === page) ? back : undefined;
       // a setting changed by voice: the screen follows, and a saved one is kept for the next sessions
       const setOption = (name: OptionName, value: string, save: boolean) => {
+        // the page's own settings (by voice since V1 #7): kept on this phone as the settings sheet keeps them; the page,
+        // when it is on the screen, takes them at once (MushafScreen pageSet)
+        if (name === 'tone' || name === 'zoom' || name === 'repeat') {
+          if (name === 'tone') store.set(TONE_KEY, value === 'night' ? null : value);
+          else if (name === 'zoom') store.set(ZOOM_KEY, value === 'on' ? '1' : null);
+          else store.set(REPEAT_KEY, Number(value) > 1 ? value : null);
+          setPageSet({ name, value, id: Date.now() });
+          return;
+        }
+        if (name === 'ear') {
+          store.set(EAR_KEY, value === 'on' ? null : 'off'); // read when a session starts
+          setEarOn(value === 'on');
+          return;
+        }
         if (name === 'text') (modeRef.current === 'mushaf' ? setHidden : setHideText)(value === 'hidden');
         if (name === 'screen') switchScreen(value === 'mushaf', 'voice');
         else if (name !== 'text') setOpts((o) => ({ ...o, [name]: value })); // the settings sheet shows what holds now
@@ -815,7 +876,7 @@ export const App: React.FC = () => {
       };
       const ear = store.get(EAR_KEY) === 'off' ? undefined : new LiveEar(getEarToken, onEvent);
       s = new RecitationSession(
-        { getToken, getListenToken, mushaf, switchRiwaya, fromHafs, pastSessions: () => pastSessionsText(loadHistory().filter((p) => p.at !== startedAt.current)), tafsir, library, nextExamQuestion, resume, record, mode: modeRef.current, options: loadOptions(), setOption, ear },
+        { getToken, getListenToken, mushaf, switchRiwaya, fromHafs, pastSessions: () => pastSessionsText(loadHistory().filter((p) => p.at !== startedAt.current), historyOpts(mushaf), lastPlace(Infinity)), today: () => todayText(loadHistory().filter((p) => p.at !== startedAt.current), historyOpts(mushaf), Date.now()), tafsir, library, nextExamQuestion, resume, saved: lastPlace(Infinity), record, mode: modeRef.current, options: loadOptions(), setOption, ear },
         {
           onState: (st, detail) => {
             if (session.current !== s) return; // replaced by a newer start(), or already stopped
@@ -880,17 +941,18 @@ export const App: React.FC = () => {
     }
   }
 
-  function lastPlace(): (Place & { ago: number }) | undefined {
+  function lastPlace(maxMs = RESUME_MS): (Place & { ago: number }) | undefined {
     try {
       const p = JSON.parse(store.get(PLACE_KEY) || 'null') as (Place & { at: number }) | null;
       const ago = p ? Date.now() - p.at : Infinity;
-      return p && ago >= 0 && ago < RESUME_MS ? { ...p, ago: Math.round(ago / 60000) } : undefined;
+      return p && ago >= 0 && ago < maxMs ? { ...p, ago: Math.round(ago / 60000) } : undefined;
     } catch {
       return undefined;
     }
   }
 
-  type Run = { at: number; riwaya: RiwayaKey; where: { s: number; a: number }[]; events: string[] };
+  // end: when the session really ended, if not at the save (a session that ended itself on a page put away: endedAt)
+  type Run = { at: number; riwaya: RiwayaKey; where: { s: number; a: number }[]; events: string[]; end?: number };
   const running = (): Run => ({ at: startedAt.current, riwaya: riwayaRef.current, where: where.current, events: events.current });
 
   /** Saves the session so far under its start time: each save replaces the one before, on this phone and the server. */
@@ -900,10 +962,11 @@ export const App: React.FC = () => {
     const sig = `${run.at}|${kept.length}|${kept.length ? kept[kept.length - 1].text.length : 0}|${run.events.length}|${run.where.length}|${run.riwaya}`;
     if (sig === savedSig.current && !final) return; // the last save is sent anyway: one before it may yet fail
     savedSig.current = sig;
-    const session: Past = { at: run.at, end: Date.now(), riwaya: run.riwaya, where: run.where, lines: kept, events: run.events };
+    const session: Past = { at: run.at, end: run.end ?? Date.now(), riwaya: run.riwaya, where: run.where, lines: kept, events: run.events };
     if (kept.length) {
       // the phone keeps a short copy (no events) for past_sessions and the list; a session with no line is not in it
-      const next = [{ ...session, lines: kept.slice(-KEPT_LINES), events: undefined }, ...loadHistory().filter((p) => p.at !== run.at)].slice(0, 30);
+      // (with the runs of ayat read, from all its lines: «ماذا قرأتُ اليوم؟» after a long session, utils/history.ts)
+      const next = [{ ...session, lines: kept.slice(-KEPT_LINES), events: undefined, read: readRuns(kept), redos: redoCount(kept) }, ...loadHistory().filter((p) => p.at !== run.at)].slice(0, 30);
       store.set(HISTORY_KEY, JSON.stringify(next));
       setHistory(next);
     }
@@ -935,11 +998,13 @@ export const App: React.FC = () => {
 
   function stop() {
     if (startedAt.current) {
-      const run = running(); // taken now: a new start() replaces these
+      const run = { ...running(), end: session.current?.endedAt() }; // taken now: a new start() replaces these
       setLines((prev) => (save(run, prev, true), prev));
     }
-    const place = session.current?.place();
-    if (session.current) store.set(PLACE_KEY, place ? JSON.stringify({ ...place, at: Date.now() }) : null); // an exam, or no place: nothing to go on from
+    // where he READ last (stopPlace): a session that only opened a page (a misheard phrase, a request) keeps the place
+    // kept before it; an exam leaves nothing to go on from (S3 point 4: 12-10 23:02, 12-13 13:44)
+    const place = session.current?.stopPlace();
+    if (session.current && place !== undefined) store.set(PLACE_KEY, place ? JSON.stringify({ ...place, at: Date.now() }) : null);
     session.current?.stop();
     session.current = null;
     startedAt.current = 0;
@@ -952,13 +1017,16 @@ export const App: React.FC = () => {
     setPlayWord(null);
     setLines((prev) => prev.map((l) => ({ ...l, live: false })));
   }
+  latest.current = { start: (auto?: boolean) => void start(auto), stop };
 
   const r = riwayaOf(riwaya);
+  // «صوتك يصلني» alone only once his place is known (a place opened, found or resumed: `position`): until then the app
+  // hears him and follows nothing yet, and the line says so (12-05 03:54: «appears ready when not really ready»)
   const status =
     state === 'connecting' ? 'جارٍ الاتصال…'
     : state === 'reconnecting' ? 'لحظة، أستأنف الجلسة…'
     : state === 'lost' ? LOST_STATUS
-    : state === 'listening' ? (mushaf ? `يُتلى: ${mushaf} — المس للإيقاف` : link === 'stalled' ? 'الشبكة بطيئة، صوتك لم يصل بعد' : speaking ? 'الشيخ يتكلّم' : praying ? 'معك في صلاتك' : link === 'unheard' ? 'لا تصلني كلماتك: قرّب الهاتف أو ارفع صوتك' : verdict === 'doubt' ? 'كلمة لم أتابعها في المصحف' : link === 'sending' ? 'صوتك يصلني' : 'أستمع إليك')
+    : state === 'listening' ? (mushaf ? `يُتلى: ${mushaf} — المس للإيقاف` : link === 'stalled' ? 'الشبكة بطيئة، صوتك لم يصل بعد' : speaking ? 'الشيخ يتكلّم' : praying ? 'معك في صلاتك' : link === 'unheard' ? 'لا تصلني كلماتك: قرّب الهاتف أو ارفع صوتك' : link === 'sending' ? (mushafMode || position ? 'صوتك يصلني' : 'صوتك يصلني · لم أحدّد موضعك بعد') : 'أستمع إليك')
     : 'اضغط وتكلّم';
 
   // while the connection is lost the screen says so in full (the status line is one short line, cut on the mushaf screen)
@@ -966,7 +1034,7 @@ export const App: React.FC = () => {
   const busy = state === 'connecting' || state === 'reconnecting' || state === 'lost';
 
   if (mushafMode) {
-    const marks: MushafMarks = { on: written, fresh, missed, miss, expect, play: playWord, hafs: hafsWords, doubt: doubtWords };
+    const marks: MushafMarks = { on: written, fresh, missed, miss, expect, play: playWord, hafs: hafsWords, doubt: quranOnly ? EMPTY_SET : doubtWords };
     return (
       <>
       <TranslationRoot riwaya="warsh" praying={praying && active} noLine />
@@ -1081,7 +1149,7 @@ export const App: React.FC = () => {
           <p className="faint hidden-note">الكتابة مخفية في هذه الجلسة</p>
         ) : lines.length > 0 ? (
           <div className="captions" ref={captions} aria-live="polite">
-            {captionRows(lines)}
+            {quranOnly ? quranFlow(lines, loadedQuran(riwaya)) : captionRows(lines)}
           </div>
         ) : (
           !active && (
@@ -1117,7 +1185,9 @@ export const App: React.FC = () => {
           <button className="small" onClick={() => setTextSize((x) => TEXT_SIZES[Math.max(0, TEXT_SIZES.indexOf(x) - 1)])} aria-label="تصغير الخط" disabled={textSize === TEXT_SIZES[0]}>
             أ−
           </button>
-          <button className="small" onClick={() => setHideText((h) => !h)}>{hideText ? 'إظهار الكتابة' : 'إخفاء الكتابة'}</button>
+          <button className="small" onClick={() => setHideText((h) => !h)}>{twoWay(hideText, 'إظهار الكتابة', 'إخفاء الكتابة')}</button>
+          {/* always there (disabled while the writing is hidden): the bar keeps its places (12-05 03:31 recording) */}
+          <button className="small" disabled={hideText} onClick={() => setQuranOnly((q) => (store.set(QURAN_ONLY_KEY, q ? 'off' : 'on'), !q))}>{twoWay(quranOnly, 'الحوار', 'القرآن وحده')}</button>
           <button className="small" onClick={() => setTextSize((x) => TEXT_SIZES[Math.min(TEXT_SIZES.length - 1, TEXT_SIZES.indexOf(x) + 1)])} aria-label="تكبير الخط" disabled={textSize === TEXT_SIZES[TEXT_SIZES.length - 1]}>
             أ+
           </button>
@@ -1231,7 +1301,7 @@ const History: React.FC<{ items: Past[]; onClose: () => void }> = ({ items, onCl
             {p.riwaya && <span className="past-riwaya" style={{ color: riwayaOf(p.riwaya).color }}> · {riwayaOf(p.riwaya).short}</span>}
           </summary>
           {p.lines.map((l, i) => (
-            <p key={i} className={`line ${l.who} ${l.m ? 'mushaf' : ''}`}>{l.m ?? l.text}</p>
+            <p key={i} className={`line ${l.who} ${l.m ? 'mtext' : ''}`}>{l.m ?? l.text}</p>
           ))}
         </details>
       ))}

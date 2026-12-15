@@ -62,9 +62,16 @@ export interface FirstHearing {
   twin?: string;
   /** The first word it wrote of that audio ('' or unset: none). */
   head?: string;
+  /** The words of the mushaf it wrote as the mushaf has them (index into the range's words). Unset: none. */
+  own?: number[];
+  /** The words it followed at a word of the mushaf that hold a letter more than that word has, each as written. */
+  near?: { k: number; said: string }[];
 }
 
 const COVER = 0.7; // the second transcript must hold this share of the words the first one wrote
+// What is said before a surah and is no word of it: the transcript writes it with the stretch, and each of its words
+// counted as a word said in the first word's place.
+const BEFORE = ['اعوذ بالله من الشيطان الرجيم', 'بسم الله الرحمن الرحيم'].map((x) => x.split(' '));
 
 /**
  * Does `heard`, a second transcript of the audio a «أعِد» is about, read the mushaf right? From word `at` of the range
@@ -84,24 +91,58 @@ const COVER = 0.7; // the second transcript must hold this share of the words th
  *   times of 31, and it took the «أعِد» back 19 times; said after «قالوا نعبد أصناما» instead, both wrote «ماذا» every
  *   time. With the rule, 6 runs: the «أعِد» played in all 4 where the first hearing had «ماذا»).
  */
-export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard: string, first: FirstHearing, how: { strict?: boolean; dip?: boolean } = {}): Opinion {
+export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard: string, first: FirstHearing, how: { strict?: boolean; dip?: boolean; pairs?: Set<string>; headHeard?: number[] } = {}): Opinion {
   // the opening letters spelled apart are one word (the tracker joins them, but only if they reach it: «ط س م» for 26:1,
   // his 22:49 audio replayed, was dropped letter by letter here and «طسم» counted as not read)
-  const said = joinLetters(normalizeTranscript(heard)).split(' ').filter((w) => w.length >= 2);
+  const plain = normalizeTranscript(heard).split(' ').filter(Boolean);
+  let said = joinLetters(plain.join(' ')).split(' ').filter((w) => w.length >= 2);
   const no = (why: string): Opinion => ({ right: false, why, words: said.length });
   if (said.length < 2) return no('too short');
   if (said.length < Math.ceil(first.words * COVER)) return no(`short of the first hearing (${said.length} of ${first.words} words)`);
-  const read = (words: string[]) => {
+  const read = (words: string[], from = at) => {
     const t = new PositionTracker();
     t.setRange(ayat, false, diffs);
     t.strict = !!how.strict; // (in salat it vouches for no word the transcript did not write as the mushaf has it)
+    // each hearing is taken on the words it wrote as the mushaf has them: a word this one wrote as one that only looks
+    // like the mushaf's, where the first hearing wrote the mushaf's own, is not held against him (2026-11-26 23:30,
+    // 905 s, 29:33 read right: the live transcript «…وضاق بهم ذرعا … إن منجوك», the ear «…وضاقت بهم ذرعا … انا منجوك»,
+    // «not read: «وَضَاقَ»», and «أعِد» on «إن منجوك»; J3 #16). Not in salat.
+    // Not a word this one wrote that makes, with its neighbour, a pair standing elsewhere in the mushaf (`how.pairs`),
+    // nor one that is the mushaf's word with a ta, waw, alif or ya more or less at one end («كانت» for «كان»: his own
+    // slip of gender, number or person, which the live transcript fills in with the mushaf's word; R3 §3. The session's
+    // own «وضاقت» for «وضاق» is of that shape and is held against him again).
+    if (!how.strict) {
+      t.held = new Set(first.own ?? []);
+      t.heldPairs = how.pairs ?? null;
+    }
     t.dip = !!how.dip; // (its reading ends at the stretch's own cut: a last word cut short is read only if that was a dip)
     t.matched = 6; // his place is known: a stretch that reads further on is a skip, not a start
-    t.startAtWord(at);
+    t.startAtWord(from);
     const m = t.mark();
     t.feed(words.join(' ') + ' ');
     return { t, m, r: t.since(m) };
   };
+  // The istiʿadha and the basmala said before the surah are no words of it (they fit nowhere, and counted as four words
+  // said in the first word's place); and the opening letters said alone after them, spelled letter by letter by this
+  // transcript and the mushaf's own at his place, are a whole stop read right: one word, where three are asked of any
+  // other stretch (2026-11-24 20:00, 95 s, 28:1: the ear's «بسم الله الرحمن الرحيم ط س م» was «no run of right words at
+  // the end», and «أعِد» played on the live transcript's «طه»; J2 #1). Never where the mushaf's own words at his place
+  // are the basmala's (al-Fatiha 1:1 in Hafs).
+  let lead = 0;
+  for (const b of BEFORE) if (b.every((w, i) => said[lead + i] === w) && said.length > lead + b.length) lead += b.length;
+  if (lead && !how.strict) {
+    const t = read([]).t;
+    if (t.plainAt(at) !== said[0]) {
+      const rest = said.slice(lead);
+      const spelled = plain.length >= 2 && plain.slice(-2).every((w) => w.length === 1); // its last word is letters said one by one
+      if (rest.length === 1 && spelled) {
+        const y = read(rest);
+        const ok = y.r.brk < 0 && !y.r.broke && y.r.pass === 1 && y.t.heardSince(y.m).own.length === 1;
+        return ok ? { right: true, why: 'followed', words: said.length } : no(`not read: «${y.t.printed(at, at + 1)}»`);
+      }
+      if (rest.length >= 2) said = rest;
+    }
+  }
   let x = read(said);
   // The window opens inside a word: what is left of it comes back as a word of its own, which fits nowhere and counted as
   // a word said in the due word's place (2026-11-19 21:08, 410 s: «…مما | يعملون | فنجيناه وأهله» read right, the ear
@@ -118,6 +159,21 @@ export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard:
       if (y.r.brk < 0) x = y;
     }
   }
+  // Its words begin a word or two after his place, and the first hearing wrote those words as the mushaf has them: they
+  // were said, and this reading is taken from the word after them (2026-11-27 20:48, 143 s, 31:15 read right: the live
+  // transcript «من خردل | فأتكم», the ear «خردل فتكن في», «not read: «مِّنْ»», and «أعِد» played; J4 #4).
+  // Only with a witness that its audio began late: its own reading of an earlier stretch holds those words
+  // (`how.headHeard`, session.ts). The live transcript alone fills a short word in from the text: 31:16 «من» left out at
+  // the head of a stretch, written «من خردل» by it, was vouched for (R3 §3).
+  if (x.r.brk >= 0 && !how.strict) {
+    const own = new Set(first.own ?? []), late = new Set(how.headHeard ?? []);
+    for (let k = at; k < at + 2 && own.has(k) && late.has(k); k++) {
+      const y = read(said, k + 1);
+      if (y.r.brk >= 0 || y.r.broke) continue; // (its own words in order from there, none gone back to)
+      x = y;
+      break;
+    }
+  }
   const { t, m, r } = x;
   if (r.brk >= 0) return no(`not read: «${t.printed(r.brk, r.brk + 1)}»`);
   if (r.pass < Math.min(3, r.words)) return no('no run of right words at the end');
@@ -127,6 +183,12 @@ export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard:
   if (t.heardSince(m).reach < first.reach) return no(`stops before «${t.printed(first.reach - 1, first.reach)}», which the first hearing has`);
   if (first.passed >= 0) return no(`the first hearing has «${t.printed(first.passed, first.passed + 1)}» passed over`);
   if (first.twin) return no(`the first hearing has ${first.twin}`);
+  // What both hearings wrote alike, letter for letter, in a word's place, with a letter more than that word has, is what
+  // he said, not the transcription's doing: this reading took it for the mushaf's word on its likeness alone (2026-11-23 01:22,
+  // 85 s, 26:186 «وَإِن نَّظُنُّكَ»: he said «وإنا لنظنك», 7:66's wording; the live transcript wrote «وإنا لنظن», the ear
+  // «وإنا لنظنك», «followed», and the «أعِد» was dropped; J5 M5).
+  const both = t.longerSince(m).find((n) => first.near?.some((f) => f.k === n.k && f.said === n.said));
+  if (both) return no(`both hearings have «${both.said}» for «${t.printed(both.k, both.k + 1)}»`);
   return { right: true, why: r.broke ? 'corrected' : 'followed', words: said.length };
 }
 
@@ -175,6 +237,7 @@ export class LiveEar implements Ear {
   private awaiting: Cut | null = null; // activityEnd sent: its final is awaited, and nothing goes out meanwhile
   private queue: (Frame | Cut)[] = []; // frames and cuts not yet sent, in order
   private whole = true; // no frame of the stretch being said was lost
+  private missed = false; // a frame of the stretch being said came while it was not listening
   private cur: string[] = []; // the frames of the stretch being said, as sent
   private voicedAt = -1; // the first of them with his voice
   private prev: string[] | null = null; // the stretch before it, whole: sent again ahead of the next one
@@ -190,7 +253,10 @@ export class LiveEar implements Ear {
       if (Date.now() < this.retryAt) return;
       this.fails = MAX_FAILS - 1; // one try
     }
-    if (!this.wanted) this.whole = false; // the stretch under way began before it listened
+    // the stretch under way began before it listened (not when it is warmed before the stretch's first frame, as at the
+    // session's start: its first stretch was «not whole» for nothing, and a «أعِد» on it could not be checked)
+    if (!this.wanted && this.missed) this.whole = false;
+    this.missed = false;
     this.wanted = true;
     if (!this.ws && !this.connecting) void this.connect();
   }
@@ -207,7 +273,10 @@ export class LiveEar implements Ear {
   }
 
   feed(data: string | null, voiced = true) {
-    if (!this.wanted) return;
+    if (!this.wanted) {
+      this.missed = true;
+      return;
+    }
     if (data === null) return this.spoil();
     this.queue.push({ data, voiced });
     if (this.queue.length > QUEUE_MAX) {
@@ -220,7 +289,10 @@ export class LiveEar implements Ear {
   }
 
   cut(): Promise<Heard | null> {
-    if (!this.wanted) return Promise.resolve(null);
+    if (!this.wanted) {
+      this.missed = false; // (the next stretch begins here)
+      return Promise.resolve(null);
+    }
     return new Promise((done) => {
       this.queue.push({ done, text: '', stretches: 1, whole: true });
       this.pump();

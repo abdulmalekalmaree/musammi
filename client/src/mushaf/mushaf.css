@@ -348,6 +348,13 @@
   align-items: center;
 }
 
+/* the way back to the conversation (index.css .mode-btn), a little smaller to keep the page's height */
+.mtop .mtalk {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+}
+
 .mstatus-text {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -408,8 +415,17 @@
   animation: rise 0.25s ease-out;
 }
 
+/* a pill like «أعد»'s: bare (index.css .note) it was written over the page's head and first line («انقطع الاتصال…») */
 .mnote {
   top: 8px;
+  margin-inline: auto;
+  width: fit-content;
+  max-width: calc(100% - 16px);
+  padding: 6px 16px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--night-3) 94%, transparent);
+  border: 1px solid var(--rule);
+  line-height: 1.7;
 }
 
 .mcard {
@@ -463,7 +479,9 @@
   gap: 0;
   min-height: 48px;
   min-width: 48px;
-  padding: 4px 8px;
+  /* (8px each side broke «ماذا أقول؟» onto two lines on a 360 px phone: that tool stood 16 px taller than the others) */
+  padding: 4px 2px;
+  white-space: nowrap;
   border-radius: 12px;
   color: var(--parchment-dim);
   font-size: 0.75rem;

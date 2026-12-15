@@ -20,6 +20,7 @@ import { readFileSync, appendFileSync, writeFileSync, existsSync } from 'node:fs
 import { resolve } from 'node:path';
 import { RecitationSession } from '../../client/src/live/session';
 import { SALAT_GAIN } from '../../client/src/live/quiet';
+import { NOISE } from '../../client/src/live/pauses';
 import { mintEarToken, mintToken } from '../../client/src/live/token';
 import { LiveEar } from '../../client/src/live/ear';
 import { normalizeTranscript } from '../../client/src/utils/arabic';
@@ -32,6 +33,8 @@ const sample = JSON.parse(readFileSync(process.env.SAMPLE!, 'utf8'));
 const OUT = process.env.OUT!;
 writeFileSync(OUT, '');
 const MODEL = process.env.MODEL || 'gemini-3.8-live';
+// NOISE='{"on":false}' (or any of pauses.ts NOISE's fields): the segmenter's noise rules for this run
+if (process.env.NOISE) Object.assign(NOISE, JSON.parse(process.env.NOISE));
 
 function loadRiwaya(k: string) {
   const dir = `${PUB}/riwayat/${k}/`;
@@ -294,9 +297,14 @@ const frames = Math.floor(pcm.length / 1600);
 const tail = Math.round((sample.tail_s ?? 8) * 10);
 const start = Date.now() + lead * 100;
 audioStart = start;
+// (how late the frames were fed: on a busy machine a starved harness would stretch his pauses; the summary names it)
+let lateMax = 0, late50 = 0;
 for (let i = -lead; i < frames + tail; i++) {
   const wait = start + i * 100 - Date.now();
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  const late = Date.now() - (start + i * 100);
+  if (late > lateMax) lateMax = late;
+  if (late > 50) late50++;
   if (s.stopped) break;
   if (i < 0 || i >= frames) {
     s.onMic(quiet.slice());
@@ -310,6 +318,6 @@ for (let i = -lead; i < frames + tail; i++) {
 const p = s.tracker.position();
 out({ k: 'end', pos: p ? `${p.ayah.s}:${p.ayah.a}:${p.word}` : null, runs: s.runs, redos: s.redos.length, tracker: { ...s.tracker.mark(), matched: s.tracker.matched } });
 s.stop();
-out({ k: 'summary', sample: sample.id, ...counts, audio_s: +(pcm.length / 16000).toFixed(1) });
+out({ k: 'summary', sample: sample.id, ...counts, audio_s: +(pcm.length / 16000).toFixed(1), lateMax, late50 });
 console.log(`SUMMARY ${sample.id} ${JSON.stringify(counts)}`);
 setTimeout(() => process.exit(0), 300);

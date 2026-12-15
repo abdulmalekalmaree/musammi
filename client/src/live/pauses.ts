@@ -15,6 +15,60 @@ export interface PauseOptions {
 export const DEFAULT_PAUSES: PauseOptions = { pauseMs: 300, maxStretchMs: 1500, dipMs: 180 };
 export const TALK_PAUSES: PauseOptions = { pauseMs: 1300, maxStretchMs: 20000, dipMs: 500 };
 
+// The line between his voice and everything else, tied to his own measured level (owner 2026-12-05: «the app gets
+// influenced with the surrounding noise too much»). Measured on his 47 recorded sessions of 11-22 → 12-05 against the
+// speech really in each recording (Silero + two Whisper models; archive/campaign-2026-12-05/W2.md, and
+// scripts/live-harness/noise_check.ts for the segmenter alone over a recording):
+// - With the fixed lines (0.012, and 2.5 × a floor that every loud frame raises, his own too) a quarter of the cuts
+//   fell inside his speech: a quiet voice (12-05, level 0.02–0.03) has its soft consonants under 0.012 («يشـ|ـهدون»
+//   cut in two at 03:21, the model said «أعِد» on the half word), and after a loud passage the line stood at half his
+//   level, so the soft end of a phrase read as silence and its cut waited for a noise in the room.
+// - 79 of 1409 cuts closed a stretch with no speech in it at all (knocks, the phone handled, sounds and voices far
+//   from the mic): each a turn of noise for the model to answer.
+// `on: false` is the segmenter as it was (the same cuts on every recording, frame for frame).
+// ON since 12-15 (P1, archive/campaign-2026-12-15/P1.md; X6.md): 104 clean live pairs on 19 of his clips (X6, 12-06),
+// old (off) against new (on, with session.ts thinFath, which asks the second ear before a fath from a thin stretch):
+// false «أعد» 40 → 24, the same slip caught no later (paired, slip end → «أعد»: median -0.01 s, later 3 / earlier 4),
+// lost lines 80 → 52, cuts inside his speech 34 % → 25 %, no fath played wrongly in either arm. Earlier (W2, 20 runs on
+// his four quiet clips of 12-05) twice a short quiet stretch cut on its own was written «افتح سورة» and the fath played
+// over him: thinFath is what stops that. `on: false` is the way back.
+// OFF again 12-15 before the deploy (L1, archive/campaign-2026-12-15/L1-live.md): his real «افتح» of 11-26 23:30 (p20/q20)
+// has one loud 100 ms frame between quiet ones (0.07 0.30 0.03 0.50 0.05 1.97 0.12 of his level); the loud-frames-in-a-row
+// rule took it for a knock, no cut came after 21.3 s and the fath was never asked (0 of 4 live runs, deployed 3 of 3).
+// A lost «افتح» costs more than the false «أعد» it saves; to turn it on again, that rule must let such a word through.
+export const NOISE = {
+  on: false,
+  // His own level: a slow log-average of the loud frames from the third in a row on (a knock teaches nothing), about
+  // 5 s of voice; known after `warm` such frames (1.5 s). Until then every line is the old one.
+  alpha: 0.02,
+  warm: 15,
+  // A quiet voice: the 0.012 line comes down to `kq` of his level, never under `lo` (his rooms' own level is under
+  // 0.002 with the browser's noise suppression). A level of 0.048 or more: 0.012 as before.
+  kq: 0.25,
+  lo: 0.004,
+  // In recitation, with a quiet voice (the line under 0.012), a stretch is cut at a full pause only, never at the
+  // short dip: the 200 ms gaps the phone's noise suppression leaves between his quiet words are not pauses. Off: it
+  // trades speed (in his 16 quiet sessions a word waits 2.31 s for its cut instead of 2.01 s) for whole words (104
+  // cuts inside his speech instead of 156; 249 before this file's change). The owner's call, see W2.md.
+  quietPause: false,
+  // The room's line (2.5 × the floor) is not allowed over `kf` of his level, unless the room really is that loud now
+  // (2.5 × the quietest frame of the last 3 s).
+  kf: 0.25,
+  // A far voice: a loud frame under `k` of his level (never asked for more than `cap`) still keeps a stretch open, as
+  // any sound did, but is not «voice worth judging» unless his own voice was heard within `hangMs` before it (the
+  // fading end of his phrase is his). So a far voice, a TV or a rustle in his silence closes no stretch of its own.
+  k: 0.4,
+  cap: 0.06,
+  hangMs: 1500,
+  // Lone loud frames this far apart (knocks) do not add up to «voice worth judging».
+  sparseMs: 1000,
+  // After a cut made at a short dip (a long stretch), voice that is back within `joinMs` of his last sound is the rest
+  // of the same phrase: `tailMs` of it is enough to be cut at his pause (300 ms were asked, so a last syllable or two
+  // stayed uncut until his next phrase, or until a noise in the room added the missing 100 ms).
+  joinMs: 400,
+  tailMs: 200,
+};
+
 export class PauseSegmenter {
   private floor = 0.004; // adaptive noise floor (RMS, 0..1)
   silentMs = 0; // silence since the last voiced frame
@@ -24,6 +78,15 @@ export class PauseSegmenter {
   speaking = false;
   talking = false; // set by the session: the current speech is conversation, not recitation
   talkMaxMs = 0; // set by the session: a shorter talk stretch while nothing has been heard yet (0: the talk options')
+  private own = 0; // his own level: the log of the slow average RMS of his voice (NOISE), over `ownN` frames
+  private ownN = 0;
+  private run = 0; // loud frames in a row
+  private best = 0; // the longest such run among the frames counted in voicedMs
+  private sinceOwn = 0; // ms since the last frame at his own level
+  private need = 300; // ms of voice that make this stretch worth judging
+  private dipped = false; // the last cut was made at a short dip, and no voice has come since
+  private recent = new Float32Array(30).fill(1); // the RMS of the last 3 s of frames
+  private at = 0;
 
   constructor(private opts: PauseOptions = DEFAULT_PAUSES, private talkOpts: PauseOptions = TALK_PAUSES) {}
 
@@ -37,31 +100,84 @@ export class PauseSegmenter {
     this.level = rms;
 
     // Noise floor: follows quiet frames quickly, loud frames very slowly.
-    if (!deaf) this.floor = rms < this.floor ? this.floor * 0.9 + rms * 0.1 : this.floor * 0.998 + rms * 0.002;
-    const voiced = !deaf && rms > Math.max(0.012, this.floor * 2.5);
+    if (!deaf) {
+      this.floor = rms < this.floor ? this.floor * 0.9 + rms * 0.1 : this.floor * 0.998 + rms * 0.002;
+      this.recent[this.at++ % this.recent.length] = rms;
+    }
+    const voiced = !deaf && rms > Math.max(this.line, this.roomLine);
     this.speaking = voiced;
 
     this.stretchMs += ms;
     if (voiced) {
-      this.voicedMs += ms;
+      // his voice goes on right after a cut made at a short dip: what is left of his phrase is worth judging even
+      // when it is one syllable (it waited for his next phrase, or for a noise in the room)
+      if (this.dipped) this.need = NOISE.on && this.silentMs <= NOISE.joinMs ? NOISE.tailMs : 300;
+      this.dipped = false;
+      if (++this.run >= 3) {
+        const a = Math.max(NOISE.alpha, 1 / ++this.ownN);
+        this.own = this.own * (1 - a) + Math.log(rms) * a;
+      }
+      if (rms > this.gate) this.sinceOwn = 0;
+      else this.sinceOwn += ms;
+      if (this.sinceOwn <= NOISE.hangMs) {
+        this.voicedMs += ms;
+        this.best = Math.max(this.best, this.run);
+      }
       this.silentMs = 0;
       return false;
     }
+    this.run = 0;
+    this.sinceOwn += ms;
     this.silentMs += ms;
-    if (this.voicedMs < 300) return false; // nothing worth judging yet
+    if (this.voicedMs < this.need) {
+      // nothing worth judging yet; and lone loud frames a second apart are knocks, not one voice
+      if (NOISE.on && this.voicedMs && this.best < 2 && this.silentMs >= NOISE.sparseMs) this.voicedMs = 0;
+      return false;
+    }
     const o = this.talking ? (this.talkMaxMs ? { ...this.talkOpts, maxStretchMs: this.talkMaxMs } : this.talkOpts) : this.opts;
-    const limit = this.stretchMs > o.maxStretchMs ? o.dipMs : o.pauseMs;
+    const limit = this.stretchMs > o.maxStretchMs && !(NOISE.quietPause && !this.talking && this.line < 0.012) ? o.dipMs : o.pauseMs;
     if (this.silentMs >= limit) {
+      this.dipped = limit === o.dipMs && o.dipMs < o.pauseMs;
+      this.need = 300;
       this.voicedMs = 0;
+      this.best = 0;
       this.stretchMs = 0;
       return true;
     }
     return false;
   }
 
+  /** His own level (RMS); 0 until it is known. Measured with NOISE off too (the session's «mic max» event names it). */
+  get ownLevel(): number {
+    return this.ownN >= NOISE.warm ? Math.exp(this.own) : 0;
+  }
+
+  /** The line between voice and silence: 0.012, lower for a quiet voice (NOISE.kq). */
+  get line(): number {
+    const own = NOISE.on && NOISE.kq > 0 ? this.ownLevel : 0;
+    return own ? Math.min(0.012, Math.max(NOISE.lo, own * NOISE.kq)) : 0.012;
+  }
+
+  /** The room's line: 2.5 × the floor, held under a share of his own level (NOISE.kf). */
+  get roomLine(): number {
+    const room = this.floor * 2.5;
+    const own = NOISE.on && NOISE.kf > 0 ? this.ownLevel : 0;
+    if (!own) return room;
+    let low = Infinity;
+    for (const v of this.recent) if (v < low) low = v;
+    return Math.min(room, Math.max(own * NOISE.kf, low * 2.5));
+  }
+
+  /** A loud frame under this is not at his own level (NOISE.k); 0: his level is not known yet. */
+  get gate(): number {
+    return NOISE.on && NOISE.k > 0 ? Math.min(NOISE.cap, this.ownLevel * NOISE.k) : 0;
+  }
+
   /** The reciter barged in over the teacher: the voice heard while deaf counts for the stretch. */
   credit(ms: number) {
     this.voicedMs += ms;
+    this.best = Math.max(this.best, 2);
     this.silentMs = 0;
+    this.sinceOwn = 0;
   }
 }

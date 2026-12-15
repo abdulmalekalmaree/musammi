@@ -380,7 +380,7 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
         const printed = by.get(key).t.split(/\s+/).filter((w: string) => /[\u0621-\u064A\u0671-\u06D3]/.test(w));
         if (n(printed[at] ?? '') !== n(r.split(' ')[0])) bad.push(`${key} ${r}@${at}`);
       }
-    check(`${k}: the ${placed} places in diff.json are the words they name`, placed > 20 && bad.length === 0, bad.slice(0, 4));
+    check(`${k}: the ${placed} places in diff.json are the words they name`, placed > 15 && bad.length === 0, bad.slice(0, 4)); // (Warsh 24 → 19: «اللاتي» is no farsh, riwayat_repairs.py)
   }
 }
 

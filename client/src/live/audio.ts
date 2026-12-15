@@ -346,6 +346,8 @@ export interface RecitationArgs {
   to_word?: number; // 1-based, inclusive, of to_ayah: a hizb part that ends inside an ayah (requests.ts partRange)
   start_at?: string;
   reciter?: string;
+  whole_ayah?: boolean; // the app's, not the model's: with from_words, the ayah the phrase is in from its first word («الآية التي فيها…»)
+  anywhere?: boolean; // the app's: from_words taken from his own words, looked for in the whole mushaf (no surah was named)
 }
 
 /** Did he name an end? If not, one ayah is played, whatever range the model chose (the mic is shut while it plays). A surah or a portion of it, «إلى آخر…», «إلى قوله…», «إلى الثالثة», or a number of ayat («ثلاثة آيات», «الآيات الثلاث»; 2026-11-03 16:04 played one). The range the model
@@ -380,7 +382,7 @@ export async function recitationSpan(
   if (!knownSurah && !String(args.from_words ?? '').trim())
     return { error: 'لم تُمرَّر السورة ولا يُعرف موضعه. استدعِ play_recitation ثانية بـ surah و from_ayah مما ذُكر في الكلام، أو اسأله أي سورة.' };
   const fromAyah = Number(args.from_ayah) || 0;
-  const toAyah = Number(args.to_ayah) || 0;
+  let toAyah = Number(args.to_ayah) || 0;
   let shortened = 0;
   const upTo = (first: number) => {
     if (said === undefined || toAyah <= first || namesAnEnd(said)) return toAyah;
@@ -390,8 +392,24 @@ export async function recitationSpan(
   const phrase = String(args.from_words ?? '').trim();
   let from: WordPlace;
   let note = '';
+  // whole ayat, from `a` (to the end he named, else `a` alone)
+  const wholeAyat = async (a: number) => {
+    const last = upTo(a);
+    const span = await ayahSpan(m.key, s, a, last || a, args.reciter, marksOf(m.quran, s));
+    if ('error' in span) return span;
+    const [h0, h1] = span.ayat ?? [a, last || a];
+    return {
+      span,
+      label: `${span.reciter} · سورة ${nameOf(s)} ${a}${last > a ? '–' + last : ''}`,
+      note: note + shortNote() + joinNote(span.reciter, a, last || a, h0, h1),
+      ayat: played(s, a, span.end === Infinity ? Infinity : last || a),
+      heard: played(s, h0, span.end === Infinity ? Infinity : h1),
+    };
+  };
   if (phrase) {
-    const scopes: { surah?: number; ayah?: number }[] = [
+    // (the words he said for an ayah with no surah named: the whole mushaf at once. A near reading in the surah open
+    // shadowed the exact one: «انما يخشي» found 39:11 «إنما يوفى» before 35:28)
+    const scopes: { surah?: number; ayah?: number }[] = args.anywhere ? [{}] : [
       ...(fromAyah && knownSurah ? [{ surah: s, ayah: fromAyah }] : []),
       ...(knownSurah ? [{ surah: s }] : []),
       {},
@@ -410,22 +428,17 @@ export async function recitationSpan(
       note = `ليست «${phrase}» حيث قيل؛ وجدتُها في سورة ${nameOf(hit.ayah.s)} الآية ${hit.ayah.a}. `;
     s = hit.ayah.s;
     from = { ayah: hit.ayah.a, word: hit.word };
+    // «شغّل الآية التي فيها إنما يخشى… من بدايتها» (12-08 12:15): the ayah from its head, not from the words (a to_ayah
+    // named for another surah than the one the words are in means nothing here)
+    if (args.whole_ayah && !String(args.to_words ?? '').trim()) {
+      if (s !== (Number(args.surah) || surahNow) || toAyah < hit.ayah.a) toAyah = 0;
+      return wholeAyat(hit.ayah.a);
+    }
   } else if ((Number(args.from_word) > 1 || Number(args.to_word) > 0) && fromAyah) {
     from = { ayah: fromAyah, word: Math.max(0, Number(args.from_word) - 1 || 0) };
   } else {
     // whole ayat, as before
-    const a = fromAyah || 1;
-    const last = upTo(a);
-    const span = await ayahSpan(m.key, s, a, last || a, args.reciter, marksOf(m.quran, s));
-    if ('error' in span) return span;
-    const [h0, h1] = span.ayat ?? [a, last || a];
-    return {
-      span,
-      label: `${span.reciter} · سورة ${nameOf(s)} ${a}${last > a ? '–' + last : ''}`,
-      note: note + shortNote() + joinNote(span.reciter, a, last || a, h0, h1),
-      ayat: played(s, a, span.end === Infinity ? Infinity : last || a),
-      heard: played(s, h0, span.end === Infinity ? Infinity : h1),
-    };
+    return wholeAyat(fromAyah || 1);
   }
   let to: WordPlace | undefined;
   const endPhrase = String(args.to_words ?? '').trim();

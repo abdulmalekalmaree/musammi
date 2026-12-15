@@ -94,6 +94,27 @@ export const MushafView: React.FC<Props> = ({ layout, quran, surahs, page, onPag
     box.current?.querySelector('.w.sel')?.scrollIntoView({ block: 'center', inline: 'nearest' });
   }, [sel, zoom, page]);
 
+  // the larger page follows the writing by itself (owner 2026-12-07 00:40, 14:06: «في وضع التكبير هذا… تتحرك الصفحة
+  // لوحدها… حتى يمكن للقارئ أن يتابع ما يكتب… دون تدخل منه»): the word the recording is at, else the newest written,
+  // else the one «أعِد» sent him back to. Only that page's own frame moves (not the pager), and only when the word is
+  // out of sight or on its last line: a page he scrolled himself stays where he put it until the next word needs it.
+  const follow = marks.play ?? (marks.fresh.size ? [...marks.fresh].at(-1)! : null) ?? marks.expect ?? null;
+  useEffect(() => {
+    if (!zoom || !follow) return;
+    const frame = box.current?.children[page - 1] as HTMLElement | undefined;
+    const sel = marks.play ? '.w.play' : marks.fresh.size ? '.w.fresh' : '.w.expect';
+    const word = frame ? [...frame.querySelectorAll<HTMLElement>(sel)].at(-1) : undefined;
+    if (!frame || !word) return;
+    const w = word.getBoundingClientRect();
+    const f = frame.getBoundingClientRect();
+    const top = w.top - f.top, bottom = f.bottom - w.bottom;
+    const dy = top < 0 || bottom < w.height ? top - f.height / 3 : 0; // its line a third of the way down
+    const dx = w.left < f.left || w.right > f.right ? w.left + w.width / 2 - (f.left + f.width / 2) : 0; // centred
+    if (!dx && !dy) return;
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    frame.scrollBy({ left: dx, top: dy, behavior: still ? 'instant' as ScrollBehavior : 'smooth' });
+  }, [follow, zoom, page, size.w]);
+
   function scrolled() {
     const el = box.current;
     if (!el || !size.w || moving.current) return;

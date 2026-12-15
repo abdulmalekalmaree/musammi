@@ -56,6 +56,18 @@ button {
   cursor: pointer;
 }
 
+/* the app's own buttons and headers are not text to select (owner 2026-12-07 00:40, 21:41: «وهذه التحديد لا أدري أصلا
+   لماذا هي موجودة»): a long press on them selected their words. What he recited and the teacher's words stay
+   selectable, to copy. */
+button,
+.top,
+.mtop,
+.mbar,
+.msheet-head {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 :focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 3px;
@@ -374,10 +386,16 @@ button {
   line-height: 2.05;
 }
 
-/* the words still coming, and a stretch read right, in the mushaf's own words */
+/* the words still coming, and a stretch read right, in the mushaf's own words (class mtext, not mushaf: .mushaf is the page's flex scroller, mushaf.css, and scrambled the Quran-only writing letter by letter from 11-28 to 12-05) */
 .line.you .bright,
-.line.you.mushaf {
+.line.you.mtext {
   color: var(--parchment);
+}
+
+/* the Quran-only writing: a new place he moved to, below the passage before it (owner 2026-12-07 00:34) */
+.line.you.flow.moved {
+  border-top: 1px solid var(--rule);
+  padding-top: 10px;
 }
 
 /* a word of the mushaf his stretch reached but was not followed at: a doubt, not a verdict */
@@ -446,6 +464,14 @@ button {
   padding: 14px 18px 18px;
   box-shadow: 0 20px 40px rgba(4, 6, 20, 0.5);
   border-top: 4px solid var(--ink);
+}
+
+/* on the conversation screen the card keeps to half the stage and scrolls: a long ayah (2:255) ran under the bottom
+   bar, its words over «إنهاء» and the size buttons, and the writing below it had no room at all */
+.stage > .card {
+  flex-shrink: 0;
+  max-height: 50%;
+  overflow-y: auto;
 }
 
 .card-title {
@@ -520,6 +546,49 @@ button {
 }
 .small:disabled {
   opacity: 0.35;
+}
+/* One row that never wraps or spills: «إخفاء الكتابة» broke onto two lines, or on one line pushed «أ−» off a 393 px
+   screen (12-05 02:43 and 03:31 recordings). The small buttons keep their width, «إنهاء» gives way. */
+.bottom .small {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 0 min(11px, 2.4vw);
+  /* the phone's large font (24 px base) spilled the row at 360 and 393 px (Codex 12-05): the bar's words follow the
+     screen's width, not the font setting, past their usual size */
+  font-size: min(0.95rem, 3.6vw);
+  min-width: min(38px, 10vw);
+}
+.bottom {
+  gap: min(6px, 1.5vw);
+  flex-wrap: nowrap;
+}
+.bottom .end {
+  flex: 1 1 auto;
+  white-space: nowrap;
+  font-size: min(1rem, 3.9vw);
+  min-width: 4.2em;
+  max-width: 140px;
+  padding: 0 min(10px, 2.4vw);
+}
+/* a toggle as wide as its longer label (App.tsx twoWay): a tap no longer moves «أ+» and squeezes «إنهاء» */
+.two-way {
+  display: inline-grid;
+}
+.two-way > span {
+  grid-area: 1 / 1;
+}
+.two-way > [aria-hidden='true'] {
+  visibility: hidden;
+}
+/* on a narrow phone (360 px) the four small buttons at their widest left «إنهاء» 35 px: they draw closer instead */
+@media (max-width: 400px) {
+  .bottom {
+    gap: 4px;
+  }
+  .bottom .small {
+    padding: 0 8px;
+    font-size: 0.9rem;
+  }
 }
 
 .end {

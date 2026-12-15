@@ -128,6 +128,40 @@ export function riwayaAyatOf(riwaya: string, hafs: number): number[] {
   return mapOf(riwaya).byHafs.get(hafs) ?? [];
 }
 
+/**
+ * A request numbered in Hafs's (Kufi) count → the riwaya's ayat in its own count: from the first ayah that holds Hafs
+ * `from` to the last that holds Hafs `to` (default `from`). The model names an ayah it knows by name or by heart in
+ * that count: 12-10 22:49, «la traduction de Ayat al-Kursi» → translation 2:255 in a Warsh session showed Warsh 2:255
+ * «لا إكراه في الدين», the ayah after it; Ayat al-Kursi is Warsh 2:253–254. null: no such Hafs ayah, or none the riwaya
+ * holds (Hafs 1:1, the basmala, in Warsh).
+ */
+export function riwayaRangeOfHafs(riwaya: string, s: number, from: number, to = from): { s: number; from: number; to: number } | null {
+  const a = riwayaAyatOf(riwaya, hafsId(s, from));
+  const b = riwayaAyatOf(riwaya, hafsId(s, Math.max(from, to)));
+  const first = a.length ? refOf(riwaya, a[0]) : null;
+  const last = b.length ? refOf(riwaya, b[b.length - 1]) : null;
+  return first && last && first.s === last.s ? { s: first.s, from: first.a, to: last.a } : null;
+}
+
+/**
+ * numbering=hafs: the Hafs ayah (to `to`, 0: none) → the riwaya's ayat that hold it, and a note for the teacher of the
+ * count it is given in. The one-ayah rule on Hafs's numbers (a range he did not name is the first Hafs ayah alone,
+ * which may still be two ayat of the riwaya). Used by the translation tool (tool.ts) and play_translation (live/translationAudio.ts).
+ */
+export function hafsRange(riwaya: string, s: number, from: number, to: number, oneOnly: (from: number, to: number) => boolean, notes: string[]): { from: number; to: number } | { error: true } {
+  let hTo = Math.max(from, to || from);
+  if (oneOnly(from, hTo)) {
+    hTo = from;
+    notes.push(`لم يذكر أين يقف، فهذه الآية ${from} وحدها.`);
+  }
+  const r = riwayaRangeOfHafs(riwaya, s, from, hTo);
+  if (!r || r.s !== s) return { error: true };
+  const hafs = hTo > from ? `${from}–${hTo}` : String(from);
+  const own = r.to > r.from ? `${r.from}–${r.to}` : String(r.from);
+  notes.push(`${hTo > from ? 'الآيات' : 'الآية'} ${hafs} بعدّ حفص هي ${r.to > r.from ? 'الآيات' : 'الآية'} ${own} بعدّ هذه الرواية.`);
+  return { from: r.from, to: r.to };
+}
+
 /** The riwaya's ayah id of surah:ayah in its own count (0: none). */
 export function ayahIdOf(riwaya: string, s: number, a: number): number {
   const m = mapOf(riwaya);

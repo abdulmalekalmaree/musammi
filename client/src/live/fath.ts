@@ -53,11 +53,19 @@ export class FathPlayer {
   private pieces = new Map<string, Promise<Piece | null>>(); // url:from:to → the decoded range
   private order: string[] = [];
   private current: { src: AudioBufferSourceNode; done: () => void } | null = null;
+  // Every stop() counts here, and a play() whose piece is still being fetched or decoded (`loading`) plays nothing when a
+  // stop came meanwhile. Before, a stop in that time found no clip to stop and the clip started after it: a tap on the
+  // orb, the riwaya sheet opened (hold), the switch to the mushaf page, while a fath not prefetched (28 times in the
+  // saved sessions) was still on its way (FF, campaign 2026-12-15).
+  private stops = 0;
+  private loading = false;
+  private cancel: (() => void) | null = null; // resolves the play() whose piece is on its way
 
   constructor(private ctx: () => AudioContext | null, private onEvent: (what: string) => void) {}
 
+  /** A clip sounds, or is on its way to sound (its piece being fetched): a stop() ends either. */
   get playing(): boolean {
-    return !!this.current;
+    return !!this.current || this.loading;
   }
 
   /** Where the audio bytes begin (after the ID3v2 tag) and the file's bytes per second, from its first frame. */
@@ -123,19 +131,38 @@ export class FathPlayer {
     return this.pieces.has(`${span.url}:${a}:${b}`);
   }
 
-  /** Play the span (a slice of the piece that holds it, fetched now if it is not there); resolves when it ended. */
-  async play(span: Span, gain: number): Promise<void> {
+  /** Play the span (a slice of the piece that holds it, fetched now if it is not there); resolves when it ended: true,
+   *  or false when it was stopped before a sound of it played. A stop() while the piece is on its way resolves it at once
+   *  (no fetch timeout: on a slow network the session held the turn and dropped his mic until the download ended, RV
+   *  12-15 #2). */
+  async play(span: Span, gain: number): Promise<boolean> {
     this.stop();
     const ctx = this.ctx();
     if (!ctx) throw new Error('no audio');
+    const mine = this.stops;
     // the piece that holds the span: the prefetched ayah's range, or a range of its own
     const [a, b] = this.rangeOf(span.start, span.end);
-    let piece: Piece | null = null;
-    for (const [key, p] of this.pieces) {
-      const [, from, to] = key.slice(span.url.length).split(':').map(Number);
-      if (key.startsWith(span.url + ':') && from <= a && to >= b) piece = (await p) ?? piece;
+    this.loading = true;
+    const load = (async () => {
+      let found: Piece | null = null;
+      for (const [key, p] of this.pieces) {
+        const [, from, to] = key.slice(span.url.length).split(':').map(Number);
+        if (key.startsWith(span.url + ':') && from <= a && to >= b) found = (await p) ?? found;
+      }
+      return found ?? (await this.piece(span.url, a, b));
+    })();
+    load.catch(() => {}); // (a fetch that fails after a stop has no one waiting for it)
+    const stopped = new Promise<'stopped'>((r) => (this.cancel = () => r('stopped')));
+    let piece: Piece | null | 'stopped';
+    try {
+      piece = await Promise.race([load, stopped]);
+    } finally {
+      if (this.stops === mine) {
+        this.loading = false;
+        this.cancel = null;
+      }
     }
-    piece ??= await this.piece(span.url, a, b);
+    if (this.stops !== mine || piece === 'stopped') return false; // stopped while it was on its way: nothing plays
     if (!piece) throw new Error('no audio');
     const offset = span.start - piece.t0;
     const duration = span.end - span.start;
@@ -160,12 +187,21 @@ export class FathPlayer {
       this.current = { src, done };
       src.start(0, offset, duration);
     });
+    return true;
   }
 
+  /** (done() is what resolves play(): it clears `current` itself. It used to be cleared first, so done() took the clip for
+   *  an old one and play() never resolved: a fath stopped by a tap left the turn held and fathClip set for the rest of
+   *  the session, every reply muted «fath played» and the orb still a «stop the clip» button: 12-08 12:31 «الآن أحاول
+   *  إغلاق المايك ولا يغلق», 12-10 01:52 the same; archive/campaign-2026-12-15/I1.md #30) */
   stop(): void {
+    this.stops++;
+    this.loading = false;
+    const cancel = this.cancel;
+    this.cancel = null;
+    cancel?.(); // a play() waiting for its piece resolves now
     const c = this.current;
     if (!c) return;
-    this.current = null;
     try {
       c.src.stop();
     } catch {

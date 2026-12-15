@@ -91,12 +91,22 @@
     .en h2 { margin-block-start: 0; }
     .en p { color: var(--parchment-dim); }
     footer { margin-block-start: 32px; color: var(--faint); font-size: 0.92rem; }
+    /* the way back (owner 2026-12-07 00:40, 21:41: «هنا لا يوجد طريقة للرجوع إلى الوراء… حتى إن ضغطت «المسمع» لا يردني»):
+       an installed app has no browser bar to go back with. The name leads home; neither is text to select. */
+    .back {
+      display: inline-flex; align-items: center; gap: 6px; min-block-size: 44px;
+      color: var(--parchment-dim); text-decoration: none; font-size: 0.98rem;
+    }
+    .back::before { content: '→'; color: var(--ink); }
+    a.brand { color: var(--parchment); text-decoration: none; }
+    header, .back, .brand, .btn, button { -webkit-user-select: none; user-select: none; }
   </style>
 </head>
 <body>
 <main>
   <header>
-    <p class="brand">ادعم المُسَمِّع</p>
+    <a class="back" href="/">رجوع إلى التطبيق</a>
+    <a class="brand" href="/">ادعم المُسَمِّع</a>
     <p class="lead">المُسَمِّع مجاني ومفتوح المصدر، ويطوّره شخص واحد. الهدف الحالي <strong>720 دولاراً</strong>، تكلفة اشتراك <bdi>Claude Ultra</bdi> لثلاثة أشهر مع الضرائب، يُستعمل في تطوير المُسَمِّع وإصلاح أخطائه، وفي مشاريع أخرى نافعة، خاصّة بالمطوّر أو عامّة.</p>
   </header>
 
@@ -150,6 +160,16 @@
       setTimeout(() => { b.textContent = 'نسخ'; }, 1500);
     });
   }
+</script>
+<script>
+  // back where he came from in the app (the mushaf page, the conversation), else the app's home; the key stays in
+  // the app's own storage, so «/» opens it as his
+  document.querySelector('.back').addEventListener('click', (e) => {
+    if (history.length > 1 && document.referrer.startsWith(location.origin + '/') && !/\/(guide|support)/.test(new URL(document.referrer).pathname)) {
+      e.preventDefault();
+      history.back();
+    }
+  });
 </script>
 </body>
 </html>

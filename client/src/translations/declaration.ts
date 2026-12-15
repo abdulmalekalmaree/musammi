@@ -9,9 +9,10 @@ export const TRANSLATION_TOOL = {
     type: 'OBJECT',
     properties: {
       surah: { type: 'INTEGER', description: "Omit for the ayah he is at" },
-      ayah: { type: 'INTEGER', description: "In the session's riwaya's count; omit for the ayah he is at" },
+      ayah: { type: 'INTEGER', description: "In the session's riwaya's count, unless numbering is 'hafs'; omit for the ayah he is at" },
       to_ayah: { type: 'INTEGER', description: 'Last ayah (same surah), only when he named where to stop or how many ayat' },
       language: { type: 'STRING', description: "The language he asked for, as a BCP-47 code (fr, en, ur, ru, zh…) or its name; omit to use the one chosen in the app" },
+      numbering: { type: 'STRING', enum: ['riwaya', 'hafs'], description: "'hafs' when the number is the Kufi count (Hafs mushaf): he gave it so, or you know the ayah by its name or its words, not by his place (آية الكرسي = 2:255 hafs); the app maps it to the riwaya's ayat" },
       action: { type: 'STRING', enum: ['show', 'read'], description: "'show' when he asks to see it («ترجم», «أرني», «اكتب», «اعرض») or says nothing of how; 'read' when he asks to hear it and there is no recording in that language (or play_translation said so), or he asks you to read it yourself" },
     },
     required: ['action'],
