@@ -23,4 +23,14 @@ for (const m of [undefined, 'mushaf'] as const) {
 // «عن التطبيق» in step (standing rule)
 const about = systemInstruction(riwayaOf('warsh')).split('## عن التطبيق')[1] ?? '';
 check('«عن التطبيق»: today\'s earlier sessions in the review, and the last place in the ayah\'s words', about.includes('ومعها جلساتي السابقة اليوم على هذا الجهاز') && about.includes('بكلمات الآية التي وقفتُ عندها ورقمها'));
+// RV 12-15 #9: no contradiction left after FC (the fath on the mushaf page when he asks, from the recording)
+{
+  const { readFileSync } = await import('node:fs');
+  for (const m of [undefined, 'mushaf'] as const) {
+    const tools = JSON.stringify(liveConfig('warsh', m));
+    check(`RV#9 ${m ?? 'talk'}: set_option screen no longer says «there is never a fath» on the page`, !tools.includes('there is never a fath') && tools.includes('a fath there only when he asks'));
+  }
+  const skill = readFileSync('skills/warsh-hifz-listener.md', 'utf8');
+  check('RV#9 skill: the page gives the fatḥ when asked, from the recording; none unasked; none on the page in prayer', !skill.includes('never a fatḥ, not even') && skill.includes('the fatḥ only when I ask') && skill.includes('no fatḥ on the page there'));
+}
 process.exit(failed ? 1 : 0);
