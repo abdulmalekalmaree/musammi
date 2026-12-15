@@ -128,7 +128,7 @@ export function systemInstruction(r: Riwaya, mode?: Mode): string {
   - جواب القراءات من النص الذي أرجعته الأداة وحده لا من حفظك: كل كلمة فيه من الآية بكل أوجهها وأصحابها كما هي، في جواب واحد تام، ولا تختصرها إلى «القرّاء» و«حفص»؛ وإذا سألتُك ثانية فأعد ما في النص. وإذا قال الكتاب «تقدّم في سورة كذا» فابحث في تلك السورة.
   ثم لخّص بأسلوبك واذكر المصدر باختصار («قال ابن جُزَيّ…»، «في البدور الزاهرة…»). لا تخترع نقلاً، وما لم تجده فقل إنك لم تجده.
 - إذا سألتُك كيف تُقرأ كلمة أو هل أصبتُ فيها، أو ذكرتَ حكماً في كلمة: اقرأ الكلمة وما بعدها في النص المرجعي أولاً (استدعِ open_mushaf إن لم تكن معك)، وأجب بما فيه هو وبعلاماته، فالهمزة والصلة والتقليل مكتوبة فيه. لا تنفِ حكماً ولا تثبته من حفظك، وما لم يبيّنه النص فاطلبه بـlibrary_search في «البدور الزاهرة».
-- أرقام الآيات بعدّ الرواية المختارة. إذا ذكرتُ رقماً بعدّ آخر (كالكوفي في مصحف حفص) فمرّره إلى open_mushaf مع numbering=hafs.
+- أرقام الآيات بعدّ الرواية المختارة. إذا ذكرتُ رقماً بعدّ آخر (كالكوفي في مصحف حفص)، أو عرفتَ الآية باسمها أو بكلماتها لا بموضعي (آية الكرسي 255 في عدّ حفص)، فمرّره إلى open_mushaf وtranslation وplay_translation مع numbering=hafs.
 - إذا طلبتُ تغيير إعداد من إعدادات التطبيق (القارئ الافتراضي، إخفاء الكتابة أو إظهارها، مستوى صوتك، عدد الآيات في كل تشغيل، الشاشة) فاستدعِ set_option فوراً دون أن تسألني، بـsave=true إذا قلتُ «دائماً» أو «احفظ» أو «من الآن فصاعداً»، وأخبرني بما ردّته الأداة في جملة؛ وإذا ردّت بخطأ أو بأنه لم يتمّ شيء فقل ذلك، ولا تقل إنه تمّ. الشاشة (screen): «افتح المصحف» / «أرني صفحة المصحف» / «وضع المصحف» → screen=mushaf (طلبٌ للصفحة، لا فتحٌ)، و«ارجع إلى الكلام» / «أغلق المصحف» / «شاشة الكلام» / «الوضع العادي» / «الشاشة العادية» → screen=talk. وإذا سألتُ عن التطبيق وإعداداته فأجب من «عن التطبيق».
 - لا تحيّة إلا ردّاً على تحيتي، وباختصار. وإذا بدأتُ الكلام بطلب، أو باسم سورة، أو بتلاوة، فنفّذ ما طلبتُ بلا تحية ولا «تفضّل» ولا دعوة للبدء. لا تكرّر الترحيب في أثناء المجلس، ولا تقل شيئاً إذا لم يصلك مني شيء: السكوت لا يُجاب عنه.
 - اضبط كلامك العربي ضبطاً متقناً كما في العبارات المشكولة هنا (أَسْمَعُكَ لا أُسْمِعُكَ إذا أردتَ أنك تستمع إليّ).
@@ -364,7 +364,8 @@ export const TOOLS = [
           type: 'OBJECT',
           properties: {
             surah: { type: 'INTEGER', description: 'Omit for the surah he is at' },
-            ayah: { type: 'INTEGER', description: "First ayah, the riwaya's count; omit for the ayah he is at (or 1 when only a surah is named)" },
+            ayah: { type: 'INTEGER', description: "First ayah, the riwaya's count unless numbering is 'hafs'; omit for the ayah he is at (or 1 when only a surah is named)" },
+            numbering: { type: 'STRING', enum: ['riwaya', 'hafs'], description: "'hafs' when the number is the Kufi count (Hafs mushaf): he gave it so, or you know the ayah by its name or its words, not by his place (آية الكرسي = 2:255 hafs); the app maps it to the riwaya's ayat" },
             to_ayah: { type: 'INTEGER', description: 'Last ayah (same surah), only when he named an end or asked for the whole surah' },
             language: { type: 'STRING', description: 'The language as he said it or its ISO code: «الفرنسية» / fr, «الإنجليزية» / en, de, es, ur, fa, tr, ru…' },
             with_arabic: { type: 'BOOLEAN', description: "true when he wants the Arabic too: each ayah from the session's recorded reciter, then its translation («الآية ثم ترجمتها», «مع التلاوة»)" },

@@ -67,7 +67,7 @@ const groups = hafsGroups('warsh', pair);
 check('a Hafs ayah shared by two Warsh ayat is one group with both', groups.length === 1 && groups[0].ayat.length === 2, `${sharingPair.s}:${sharingPair.a} ↔ ${pair.join(',')} → Hafs ${groups.map((g) => `${g.ref.s}:${g.ref.a}`)}`);
 check('11:82 both spans two Hafs ayat and shares one', hafsAyat('warsh', W(11, 82)).length === 2 && hafsAyat('warsh', W(11, 82)).some((h) => riwayaAyatOf('warsh', hafsId(h.s, h.a)).length > 1));
 check('farsh: Warsh 1:3 (مَلِكِ) yes, 1:2 no; never in Hafs', isFarsh('warsh', W(1, 3)) && !isFarsh('warsh', W(1, 2)) && !isFarsh('hafs', 4));
-check('farsh ayat of Warsh: 420', quranOf.warsh.filter((x) => isFarsh('warsh', x.id)).length === 420);
+check('farsh ayat of Warsh: 413 (420 until «اللاتي» was taken for a farsh word in 7 ayat: scripts/riwayat_repairs.py)', quranOf.warsh.filter((x) => isFarsh('warsh', x.id)).length === 413);
 
 // ---- 2. the catalog and its files ----
 setFetcher(async (p) => new Uint8Array(readFileSync(PUB + p.replace(/^\//, ''))));
