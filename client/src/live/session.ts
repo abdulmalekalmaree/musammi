@@ -1011,6 +1011,7 @@ export class RecitationSession {
   private playThin = false; // the last play_recitation refused was a request verb alone while he recited (playMidRecitation)
   private playAskAt = 0; // a finished stretch of his asked to hear a recitation, not yet answered by one (askedToPlay)
   private shownPage = 0; // the mushaf page he turned to last (mushaf mode): «من أول الصفحة»
+  private lineS = 0; // the surah the place line names (onPosition); 0: no place of his on it (none yet, an exam)
   // …and when he turned to it with his place kept (openAt): reading on from that page is a move, not ayat left out
   // (hits: the tracker's words followed so far when he turned: what he reads at his own place after that undoes it)
   private turned: { page: number; at: number; hits: number } | null = null;
@@ -1179,6 +1180,7 @@ export class RecitationSession {
     const name = m.surahs.find((x) => x.no === at.s)?.name_ar ?? '';
     const short = riwayaOf(m.key).short;
     this.ev.onPosition(`سورة ${name} · من الآية ${at.a}`);
+    this.lineS = at.s;
     this.ev.onReciting(this.current);
     this.ev.onEvent(`resumed ${at.s}:${at.a} w${r.w} (${r.ago} min after)`);
     this.prefetchFath();
@@ -3797,6 +3799,7 @@ export class RecitationSession {
         if (split && moved) this.ev.onEvent(`split by a cut inside his voice: «${split.said}» read as «${this.tracker.printed(split.from, split.to)}»`);
         this.countFarsh();
         this.reveal(moved);
+        if (moved) this.followLine(before.hits);
         this.heardWords += chunkWords;
         const got = chunkHits();
         if (got > 0) this.noteRead();
@@ -4123,8 +4126,10 @@ export class RecitationSession {
     }
     if (!this.heardText) this.heardFrom = this.tracker.matched;
     const m0 = this.tracker.matched;
+    const h0 = this.tracker.hits.length;
     const moved = this.tracker.feedLatin(t);
     this.reveal(moved);
+    if (moved) this.followLine(h0);
     // letters that read as no words near his place (in 11-08 23:00 «troisième», «bilişim», «posible», «ही» for his quiet
     // recitation) are still «unheard»: the ring's «قرّب الهاتف أو ارفع صوتك» is right for them
     if (!moved) return;
@@ -4187,6 +4192,24 @@ export class RecitationSession {
     // words before its last 24 and was placed and followed from there: 2:59, 2:89, 4:90 read whole, X5/X14 12-06)
     const ws = normalizeTranscript(chunk).split(' ').filter((w) => w.length >= 2);
     this.unplaced = notAyahWords([...this.unplaced, ...ws]).slice(-Math.max(24, ws.length));
+  }
+
+  /** The place line follows him into the next surah: it named the surah of the place opened, found or resumed only,
+   *  and stayed on «سورة فاطر · من الآية 1» for 41 minutes while he recited Ya-Sin and as-Saffat on from it (12-08
+   *  10:23, V2 N1). His place is the last word read before the word due (not the word a slip into a similar ayah
+   *  reached, tracker.dueAt); the line changes only when its surah does (one number compared per chunk), and names the
+   *  first ayah of it this chunk read (`from`: the tracker's hits before the chunk). */
+  private followLine(from: number) {
+    if (!this.lineS || this.exam) return;
+    const t = this.tracker;
+    const k = t.dueAt() - 1;
+    const now = k >= 0 ? t.ayahAt(k) : undefined;
+    if (!now || now.s === this.lineS) return;
+    this.lineS = now.s;
+    const at = t.hits.slice(from).map((h) => t.ayahAt(h)).find((x) => x?.s === now.s) ?? now;
+    const name = this.deps.mushaf.surahs.find((x) => x.no === at.s)?.name_ar ?? '';
+    this.ev.onPosition(`سورة ${name} · من الآية ${at.a}`);
+    this.ev.onEvent(`place line: ${at.s}:${at.a} (read on into it)`);
   }
 
   // ── mushaf mode ────────────────────────────────────────────────────────
@@ -4436,6 +4459,7 @@ export class RecitationSession {
     this.current = { s: at.s, a: at.a };
     const name = m.surahs.find((x) => x.no === at.s)?.name_ar ?? '';
     this.ev.onPosition(how === 'chosen' ? `سورة ${name} · من الآية ${at.a}` : `سورة ${name} · الصفحة ${page}`);
+    this.lineS = at.s;
     this.ev.onReciting(this.current);
     this.ev.onEvent(`page ${page} (${at.s}:${at.a})${how === 'chosen' ? ' chosen' : ''}`);
     this.shownPage = page;
@@ -4831,6 +4855,7 @@ export class RecitationSession {
     this.current = { s: at.s, a: at.a };
     const name = m.surahs.find((x) => x.no === at.s)?.name_ar ?? '';
     this.ev.onPosition(`سورة ${name} · من الآية ${at.a}`);
+    this.lineS = at.s;
     this.ev.onReciting(this.current);
     this.ev.onEvent(`placed ${at.s}:${at.a}`);
     this.prefetchFath();
@@ -5303,6 +5328,7 @@ export class RecitationSession {
             this.current = { s: range[0].s, a: range[0].a };
             const name = m.surahs.find((x) => x.no === range[0].s)?.name_ar ?? '';
             this.ev.onPosition(`سورة ${name} · من الآية ${range[0].a}`);
+            this.lineS = range[0].s;
             this.ev.onReciting(this.current);
             // on the page, a place he asked for is shown at once (2026-11-19 21:07–21:09: «خذني إلى سورة الشعراء عند قصة
             // نوح» three times, «تفضّل، أنا معك» and the page where it was; it only ever followed words recited there)
@@ -5331,6 +5357,7 @@ export class RecitationSession {
           const q = await this.deps.nextExamQuestion({ surah: args.surah, juz: args.juz });
           this.ev.onCard({ title: `السؤال ${q.n} · ${q.title}`, text: q.cue });
           this.ev.onPosition(`الاختبار · السؤال ${q.n}`); // not the place recited before the exam
+          this.lineS = 0;
           this.openExam(q.ayat);
           if (this.exam) this.exam.asked = `السؤال ${q.n}: ${q.question} (على الشاشة: «${q.cue}»)، والجواب المتوقَّع (EXPECTED، لا تكشفه): «${q.expected}»`;
           response = { number: q.n, say_exactly: q.question, cue_shown_on_screen: q.cue, EXPECTED: q.expected };
