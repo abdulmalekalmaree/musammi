@@ -42,7 +42,9 @@ check('ZWJ dropped (17:7 Doori)', normalizeArabic('ليس‍وا') === 'ليسو
 // every c is still normalizeArabic(t), in all 8 riwayat
 for (const k of ['warsh', 'qaloon', 'hafs', 'shouba', 'doori', 'soosi', 'bazzi', 'qumbul']) {
   const q: any[] = JSON.parse(readFileSync(`client/public/riwayat/${k}/quran.json`, 'utf8'));
-  const bad = q.filter((x) => normalizeArabic(x.t) !== x.c);
+  // (Warsh's «اللاتي», printed without its dagger alif: c has Hafs's letters «الاتي», scripts/riwayat_repairs.py)
+  const lati = (c: string) => (k === 'warsh' ? c.replace(/(^| )(و?)الاتي(?= |$)/g, '$1$2التي') : c);
+  const bad = q.filter((x) => normalizeArabic(x.t) !== lati(x.c));
   check(`${k}: c = normalizeArabic(t) in every ayah`, bad.length === 0, bad.slice(0, 2).map((x) => `${x.s}:${x.a}`));
   check(`${k}: no ۩ or ZWJ left in c`, !q.some((x) => /[۩‌‍ٮ]/.test(x.c)), '');
 }
