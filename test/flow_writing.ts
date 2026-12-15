@@ -15,9 +15,9 @@ const check = (label: string, ok: boolean, info: unknown) => {
 const base = 'client/public/riwayat';
 const warsh: any[] = JSON.parse(readFileSync(`${base}/warsh/quran.json`, 'utf8'));
 const W = (t: string, ok: boolean, at?: number) => ({ t, ok, at });
-/** The screen: its lines joined by « / » (a new line), each its words. */
+/** The screen: its lines joined by « / » (a new line) or « ‖ » (a new passage below a separator), each its words. */
 const text = (lines: any[], quran: any[] | null = warsh) =>
-  flowItems(lines, quran ?? undefined).map((i) => ('brk' in i ? '/' : i.w.t)).join(' ');
+  flowItems(lines, quran ?? undefined).map((i) => ('brk' in i ? (i.move ? '‖' : '/') : i.w.t)).join(' ');
 const printedWords = (x: { t: string }) => x.t.split(/\s+/).filter((w) => /[\u0621-\u064A\u0671-\u06D3]/.test(w)); // (no sajda or hizb sign, no number)
 /** The mushaf's words of ayah id from word `from` to word `to` (inclusive; its number after its last word). */
 const M = (id: number, from: number, to?: number) => {
@@ -75,7 +75,7 @@ const baqara = [
   L('(تلاوة لم أتابعها)'),
   L(131015, -131016, 131017, 131018, 131019, 131020, 131021, 131999),
 ];
-check('11-30 2:123 → 2:124 from its 16th word: a new line', text(baqara) === `${M(130, 5, 13)} / ${M(131, 15)}`, text(baqara));
+check('11-30 2:123 → 2:124 from its 16th word: a new passage', text(baqara) === `${M(130, 5, 13)} ‖ ${M(131, 15)}`, text(baqara));
 
 // 11-27 20:48, 31:14: he left out «وصاحبهما في الدنيا معروفا» and said it after («أعد»): the mushaf's words, never his
 const luqman = [L(...Array.from({ length: 13 }, (_, k) => 3478000 + k)), L(3478017, 3478018, 3478019, 3478020, 3478021)];
@@ -88,7 +88,7 @@ check('11-27 31:14 a phrase left out (4 words) between runs: the mushaf\'s words
 const lone = [L(1994010), L(1995007)];
 check('11-21 two lone words 9 apart: not written', text(lone) === '', text(lone));
 const s0321 = [L('يَشْهَدُ', 'بِمَآ'), L(657006, 657007, 657008), L(657001), L(571005, 571006, 571007, 571008, 571009, 571010, 571011, 571999)];
-check('12-05 03:21 a lone word 4 words before a run: not written', text(s0321) === `${M(571, 5)} / ${M(657, 6, 8)}`, text(s0321));
+check('12-05 03:21 a lone word 4 words before a run: not written; 4:79 below', text(s0321) === `${M(657, 6, 8)} ‖ ${M(571, 5)}`, text(s0321));
 const khabir = [L(3243014, 3243015, 3243016, 3243017, 3243999), L(-3244000), L(3244004)];
 check('11-19 27:90 → a lone «خير» of 27:91: not written', text(khabir) === M(3243, 14), text(khabir));
 
@@ -97,8 +97,8 @@ const shuara = [L(3085006, 3085007, 3085008, 3085009, 3085999), L('(تلاوة �
 check('11-19 26:159 lost whole between two runs: written', text(shuara) === `${M(3085, 6)} ${M(3086, 0)} ${M(3087, 0)}`, text(shuara));
 // 11-27 15:50 29:10, 22 words not followed («ولئن جاء نصر من ربك …» in the transcript): too long to vouch for, a new line
 const far = [L(3478000, 3478001), L(3478025, 3478026)];
-check('a run of 22 words never followed: a new line', text(far) === `${M(3478, 0, 1)} / ${M(3478, 25, 26)}`, text(far));
-check('9 words between two runs: a new line', text([L(3478000, 3478001), L(3478011, 3478012)]) === `${M(3478, 0, 1)} / ${M(3478, 11, 12)}`, 0);
+check('a run of 22 words never followed: a new passage', text(far) === `${M(3478, 0, 1)} ‖ ${M(3478, 25, 26)}`, text(far));
+check('9 words between two runs: a new passage', text([L(3478000, 3478001), L(3478011, 3478012)]) === `${M(3478, 0, 1)} ‖ ${M(3478, 11, 12)}`, 0);
 check('8 words between two runs: written', text([L(3478000, 3478001), L(3478010, 3478011)]) === M(3478, 0, 11), 0);
 
 // read wrong first, right later: once, in place; nothing followed: nothing written; the last word not followed: written
@@ -124,8 +124,31 @@ check('no «⋯» anywhere', [s0242, sajda, baqara, luqman, lone, again].every((
 // without the mushaf (not loaded): the words read right alone, a new line between two that are not neighbours
 check('without the mushaf: words read right, new lines', text(sajda, null) === `${M(3498, 1, 1)} / ${M(3498, 3, 5)} / ${M(3498, 8)} ${M(3499, 0, 1)}`, text(sajda, null));
 
-// ── 12-07/12-08 (owner's screen recordings; archive/campaign-2026-12-15/V1-instructions.md #17 #18) ──
+// ── 12-07/12-08 (owner's screen recordings; archive/campaign-2026-12-15/V1-instructions.md #2 #17 #18) ──
 const T = (t: string) => ({ who: 'teacher', text: t });
+const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, k) => M(from + k, 0)).join(' ');
+// #2 12-07 00:34 (rec 02:03-02:23 «إما أن تحذف الكتابة أو يكون هناك فاصل في الأسفل وتحته كتابة الموضع الجديد»): 80:8-32
+// read, then 4:165 (Warsh) in the same line: it was written ABOVE ʿAbasa (the mushaf's order); now below, after a separator
+const abasa = [
+  L(...Array.from({ length: 5764 - 5741 + 1 }, (_, k) => 5741 + k).flatMap((id) => {
+    const n = printedWords(warsh.find((y) => y.id === id)!).length;
+    return [...Array.from({ length: id === 5764 ? 1 : n }, (_, k) => id * 1000 + k), ...(id === 5764 ? [] : [id * 1000 + 999])];
+  })),
+  L(5764001, 5764999),
+  L(5765000, 5765001, 5765002, 5765999, ...Array.from({ length: 13 }, (_, k) => 657000 + k), 657999),
+  { who: 'you', text: 'اه، كتبها فوق وكان تحتها آيات سورة عبس.' },
+];
+check('#2 12-07 00:34 80:8-32 then 4:165: the new place below a separator', text(abasa) === `${range(5741, 5765)} ‖ ${M(657, 0)}`, text(abasa).slice(-160));
+// the order read, not the mushaf's: a move back to an earlier surah, then on to a later place: each below the last
+const three = [L(3478000, 3478001, 3478002), L(131000, 131001, 131002), L(5741000, 5741001)];
+check('three places in the order read, each below the last', text(three) === `${M(3478, 0, 2)} ‖ ${M(131, 0, 2)} ‖ ${M(5741, 0, 1)}`, text(three));
+// a word read again inside a passage left before goes to its place there, the passage he is in stays the last
+const back = [L(3478000, 3478001, -3478002, 3478003), L(131000, 131001), L(3478002)];
+check('a word of the passage before read again: in its place, no new passage', text(back) === `${M(3478, 0, 3)} ‖ ${M(131, 0, 1)}`, text(back));
+// near the passage he is in (a cut, a few words lost or said again): the same passage
+check('a few words on, or back: the same passage, the mushaf\'s order', text([L(3478005, 3478006), L(3478000, 3478001), L(3478012, 3478013)]) === M(3478, 0, 13), 0);
+check('a lone word 3 words back, not bridged: not written', text([L(3478005, 3478006), L(3478001), L(3478012, 3478013)]) === M(3478, 5, 13), 0);
+
 // #17 12-07 01:34 (rec 00:54-01:23 «كتب «إن الذين كفروا وظلموا»، وأنا لم أقرأها… لم يكن ينبغي أن تبقى تلك الكلمة مكتوبة
 // طائشة»): 4:165 read; «من يطع» (4:80) got «أعِد»; then «إن الذين كفروا وصدوا عن سبيل الله قد ضلوا ضلالا بعيدا» (4:166),
 // saved with «إن الذين كفروا» on 4:167's head (same opening) and «الله» on 4:167's 7th word. Before: «… بعيدا ١٦٦ إن الذين

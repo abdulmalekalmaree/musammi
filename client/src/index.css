@@ -380,6 +380,12 @@ button {
   color: var(--parchment);
 }
 
+/* the Quran-only writing: a new place he moved to, below the passage before it (owner 2026-12-07 00:34) */
+.line.you.flow.moved {
+  border-top: 1px solid var(--rule);
+  padding-top: 10px;
+}
+
 /* a word of the mushaf his stretch reached but was not followed at: a doubt, not a verdict */
 .line.you .dim {
   color: var(--doubt);

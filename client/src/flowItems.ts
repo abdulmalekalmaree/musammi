@@ -8,6 +8,9 @@
 // - Where he moved to another place (an ayah far away, or a long run of words never followed) a new line starts, with
 //   no mark: two words that are not neighbours are never written side by side as if they were the ayah (11-29 18:20,
 //   32:1 «تَنزِيلُ لَا رَيْبَ فِيهِ اِ۬لْعَٰلَمِينَ»).
+// - The places are written in the order he read them (owner 2026-12-07 00:34, after 80:32 → 4:165: «إما أن تحذف الكتابة
+//   أو يكون هناك فاصل في الأسفل وتحته كتابة الموضع الجديد»): a passage is one or more lines in the mushaf's order, and a
+//   move to a place far from the passage he was in starts a new passage below, after a visible separator (`move`).
 // - Nothing is written as read that he did not read: no fill across a played «أعِد» (12-08 12:11, «فأنى تؤفكون» then
 //   «أعِد»: «تُصْرَفُونَ» was written as read), no stray lone word (12-07 01:34: «الله» of 4:167 filled «وظلموا لم يكن» before
 //   it: «لم يكن ينبغي أن تبقى تلك الكلمة مكتوبة طائشة»), no ayah head the tracker put on the next ayah that opens alike
@@ -20,7 +23,8 @@ import type { YouWord } from './live/session';
 import { normalizeArabic } from './utils/arabic';
 import { isRedo } from './utils/writing';
 
-export type FlowItem = { at: number; w: YouWord } | { brk: true; at: number };
+/** brk: a new line; move: a new passage (he moved to another place), written below a separator. */
+export type FlowItem = { at: number; w: YouWord } | { brk: true; at: number; move?: true };
 type Ayah = { id: number; a: number; t: string };
 type Line = { who?: string; text?: string; words?: YouWord[] };
 
@@ -34,6 +38,7 @@ const NUMBER = 999; // the ayah's number (YouWord.at)
 // 26:176 → 26:177 …). Between 9 and 14 nothing was sure either way: a new line, which says nothing false.
 // A lone word (no word read right just before or after it) is written only where it stands inside his recitation: bridged
 // to words read right on both sides, or within SMALL of one (12-07 01:34: «الله» bridged 3 words on one side only, a stray).
+// RUN is also how far from the passage he is in a place still belongs to it; farther, a move: a new passage.
 const SMALL = 2;
 const SEEN = 4;
 const RUN = 8;
@@ -70,6 +75,7 @@ export function flowItems(lines: Line[], quran?: Ayah[], shown = 600): FlowItem[
   const seen = new Set<number>(); // the places his stretches reached, followed or not
   const lastOf = new Map<number, number>(); // (without the mushaf) ayah id → its last word's place, from the lines
   const numOf = new Map<number, string>(); // (without the mushaf) ayah id → its number as written in the lines
+  const order: number[] = []; // the places read right, in the order he read them
   const lineOf = new Map<number, number>(); // a place → the line it was first read right in
   const lastLine = new Map<number, number>(); // a place → the last line it was read right in
   const redone = new Set<number>(); // his lines a played «أعِد» answered (the line just before it)
@@ -88,6 +94,7 @@ export function flowItems(lines: Line[], quran?: Ayah[], shown = 600): FlowItem[
         seen.add(at);
         if (w.ok && !right.has(at)) {
           right.set(at, w);
+          order.push(at);
           lineOf.set(at, li);
         }
         if (w.ok) lastLine.set(at, li);
@@ -164,9 +171,42 @@ export function flowItems(lines: Line[], quran?: Ayah[], shown = 600): FlowItem[
     }
   }
 
-  const ats = [...right.keys()].filter(inBook).sort((a, b) => a - b).slice(-shown);
+  // the passages: a place joins the passage it lies inside, else the passage he is in when near it (RUN words), else
+  // starts a new one; a passage that grows near another takes it in (his return to where he was, a stray or a false
+  // start between: 11-22 23:33, «ما أنت إلا بشر مثلنا» of 26:154 put on 26:186, then on from 26:154's «فأت بآية»).
+  // They are written in the order he was last in them: the place he is reading now is the last, at the bottom.
+  const rankOf = (at: number) => (book ? book.rank.get(at)! : at);
+  const near = (a: number, b: number) =>
+    book ? Math.abs(rankOf(b) - rankOf(a)) - 1 <= RUN : Math.abs(Math.floor(a / 1000) - Math.floor(b / 1000)) <= 1;
+  type Passage = { min: number; max: number; places: number[]; last: number };
+  const touch = (g: Passage, h: Passage) => (g.min <= h.max && h.min <= g.max) || near(g.max, h.min) || near(h.max, g.min);
+  const latest = order.filter((at) => right.has(at) && inBook(at)).slice(-shown);
+  let passages: Passage[] = [];
+  let cur: Passage | undefined;
+  latest.forEach((at, step) => {
+    const inside = passages.find((g) => g.min <= at && at <= g.max);
+    if (inside) return void inside.places.push(at);
+    if (cur && (near(cur.max, at) || near(at, cur.min))) {
+      cur.places.push(at);
+      cur.min = Math.min(cur.min, at);
+      cur.max = Math.max(cur.max, at);
+      cur.last = step;
+    } else passages.push((cur = { min: at, max: at, places: [at], last: step }));
+    const g = cur;
+    for (let h = passages.find((x) => x !== g && touch(g, x)); h; h = passages.find((x) => x !== g && touch(g, x))) {
+      g.places.push(...h.places);
+      g.min = Math.min(g.min, h.min);
+      g.max = Math.max(g.max, h.max);
+      passages = passages.filter((x) => x !== h);
+    }
+  });
+  passages.sort((a, b) => a.last - b.last);
+
   const out: FlowItem[] = [];
+  const done = new Set<number>();
   const write = (at: number) => {
+    if (done.has(at)) return;
+    done.add(at);
     const w = right.get(at);
     const t = book?.text.get(at);
     // the word read right, as the session wrote it (with its Hafs marks) when it is the mushaf's word whole
@@ -175,22 +215,31 @@ export function flowItems(lines: Line[], quran?: Ayah[], shown = 600): FlowItem[
     const num = book ? book.last.has(at) && book.num.get(id) : lastOf.get(id) === at && numOf.get(id);
     if (num) out.push({ at: id * 1000 + NUMBER, w: { t: num, ok: true, at: id * 1000 + NUMBER } });
   };
-  let prev: number | undefined;
-  for (const at of ats) {
-    let fill = prev === undefined ? [] : between(prev, at);
-    // a line's first word: the ayah's opening word or two that were not followed before it (12-05 02:42, «حتى» at a
-    // cut's head), when it stands among words read right
-    if (book && (prev === undefined || !fill) && at % 1000 > 0 && at % 1000 <= SMALL && read(at + 1)) {
-      const head = Array.from({ length: at % 1000 }, (_, k) => at - (at % 1000) + k);
-      if (prev === undefined || head[0] > prev) {
-        if (prev !== undefined) out.push({ brk: true, at });
-        head.forEach(write);
-        fill = [];
-      }
-    } else if (!fill) out.push({ brk: true, at });
-    (fill ?? []).forEach(write);
-    write(at);
-    prev = at;
+  const brk = (at: number, move?: true) => {
+    const last = out[out.length - 1];
+    if (!last) return; // nothing written yet
+    if ('brk' in last) return void (move && (last.move = true)); // no empty line: the break before keeps the move
+    out.push(move ? { brk: true, at, move } : { brk: true, at });
+  };
+  for (const g of passages) {
+    brk(g.min, true);
+    let prev: number | undefined;
+    for (const at of g.places.sort((a, b) => a - b)) {
+      let fill = prev === undefined ? [] : between(prev, at);
+      // a line's first word: the ayah's opening word or two that were not followed before it (12-05 02:42, «حتى» at a
+      // cut's head), when it stands among words read right
+      if (book && (prev === undefined || !fill) && at % 1000 > 0 && at % 1000 <= SMALL && read(at + 1)) {
+        const head = Array.from({ length: at % 1000 }, (_, k) => at - (at % 1000) + k);
+        if (prev === undefined || head[0] > prev) {
+          if (prev !== undefined) brk(at);
+          head.forEach(write);
+          fill = [];
+        }
+      } else if (!fill) brk(at);
+      (fill ?? []).forEach(write);
+      write(at);
+      prev = at;
+    }
   }
   return out;
 }
