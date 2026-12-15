@@ -4,7 +4,7 @@
 // from nowhere). One ayah unless he named an end (audio.ts namesAnEnd); 20 at most a call (the connection hands over
 // at 7.5–9 min); none in salat.
 import { namesAnEnd } from '../live/audio';
-import { ayahIdOf, hafsGroups, registerRiwaya, hafsMapLoaded } from './hafs';
+import { ayahIdOf, hafsGroups, registerRiwaya, hafsMapLoaded, hafsRange } from './hafs';
 import { citation, findTranslation, loadCatalog, type TranslationEntry } from './catalog';
 import { translationOfAyat, voiceText } from './loader';
 import { openTranslation, trState } from './store';
@@ -64,12 +64,17 @@ export async function translationTool(args: Record<string, unknown>, ctx: ToolCo
   const s = Number(args.surah) || ctx.current?.s || 0;
   const surah = ctx.surahs.find((x) => x.no === s);
   if (!surah) return { error: 'لم تُذكر السورة ولا يُعرف موضعه. اسأله أي آية يريد ترجمتها.' };
-  const from = Number(args.ayah) || (s === ctx.current?.s ? ctx.current.a : 1);
-  if (from < 1 || from > surah.ayah_count) return { error: `ليس في سورة ${surah.name_ar} آية ${from} بعدّ هذه الرواية (آياتها ${surah.ayah_count}).` };
-  let to = Number(args.to_ayah) || from;
   const notes: string[] = [];
   // the model fills in a range by itself (play_recitation, 2026-10-30): one ayah unless he named an end
-  if (to > from && ctx.said.trim() && !namesAnEnd(ctx.said)) {
+  const oneOnly = (from: number, to: number) => to > from && !!ctx.said.trim() && !namesAnEnd(ctx.said);
+  // an ayah the model knows by name or by heart is numbered in Hafs's count (Ayat al-Kursi 2:255 = Warsh 2:253–254):
+  // numbering=hafs maps it here, the one-ayah rule then taken on Hafs's numbers (12-10 22:49)
+  const hafs = String(args.numbering ?? '') === 'hafs' && ctx.riwaya !== 'hafs' && Number(args.ayah) > 0 ? hafsRange(ctx.riwaya, s, Number(args.ayah), Number(args.to_ayah) || 0, oneOnly, notes) : null;
+  if (hafs && 'error' in hafs) return { error: `ليس في سورة ${surah.name_ar} آية ${Number(args.ayah)} بعدّ حفص.` };
+  const from = hafs ? hafs.from : Number(args.ayah) || (s === ctx.current?.s ? ctx.current.a : 1);
+  if (from < 1 || from > surah.ayah_count) return { error: `ليس في سورة ${surah.name_ar} آية ${from} بعدّ هذه الرواية (آياتها ${surah.ayah_count}).` };
+  let to = hafs ? hafs.to : Number(args.to_ayah) || from;
+  if (!hafs && oneOnly(from, to)) {
     to = from;
     notes.push(`لم يذكر أين يقف، فهذه الآية ${from} وحدها.`);
   }

@@ -11,7 +11,7 @@
 import type { Ayah, SurahInfo } from './reference';
 import type { RiwayaKey } from './riwayat';
 import { ayahSpan, marksOf, namesAnEnd, reciterOf, RECITERS } from './audio';
-import { hafsAyat, hafsMapLoaded, isFarsh, loadHafsMap, registerRiwaya } from '../translations/hafs';
+import { hafsAyat, hafsMapLoaded, hafsRange, isFarsh, loadHafsMap, registerRiwaya } from '../translations/hafs';
 
 export interface TrSource {
   id: string; // e.g. 'fr.leclerc'
@@ -317,11 +317,21 @@ export async function translationTool(h: TranslationHost, args: Record<string, u
   const s = Number(args.surah) || h.current?.s || 0;
   const info = m.surahs.find((x) => x.no === s);
   if (!info) return { error: 'لم تُعرف السورة: اسأله أي سورة وأي آية' };
-  const from = Math.min(Math.max(1, Number(args.ayah) || (Number(args.surah) ? 1 : h.current?.a || 1)), info.ayah_count);
-  let to = Math.min(Math.max(from, Number(args.to_ayah) || from), info.ayah_count);
   // the model fills in a range by itself (play_recitation, 2026-10-30): one ayah unless his words name an end or the
   // whole surah, as the prompt promises and the translation tool checks (review S9)
-  const one = to > from && !!h.said?.trim() && !namesAnEnd(h.said);
+  const oneOnly = (a: number, b: number) => b > a && !!h.said?.trim() && !namesAnEnd(h.said);
+  // an ayah numbered in Hafs's count (the model's memory: «Ayat al-Kursi» → 2:255, Warsh 2:253–254; 12-10 22:49)
+  const hafsNotes: string[] = [];
+  let asHafs: { from: number; to: number } | null = null;
+  if (String(args.numbering ?? '') === 'hafs' && m.key !== 'hafs' && Number(args.ayah) > 0) {
+    await hafsReady(m, h.base);
+    const r = hafsRange(m.key, s, Number(args.ayah), Number(args.to_ayah) || 0, oneOnly, hafsNotes);
+    if ('error' in r) return { error: `ليس في سورة ${info.name_ar} آية ${Number(args.ayah)} بعدّ حفص` };
+    asHafs = r;
+  }
+  const from = asHafs ? asHafs.from : Math.min(Math.max(1, Number(args.ayah) || (Number(args.surah) ? 1 : h.current?.a || 1)), info.ayah_count);
+  let to = asHafs ? asHafs.to : Math.min(Math.max(from, Number(args.to_ayah) || from), info.ayah_count);
+  const one = !asHafs && oneOnly(from, to);
   if (one) to = from;
   const ayat = m.quran.filter((x) => x.s === s && x.a >= from && x.a <= to);
   if (!ayat.length) return { error: 'لا توجد هذه الآية في مصحف الرواية' };
@@ -329,6 +339,7 @@ export async function translationTool(h: TranslationHost, args: Record<string, u
   const withArabic = truthy(args.with_arabic) || WITH_ARABIC.test(bare(h.said ?? ''));
   const { clips, notes } = await buildPlaylist({ mushaf: m, ayat, src, withArabic, reciter: h.reciter, base: h.base });
   if (one) notes.unshift(`لم يذكر أين يقف، فهذه الآية ${from} وحدها.`);
+  notes.unshift(...hafsNotes);
   if (!clips.some((c) => c.kind === 'tr')) return { error: 'لم يُبنَ شيء يُشغَّل' };
   h.play(clips);
   h.onEvent?.(`translation ${src.id} ${s}:${from}${to > from ? '–' + to : ''}${withArabic ? ' with arabic' : ''}: ${clips.length} clips`);
