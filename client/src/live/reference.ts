@@ -1155,7 +1155,12 @@ export class PositionTracker {
       this.ptr = back.end;
       took(back);
       // (the stretch begins with the word that was due: the place behind and his own open alike, see backFrom)
-      this.backFrom = was < this.words.length && simWord(ws[0], this.words[was]) >= 0.8 ? { ptr: was, trail: this.trail.length - ws.length, slip } : null;
+      // ...or it slid, halfway through his ayah, into the ENDING of an ayah two or more behind (not from its first word, up
+      // to its last word or the one before): memory sliding over a look-alike ending, which a «أعد» then names. 12-07
+      // 16:59, 126 s: mid 33:17 «…أو أراد بكم رحمة | وكان الله بما تعملون خبيرا» (33:2's ending) was followed back to
+      // 33:9 «…وكان الله بما تعملون بصيرا»: the «أعد» named «بصيرا» (33:9), the fath he asked for gave «بصيرا», and his
+      // wrong reading was then written as right under 33:9 twice (S1 #1). With no «أعد» it stays followed, as before.
+      this.backFrom = was < this.words.length && (simWord(ws[0], this.words[was]) >= 0.8 || this.endSlid(was, back.start, back.end)) ? { ptr: was, trail: this.trail.length - ws.length, slip } : null;
       return;
     }
     const from = this.ayat[this.words[Math.max(0, Math.min(this.ptr, this.words.length) - 1)].idx]; // last ayah reached
@@ -2171,6 +2176,18 @@ export class PositionTracker {
   pendingFits(): boolean {
     const last = normalizeTranscript(this.pending).trim();
     return !last || this.ptr >= this.words.length || this.callsNext(last) || simWord(last, this.words[this.ptr]) >= 0.72;
+  }
+
+  /** A stretch followed back from word `was` (due) to words start..end-1 (end: the next due there) that is a slide into an
+   *  ayah's ending: `was` is inside its ayah (not its first word), the ayah behind is two or more before it, the stretch
+   *  did not begin at that ayah's first word, and it reached that ayah's last word or the one before it. */
+  private endSlid(was: number, start: number, end: number): boolean {
+    const W = this.words, a = W[start]?.idx;
+    if (a === undefined || was <= 0 || was >= W.length || W[was].idx !== W[was - 1].idx || W[was].idx - a < 2) return false;
+    if (start === 0 || W[start - 1].idx !== a) return false;
+    let last = start;
+    while (last + 1 < W.length && W[last + 1].idx === a) last++;
+    return end >= last;
   }
 
   /** Since the mark he was followed back to a place behind him (backFrom): the word that was due before that, or -1. */

@@ -98,6 +98,47 @@ function session(at: [number, number, number?], withEar = false) {
   check('#15 control: an answer with a Persian kaf in it kept', cleanSpoken('السکوت علامة الرضا') !== '', cleanSpoken('السکوت علامة الرضا'));
 }
 
+// ── #1 a slip into a look-alike ENDING behind ───────────────────────────────────────────────────────────────────────
+{
+  // the tracker alone, his words as Google wrote them (16:59, 101-126 s), the range opened at 33:9
+  const t = new PositionTracker();
+  t.setRange(rangeFrom(mushaf.quran, 33, 9), false, mushaf.diffs);
+  t.matched = 6;
+  t.startAt(ayah(33, 16), 0);
+  const pos = () => { const p = t.position(); return p ? `${p.ayah.s}:${p.ayah.a}:${p.word}` : ''; };
+  let m: any;
+  for (const x of ['لا يؤمنون إلا قليلا', 'قل من ذا الذي يعصمكم من', 'الله إن أراد بكم', 'وان أراد', 'ورحمة']) { t.cut(); m = t.mark(); t.feed(x + ' '); }
+  check('#1 «…أو أراد بكم رحمة»: at 33:17 «ولا»', pos() === '33:17:15', pos());
+  t.cut(); m = t.mark(); t.feed('وكان الله بما تعملون خبيرا. ');
+  check('#1 «وكان الله بما تعملون خبيرا» mid 33:17: followed back to 33:9\'s ending, as before', pos() === '33:9:20', pos());
+  const was = t.wentBackSince(m);
+  check('#1 …noted as a going back that a «أعِد» may undo (wentBackSince)', was >= 0, was);
+  t.undoBack();
+  check('#1 …undone by the «أعِد»: his place is 33:17 «ولا» again', pos() === '33:17:15', pos());
+  // controls: a deliberate return to an ayah's FIRST word stays a return (study_1119's 27:35 case), and the ending of
+  // the ayah just before his (one behind) is no slide
+  const u = new PositionTracker();
+  u.setRange(rangeFrom(mushaf.quran, 33, 9), false, mushaf.diffs);
+  u.matched = 6;
+  u.startAt(ayah(33, 17), 15);
+  u.cut(); m = u.mark(); u.feed('يا أيها الذين آمنوا اذكروا نعمة الله عليكم إذ جاءتكم جنود ');
+  check('#1 control: a return to 33:9\'s first word from mid 33:17 is no slide (no undo)', u.wentBackSince(m) < 0, { pos: u.position()?.ayah.a, was: u.wentBackSince(m) });
+}
+{
+  // the session: the «أعِد» names 33:17 and the fath he asks for gives «ولا يجدون…» (live: «بصيرا», 33:9)
+  const x = session([33, 10, 7]); // (as live: «resumed 33:10 w7», the range from 33:5)
+  x.s.tracker.startAt(ayah(33, 16), 0);
+  for (const p of ['لا تمتعون إلا قليلا', 'قل من ذا الذي يعصمكم من', 'الله إن أراد بكم سوءا', 'أو أراد بكم رحمة']) { await x.read(3, null, p); x.silent(); }
+  await x.read(3, null, 'وكان الله بما تعملون خبيرا.');
+  const r = await x.reply('أعِد');
+  const on = x.events.find((e) => e.startsWith('«أعِد» on')) ?? '';
+  check('#1 the «أعِد» on «وكان الله بما تعملون خبيرا» plays', r.redo, { r, ev: x.events.slice(-6) });
+  check('#1 …and names 33:17 «ولا يجدون…», not 33:9 «بصيرا»', on.includes('الآية 17') && on.includes('يَجِدُونَ') && x.events.some((e) => e === 'went back on a slip: his place stays 33:17'), on);
+  await x.read(1, null, 'افتح');
+  const f = x.events.find((e) => e.startsWith('fath? ')) ?? '';
+  check('#1 …the fath he asks for gives «وَلَا يَجِدُونَ…»', f.includes('يَجِدُونَ') && !f.includes('بَصِير'), f);
+}
+
 // ── #8 a correction stated in words, unasked ────────────────────────────────────────────────────────────────────────
 {
   const x = session([4, 168, 0], true);
