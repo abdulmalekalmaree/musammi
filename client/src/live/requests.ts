@@ -92,11 +92,16 @@ export function asked(said: string): Asked {
   else if (/(^| )(مرتين|مرتان|جوج مرات)( |$)/.test(t)) out.times = 2;
   // steps: the same count said twice («ثلاث آيات ثلاث آيات», «ثلاثا ثلاثا»), or «في كل مرة»
   const twice = t.match(new RegExp(`(?:^| )(${NUM})(?:ا)? (?:${AYAT} )?\\1(?:ا)?(?= |$)`));
-  if (/(^| )ايه (ب)?ايه( |$)/.test(t)) out.chunk = 1;
-  else if (twice && value(twice[1])) out.chunk = value(twice[1]);
+  out.talqin = /(^| )(حفظني|احفظني|حفظلي|تحفظني|تحفظاني|تحفظوني|حفظوني|لقني|لقنني|نحفظ|احفظ|اتبعك|نتبعك)( |$)|(^| )(اريد|بغيت|نبغي|ابغي) (ان )?(احفظ|نحفظ)/.test(t) || undefined;
+  // «آية آية» is a lesson's step of one ayah with a talqin word («حفّظني آية آية»); said of a playback it means one
+  // after the other, all of them (12-14 23:21 at 164 s: «واذهب مع السورة كلها آية آية إلى الأخير», the model asked
+  // 1–34, the app cut it to 1–1; S3 point 5)
+  const all = /(^| )(كلها|كاملها|كامله|جميع|جميعها|التوالي|الاخير|اخرها|الاخر|اخر السوره|النهايه|نهايتها)( |$)/.test(t);
+  if (/(^| )ايه (ب)?ايه( |$)/.test(t)) {
+    if (out.talqin && !all) out.chunk = 1;
+  } else if (twice && value(twice[1])) out.chunk = value(twice[1]);
   else if (out.ayat && /(في |ف)?كل (مره|خطره|مقطع|تشغيل|نوبه)/.test(t)) out.chunk = out.ayat;
   if (out.chunk && !out.ayat) out.ayat = out.chunk;
-  out.talqin = /(^| )(حفظني|احفظني|حفظلي|تحفظني|تحفظاني|تحفظوني|حفظوني|لقني|لقنني|نحفظ|احفظ|اتبعك|نتبعك)( |$)|(^| )(اريد|بغيت|نبغي|ابغي) (ان )?(احفظ|نحفظ)/.test(t) || undefined;
   // «وليس التي بعدها», «لا، ليست التالية»: said to refuse the next one, not to ask for it (11-09 23:09: after Taha 72
   // played for «التي تشبهها», «…وليس التي بعدها» got 73). Not a bare «لا»: «لا، التي بعدها» asks for it.
   const NEXT = '(التاليه|التالي|التاليتين|التاليات|الموالية|الموالي|المواليه|الموالييه|المواليتين|المواليات|بعدها|زيد|زد)';

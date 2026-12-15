@@ -8,7 +8,7 @@
 // Run:   node /tmp/hw/req1215.mjs   (from the repo root; exit 1 on a failure)
 import { existsSync, readFileSync } from 'node:fs';
 import { RecitationSession, type MushafData } from '../client/src/live/session.ts';
-import { ayahWith } from '../client/src/live/requests.ts';
+import { asked, askedRange, ayahWith } from '../client/src/live/requests.ts';
 import { ayahSpan, marksOf } from '../client/src/live/audio.ts';
 
 const R = 'client/public/riwayat/warsh/';
@@ -289,6 +289,29 @@ S.finishYou?.();
 S.you = '';
 o = await setOpt('voice', 'low', 'وجعلنا الليل لباسا');
 check('the voice settings as before (no new check on them)', setCalls.join() === 'voice=low', setCalls.join());
+
+// ── S3 point 5 / 7a (session 12-14 23:21, Luqman by a named reciter) ──
+const c31 = () => 33;
+const all = 'شغّل من البداية بارك الله فيك، واذهب مع السورة كلها آية آية إلى الأخير';
+let f = askedRange({ surah: 31, from_ayah: 1, to_ayah: 34 }, asked(all), null, c31, 31);
+check('164 s: «…السورة كلها آية آية إلى الأخير»: no one-ayah step, the model\'s 1–34 kept (it was cut to 1–1)', !asked(all).chunk && f.args.to_ayah === 34 && !f.fixed.length, JSON.stringify(f));
+check('«حفّظني آية آية»: still a lesson of one ayah a step', asked('حفظني سورة الملك آية آية').chunk === 1, JSON.stringify(asked('حفظني سورة الملك آية آية')));
+check('«حفّظني السورة كلها آية آية»: talqin, all of it (no one-ayah cut)', asked('حفظني السورة كلها آية آية').talqin === true && !asked('حفظني السورة كلها آية آية').chunk);
+check('«واصل آية آية» (241 s): no step', !asked('نعم، واصل آية آية').chunk);
+reset();
+S.current = { s: 31, a: 33 };
+r = await call('play_recitation', { surah: 31, from_ayah: 34 }, 'واصل تشغيل سورة لقمان حيث انتهينا');
+check('474 s: ayah 34 of Luqman (Hafs\'s count; Warsh has 33): 33 played, the count said, not «missing»', /سورة لُقمَان 33$/.test(last()) && /من عدّ حفص/.test(String(r.result)) && events.some((e) => /Hafs's count → 33/.test(e)), `${last()} | ${String(r.result ?? r.error).slice(0, 80)}`);
+await played();
+reset();
+r = await call('play_recitation', { surah: 31, from_ayah: 7, to_ayah: 34 }, 'أكمل جميع الآيات على التوالي إلى أن تنتهي السورة');
+check('341 s: 7–34 → 7–33', /سورة لُقمَان 7–33$/.test(last()), last());
+S.stopMushaf();
+await played();
+reset();
+r = await call('play_recitation', { surah: 31, from_ayah: 20 }, 'شغل الآية العشرين من سورة لقمان');
+check('a number within the count stays as it is', /سورة لُقمَان 20$/.test(last()) && !events.some((e) => /Hafs's count/.test(e)), last());
+await played();
 
 S.stopMushaf();
 console.log(fails ? `${fails} FAILED` : 'all passed');

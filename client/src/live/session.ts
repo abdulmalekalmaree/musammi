@@ -5167,6 +5167,23 @@ export class RecitationSession {
           const here = this.lastRead ? { s: this.lastRead.s, a: this.lastRead.to } : undefined;
           const fit = askedRange(args, part ? { times: want.times } : want, this.lastPlayed, ayahCount, this.current?.s, here);
           if (fit.fixed.length) this.ev.onEvent(`asked «${said.trim().slice(0, 50)}»: ${fit.fixed.join(', ')}`);
+          // an ayah number past the surah's end in this riwaya's count is Hafs's (Kufi) count, the model's memory: 12-14
+          // 23:21 at 414 s and 484 s, Luqman 34 (Warsh has 33) refused three times as «missing from the recording» (S3 7a).
+          // It is mapped to this riwaya's ayah; a number within the count stays as it is (it may be this riwaya's own).
+          let countNote = '';
+          const sNow = Number(fit.args.surah) || this.current?.s || 0;
+          const cnt = !run && !part && m.key !== 'hafs' ? ayahCount(sNow) : 0;
+          for (const k of ['from_ayah', 'to_ayah'] as const) {
+            const v = Number(fit.args[k]) || 0;
+            if (!cnt || v <= cnt) continue;
+            const at = await this.deps.fromHafs(sNow, v).catch(() => null);
+            const a = at && at.s === sNow ? at.a : cnt;
+            this.ev.onEvent(`play_recitation ${k} ${v} past ${sNow}'s ${cnt} ayat in ${m.key}: Hafs's count → ${a}`);
+            fit.args[k] = a;
+            const name = m.surahs.find((x) => x.no === sNow)?.name_ar ?? '';
+            countNote = `عدد آيات سورة ${name} برواية ${riwayaOf(m.key).short} ${cnt}؛ فالرقم ${v} من عدّ حفص، وهو هنا الآية ${a}. `;
+          }
+          if (Number(fit.args.to_ayah) && Number(fit.args.from_ayah) > Number(fit.args.to_ayah)) fit.args.to_ayah = fit.args.from_ayah;
           const counted = !!part || fit.fixed.some((f) => f.startsWith('ayat'));
           const talqin = !run && (!!want.talqin || args.talqin === true || String(args.talqin) === 'true');
           // from_words: found by the client (audio.ts)
@@ -5191,7 +5208,7 @@ export class RecitationSession {
             const missing = r.span.missing ? `ليس في التطبيق تسجيل لـ«${args.reciter}» برواية ${riwayaOf(m.key).short}، فأخبره بذلك. ` : '';
             const what = played ? `الآيات ${played.from}${played.to > played.from ? '–' + played.to : ''} ` : '';
             const times = fit.times > 1 ? ` ${fit.times} مرات متتالية في هذا الاستدعاء الواحد (لا تستدعِه مرة أخرى للتكرار)` : '';
-            response = { result: `${twin?.note ?? ''}${missing}${partNote}${r.note}يُتلى الآن ${what}بصوت ${r.span.reciter} برواية ${riwayaOf(m.key).short}${times}. اسكت حتى ينتهي.${step}` };
+            response = { result: `${twin?.note ?? ''}${missing}${partNote}${countNote}${r.note}يُتلى الآن ${what}بصوت ${r.span.reciter} برواية ${riwayaOf(m.key).short}${times}. اسكت حتى ينتهي.${step}` };
           }
         } else if (c.name === 'play_translation') {
           response = await playTranslationTool({ mushaf: m, praying: this.praying, current: this.current, reciter: this.prefReciter || undefined, said: this.you || (Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : ''), play: (clips) => this.playClips(clips), onEvent: (e) => this.ev.onEvent(e) }, args);
