@@ -127,6 +127,7 @@ export interface SessionDeps {
   switchRiwaya: (key: RiwayaKey) => Promise<MushafData>; // loads it and updates the screen
   fromHafs: (surah: number, ayah: number) => Promise<{ s: number; a: number } | null>; // Kufi number → this riwaya
   pastSessions: () => string;
+  today?: () => string; // his earlier sessions today on this device, for session_review (utils/history.ts todayText)
   tafsir: (hafsId: number, book?: string) => Promise<Record<string, unknown>>;
   library: (book: string, query: string) => Promise<Record<string, unknown>>;
   nextExamQuestion: (opts: { surah?: number; juz?: number }) => Promise<{ n: number; title: string; cue: string; question: string; expected: string; ayat: { s: number; a: number }[] }>;
@@ -569,6 +570,8 @@ export function numberSaid(text: string): number {
 const DATA_ASKS: { rx: RegExp; tool: 'past_sessions' | 'session_review' }[] = [
   { rx: /(^| )(اين|فين|وين|في اي (ايه|سوره|موضع|صفحه)) ?(بقيت|وقفت|وصلت|توقفت|انتهيت|كنت)( |$).*(اخر مره|المره (الماضيه|السابقه|الفايته)|الجلسه (الماضيه|السابقه)|البارح|امس)|(^| )(فين|وين) (بقيت|وقفت|وصلت)( |$)|(^| )في اي ايه بقيت( |$)/, tool: 'past_sessions' },
   { rx: /(^| )(راجع الجلسه|ما (هي )?اخطائي|اين وصلنا|فين وصلنا)( |$)/, tool: 'session_review' },
+  // «ماذا قرأتُ اليوم / في هذه الحصة؟», «شنو قريت اليوم؟» (V1 #12: 12-08 11:27)
+  { rx: /(^| )(ماذا|شنو|اش|ايش|شو|اشنو) (قرات|قرانا|قريت|قرينا|تلوت|راجعت)( |$).*(اليوم|الحصه|الجلسه|الليله|الصباح|هاد|هذه)|(^| )(ماذا|شنو|اش|ايش|شو|اشنو) (قرات|قرانا|قريت|قرينا|تلوت|راجعت) ?$/, tool: 'session_review' },
 ];
 const DATA_ASK_MS = 15000;
 const NOTE_TURN_MS = 8000; // the mic's turn stays closed this long at most for the answer to a data note
@@ -4626,7 +4629,11 @@ export class RecitationSession {
     const redos = this.redos.length
       ? `التنبيهات (${this.redos.length}):\n` + this.redos.map((r, i) => `${i + 1}) ${r.where} — سُمع: «${r.heard.slice(0, 80)}»؛ المصحف: «${r.printed.slice(0, 120)}»`).join('\n')
       : 'لا تنبيه («أعِد») حتى الآن.';
-    return `الجلسة منذ ${min} دقيقة. ما قُرئ: ${read}. ${now}\n${redos}\n(هذه وقائع التطبيق: اذكرها كما هي، باختصار؛ وما لم تسمعه أنت بوضوح فلا تزد عليه حكماً.)`;
+    // (a new session, after «إنهاء» or a reload, knows nothing of the one before it: today's earlier ones are told too.
+    // 12-08 11:27: «ماذا قرأت في هذه الحصة؟» 5 s after a 64-minute session → «لم تقرأ شيئاً بعد»)
+    const before = this.deps.today?.() ?? '';
+    const today = before ? `\nوقبل هذه الجلسة اليوم، على هذا الجهاز (جلسات منفصلة):\n${before}\n(إن سأل عمّا قرأ اليوم أو في هذه الحصة فاذكر هذه أيضاً.)` : '';
+    return `الجلسة منذ ${min} دقيقة. ما قُرئ: ${read}. ${now}\n${redos}${today}\n(هذه وقائع التطبيق: اذكرها كما هي، باختصار؛ وما لم تسمعه أنت بوضوح فلا تزد عليه حكماً.)`;
   }
 
   /** A generation is done. The tool answer or the note it replied to is answered now, so a later reply on nothing is no
