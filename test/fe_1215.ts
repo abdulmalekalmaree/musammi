@@ -98,6 +98,37 @@ function session(at: [number, number, number?], withEar = false) {
   check('#15 control: an answer with a Persian kaf in it kept', cleanSpoken('السکوت علامة الرضا') !== '', cleanSpoken('السکوت علامة الرضا'));
 }
 
+// ── #9 why-notes and the fath ──────────────────────────────────────────────────────────────────────────────────────
+{
+  const x = session([33, 17, 0]);
+  await x.read(3, null, 'قل من ذا الذي ينصركم من الله');
+  const a = await x.reply('أعِد');
+  check('#9 setup: a played «أعِد»', a.redo, a);
+  x.s.fathClipEnd = now - 500; // (a fath clip just ended)
+  await x.read(1, null, 'لماذا فتحت؟');
+  x.silent();
+  check('#9 «لماذا فتحت؟» (his «ما فتحت») 2 s later: no why-«أعِد» note', !x.events.some((e) => e.startsWith('why «أعد»')), x.events.slice(-4));
+}
+{
+  const x = session([33, 17, 0]);
+  await x.read(3, null, 'قل من ذا الذي ينصركم من الله');
+  await x.reply('أعِد');
+  x.s.fathClipEnd = now - 500; // (a fath clip just ended)
+  await x.read(1, null, 'لماذا؟');
+  check('#9 control: «لماذا؟» right after a fath clip: the why-note goes', x.events.some((e) => e.startsWith('why «أعد»')), x.events.slice(-4));
+  const b = await x.reply('قلت "ينصركم"، والصواب "يعصمكم".');
+  check('#9 …and its answer, within 4 s of the fath clip, is played (not «fath played»)', b.said && !b.muted, b);
+}
+{
+  // control: with no why-note, the model's words just after a fath clip stay muted
+  const x = session([33, 17, 0]);
+  await x.read(3, null, 'قل من ذا الذي يعصمكم من الله');
+  x.silent();
+  x.s.fathClipEnd = now - 500;
+  const b = await x.reply('وَلَا يَجِدُونَ لَهُم');
+  check('#9 control: its own words right after a fath clip: muted (fath played)', !b.said && b.muted.startsWith('muted (fath played)'), b);
+}
+
 // ── #10 «أعِد» on talk in another language ──────────────────────────────────────────────────────────────────────────
 {
   const x = session([2, 123, 0], true);

@@ -399,6 +399,9 @@ const WHY_REDO = /(^| )((لماذا|ليش|علاش|لم|لمذا) ?(قلت |ق�
 const WHY_BARE = /^(لا )*((و)?(لماذا|ليش|علاش|لمذا|لاش)( (قلت|قلتي|قلتها|قلت لي))?( [ء-ي]+)?|(ماذا|ما الذي|اش|شنو) (قرات|قراته|قلت|قلته)( انا)?)$/;
 const WHY_AFTER_MS = 45_000;
 const REDO_ECHO_MS = 6000; // his «أعد» this soon after the app's: its echo (redoEcho)
+// ...but not a why about the fath («لماذا فتحت؟»: 12-07 16:59 at 199 s, Google's writing of his «ما فتحت» = «you did not give
+// me the fath», sent as a why-«أعِد» note; S1 #9)
+const WHY_FATH = /^(لا )*(و)?(لماذا|ليش|علاش|لمذا|لاش) (فتحت|فتحتي|فتحتها|فتح|تفتح|ما فتحت)$/;
 // A skip the tracker reports is trusted only when he could not have read what was left out: a stretch the transcription
 // garbled looks like a skip (2026-11-05 17:51: 25:18 read whole, written as «تحتهم واباؤهم», then four «أعد» for a
 // skipped ayah that was not skipped). Time enough for the words, or heard words that matched nothing, make it a doubt.
@@ -763,6 +766,7 @@ export class RecitationSession {
   private stretchBegan = 0; // his first voiced frame since the last cut
   private redoPlayedAt = 0; // when the last «أعد» was played (not muted)
   private whyTold = false; // the facts of the last «أعد» were sent for the stretch being heard
+  private whyAt = 0; // when the facts of the last «أعد» went to the model (explainRedo): its answer is not muted as «fath played»
   private dueWord = ''; // the mushaf's word due when his stretch began
   private repeatTold = false; // his «أعد» of the stretch being heard was answered (repeatHeard)
   private lastTeacherAt = 0;
@@ -2505,7 +2509,9 @@ export class RecitationSession {
     if (this.mushafAudio) return 'recording';
     if (this.ownEcho()) return 'echo';
     // the fath was just played from the recording: the model's own whisper of it is not wanted
-    if (this.fathClip || Date.now() - this.fathClipEnd < AFTER_CLIP_MS) return 'fath played';
+    // (…not the answer to a why-note sent after the clip ended: «لماذا؟» asked right after a fath is answered; 12-07 16:59,
+    // 201 s, S1 #9. Its quoting the mushaf is judged as ever below)
+    if (this.fathClip || (Date.now() - this.fathClipEnd < AFTER_CLIP_MS && !(this.whyAt > this.fathClipEnd && Date.now() - this.whyAt < ASKED_MS))) return 'fath played';
     // nothing came in since its last generation and the app asked it nothing: a remark on nothing (greetings on
     // silence, «أعد» again on a breath; sessions 2026-11-05 01:38, 2026-11-06 09:27)
     const asked = this.afterTool || this.toolPending || this.fathPending || Date.now() - this.toolAt < ASKED_MS || Date.now() - this.noteAt < ASKED_MS || (!!this.exam && !redo);
@@ -3666,8 +3672,9 @@ export class RecitationSession {
         // talk, not recitation: under half its words followed (a stray «ما» or «قلت» is in the mushaf too)
         const talk = this.tracker.matched - this.youMatched <= Math.floor(youWords / 2);
         const asks = plain(this.you).trim();
-        if ((WHY_REDO.test(asks) || (WHY_BARE.test(asks) && Date.now() - this.redoPlayedAt < WHY_AFTER_MS)) && youWords <= 8 && talk && this.redoFacts && !this.whyTold) {
+        if ((WHY_REDO.test(asks) || (WHY_BARE.test(asks) && !WHY_FATH.test(asks) && Date.now() - this.redoPlayedAt < WHY_AFTER_MS)) && youWords <= 8 && talk && this.redoFacts && !this.whyTold) {
           this.whyTold = true; // once a stretch (it comes in pieces: each one sent the note again)
+          this.whyAt = Date.now();
           this.explainRedo();
         }
         this.askedData(asks, youWords, talk);
