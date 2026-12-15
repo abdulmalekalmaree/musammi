@@ -1989,12 +1989,15 @@ export class RecitationSession {
 
   /** Since the mute run began, up to the words of the stretch cut before this one (its answer was due by now and none
    *  came): a likely slip the tracker saw and he did not put right himself: two or more words of the mushaf side by side
-   *  passed over or said wrong and not read again, or a farsh word in its Hafs form. A lost word alone, even now and
-   *  then, is the transcription's usual kind (a word dropped at a cut) and is not enough. */
+   *  passed over or said wrong, or two words each said in place of the mushaf's, not read again since; or a farsh word
+   *  in its Hafs form. A word passed over now and then is the transcription's usual kind (a word dropped at a cut) and
+   *  is not enough. On his saved sessions (FK 12-15, a line-level replay) this arms 12-08 10:23 ~3 min into its silence
+   *  (1870 s), and no longer arms 12-12 13:44 (4 min of Ghafir read right). */
   private muteSlip(upTo: number): boolean {
     const mk = this.muteMark;
     if (!mk || mk.of !== this.tracker.ayat) return false;
-    return this.tracker.since(mk.m, upTo).run >= 2 || this.tracker.hafs > (mk.m.hafs ?? 0);
+    const r = this.tracker.since(mk.m, upTo);
+    return r.run >= 2 || r.wrong >= 2 || this.tracker.hafs > (mk.m.hafs ?? 0);
   }
 
   /** The handover muteCheck asked for is not wanted after all: he was answered before it came (RV 12-15 #1a). */

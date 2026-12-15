@@ -2126,15 +2126,17 @@ export class PositionTracker {
    * or a word that only looks like it — and has not gone back to and read right since (-1: none). `broke`: there was
    * such a word at some point. `pass`: the words of his last run read right in order, up to his place. `caught`: that
    * run has come up to the furthest word he had reached before going back. `lost`: the words passed over or said wrong
-   * and not read right again since; `run`: the most of them side by side.
+   * and not read right again since; `run`: the most of them side by side;
+   * `wrong`: those another word was said in place of (not passed over).
    * (11-09 23:02: «قالوا يا موسى إما أن تلقي…» said for 26:42 was followed two ayat on, by «وقالوا», «موسى», «تلقف», and
    * the fath he then asked for was «ما يافكون»; 23:14: «…بعصاك الحجر. أن اضرب بعصاك البحر فانفلق…», put right by himself
    * in the same breath, got «أعد».)
    */
-  since(m: { at?: number; trail?: number }, upTo = Infinity): { words: number; brk: number; broke: boolean; pass: number; caught: boolean; start: number; mended: boolean; lost: number; run: number } {
+  since(m: { at?: number; trail?: number }, upTo = Infinity): { words: number; brk: number; broke: boolean; pass: number; caught: boolean; start: number; mended: boolean; lost: number; run: number; wrong: number } {
     // every word of the mushaf he passed over or said wrong, until he goes back to it and reads it right (`mended`:
     // none is left, whether or not that run came up to where he had got to)
     const lost = new Set<number>();
+    const said = new Set<number>(); // (of those, the words another word was said in place of: a slip's kind, not a drop's)
     // p: the word due next, counting a word that fits nowhere as said in the due word's place; t: the text really
     // reached; far: the furthest of it
     let p = m.at ?? this.ptr, t = p, far = p, brk = -1, broke = false, pass = 0, words = 0, back = false, start = p;
@@ -2156,6 +2158,7 @@ export class PositionTracker {
       words++;
       if (k < 0) {
         lose(t); // a word that fits nowhere near, said where word t was due (or added before it: a mistake too)
+        said.add(t);
         p = Math.max(p, t) + 1;
         continue;
       }
@@ -2173,7 +2176,7 @@ export class PositionTracker {
         pass = 0; // he went back: another run (k = p - 1 is the last word again: a stutter, a doubled word)
         back = true;
       }
-      if (this.loose.has(i) && !this.forgiven(i) && !this.heldAt(i, k)) lose(k);
+      if (this.loose.has(i) && !this.forgiven(i) && !this.heldAt(i, k)) (lose(k), said.add(k));
       else {
         if (back) lost.delete(k);
         if (k === brk && back) brk = -1; // gone back to and read right this time (the due word after an added one is no mending)
@@ -2185,7 +2188,9 @@ export class PositionTracker {
     // caught: his last run has come up to the furthest word he had reached (what he said wrong lies behind him, read again)
     let run = 0;
     for (const k of lost) if (!lost.has(k - 1)) { let n = 1; while (lost.has(k + n)) n++; run = Math.max(run, n); }
-    return { words, brk, broke, pass, caught: t >= far, start, mended: broke && lost.size === 0, lost: lost.size, run };
+    let wrong = 0;
+    for (const k of said) if (lost.has(k)) wrong++;
+    return { words, brk, broke, pass, caught: t >= far, start, mended: broke && lost.size === 0, lost: lost.size, run, wrong };
   }
 
   /** The word of his not yet complete (feed keeps it until the next one comes) fits the next word of the mushaf. */
