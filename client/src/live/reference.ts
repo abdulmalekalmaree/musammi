@@ -147,7 +147,13 @@ export class MushafLocator {
     let best = -1, bestScore = 0;
     for (const st of votes.keys()) {
       const sc = score(st);
-      if (sc > bestScore) [best, bestScore] = [st, sc];
+      // a tie (the ±2 window gives a start and the one two words before it the same count): the start his first voting
+      // word opens there too, and more of his words fall on exactly, is his. Before, the earlier start won: 17:51 read
+      // whole was placed at 17:50 (his «أو» taken as 17:50's «أو»), 26:88, 112:4, 3:167, 30:6… (X14 §2, 59 readings).
+      // A tie between starts his words begin at differently («يا قوم» written as two words shifts the votes after it
+      // by one, 11-26 23:55 29:36) keeps the start his first voting word opens, as before (X14's plain tie-break by
+      // exact votes lost 6 words there; P5, 12-15).
+      if (sc > bestScore || (sc === bestScore && first.get(st) === first.get(best) && (votes.get(st) ?? 0) > (votes.get(best) ?? 0))) [best, bestScore] = [st, sc];
     }
     let second = 0;
     for (const st of votes.keys()) if (Math.abs(st - best) > 8) second = Math.max(second, score(st));
@@ -1346,6 +1352,17 @@ export class PositionTracker {
 
   /** Feed incremental transcription chunks. Returns true when the position moved. */
   feed(chunk: string): boolean {
+    // a piece held at the end of the stretch before (heldFrom, a «يا»), and this stretch, after the cut, opens with the
+    // whole word it was a piece of, or says the piece again: he began the word anew, the piece is gone. Kept, it was
+    // read as a word of its own before the word («…وأهلي من» held at a cut, then «مما يعملون»: «من مما يعملون», the
+    // stretch not followed; R1-review-int F4, P5 12-15).
+    if (this.opens && this.pending.trim() && chunk.trim()) {
+      const H = normalizeTranscript(this.pending).split(' ').filter(Boolean), C = normalizeTranscript(chunk).split(' ').filter(Boolean);
+      // (…not when the piece and the same letters after it are the mushaf's one word: «من | من» is «مِمَّن» written in two, 2:113)
+      const again = C.length >= H.length && H.every((w, j) => w === C[j]) && this.fit([...H, ...C.slice(0, H.length)].join(' ')).split(' ').length === 2 * H.length;
+      const whole = !!C.length && [this.ptr - 1, this.ptr, this.ptr + 1].some((k) => k >= 0 && k < this.words.length && this.isWord(k, C[0]) && this.opensWord(H, k, 0));
+      if (H.length && (again || whole)) this.pending = '';
+    }
     this.pending += chunk;
     // Only consume complete words (a chunk may end mid-word).
     let lastSpace = this.pending.lastIndexOf(' ');
