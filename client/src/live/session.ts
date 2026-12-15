@@ -1082,7 +1082,7 @@ export class RecitationSession {
   private noteRead() {
     this.everFollowed = true;
     this.readSinceOpen = true;
-    this.readPlace = this.place() ?? this.readPlace;
+    if (this.deps.mushaf) this.readPlace = this.place() ?? this.readPlace; // (a test's session may have no mushaf)
   }
 
   /** The place to keep as where this session stopped (the next session's resume, «أين وقفتُ؟», last_read): where he
@@ -3392,7 +3392,7 @@ export class RecitationSession {
         const prev = this.runs.at(-1);
         if (prev && prev.s === this.lastRead.s && this.lastRead.from <= prev.to + 1 && this.lastRead.to >= prev.from - 1) this.runs[this.runs.length - 1] = { s: prev.s, from: Math.min(prev.from, this.lastRead.from), to: Math.max(prev.to, this.lastRead.to) };
         else this.runs.push(this.lastRead);
-        if (this.readSinceOpen) this.readPlace = this.place() ?? this.readPlace; // (its run now holds this stretch)
+        if (this.readSinceOpen && this.deps.mushaf) this.readPlace = this.place() ?? this.readPlace; // (its run now holds this stretch)
       }
     }
     this.you = '';
