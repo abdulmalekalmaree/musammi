@@ -314,6 +314,23 @@ const STATES = {
       if (seen) throw new Error('zoom follow: ' + seen);
     },
   },
+  // the guide and the support page (V1 #9): a way back and a name that leads home, neither selectable; «رجوع» from a
+  // page reached from the mushaf page returns to it
+  'guide-top': { path: '/guide.html' },
+  'support-top': { path: '/support.html' },
+  'guide-back': {
+    path: '/mushaf?p=248',
+    run: async (p) => {
+      await p.waitForTimeout(1000);
+      await p.goto(BASE + '/guide.html', { referer: BASE + '/mushaf?p=248', waitUntil: 'networkidle' });
+      const sel = await p.evaluate(() => ['.back', '.brand'].map((q) => getComputedStyle(document.querySelector(q)).userSelect).join());
+      if (sel !== 'none,none') throw new Error('guide: back/brand selectable: ' + sel);
+      await p.locator('.back').click();
+      await p.waitForSelector('.mtop', { timeout: 4000 });
+      const app = await p.evaluate(() => ['.mtop', '.mbar button'].map((q) => getComputedStyle(document.querySelector(q)).userSelect).join());
+      if (app !== 'none,none') throw new Error('app chrome selectable: ' + app);
+    },
+  },
   'mushaf-say': { path: '/mushaf?p=248', run: async (p) => (await p.waitForTimeout(1200), await p.getByRole('button', { name: 'ماذا أستطيع أن أقول؟' }).click(), await p.waitForTimeout(400)) },
 };
 for (const size of SIZES) {
