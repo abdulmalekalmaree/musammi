@@ -331,6 +331,23 @@ const two = (text: string): Heard => ({ text, stretches: 2 });
   check('…its words come and do not read right: played then', t.teacher.length === 1 && !t.muted() && !t.s.earWait, { teacher: t.teacher, muted: t.muted() });
 }
 {
+  // P4 (2026-12-15): whether a «أعِد» waits is asked of earWaiting(), not of the whole opinion (its costliest step):
+  // the same answer as earOpinion() === 'wait', before the ear's words, after them, with no ear
+  const t = session([26, 60]);
+  await t.read(3, null, text(26, 60));
+  t.silent();
+  await t.read(6, undefined, 'فلما تراءى الجمعان قال', 'أبو موسى إنا لمدركون');
+  const before = [t.s.earWaiting(), t.s.earOpinion()];
+  t.ear.land(two('فأتبعوهم مشرقين فلما تراءى الجمعان قال أبو موسى إنا لمدركون'));
+  await tick();
+  const after = [t.s.earWaiting(), t.s.earOpinion()];
+  check('earWaiting(): true while the ear\'s words are on their way, as earOpinion() says \'wait\'', before[0] === true && before[1] === 'wait', before);
+  check('…false once they came, when earOpinion() gives its reading', after[0] === false && typeof after[1] === 'object' && after[1] !== null, after);
+  const u = session([26, 60], false);
+  await u.read(3, null, text(26, 60));
+  check('…false with no second ear (earOpinion() null)', u.s.earWaiting() === false && u.s.earOpinion() === null);
+}
+{
   const t = session([26, 60]);
   await t.read(3, null, text(26, 60));
   t.silent();

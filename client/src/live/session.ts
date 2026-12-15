@@ -2770,11 +2770,22 @@ export class RecitationSession {
     ear.cut().then(got, () => got(null));
   }
 
+  /** earOpinion() would say 'wait': the second ear's words of the last stretch are not in yet. Asked on its own where
+   *  only that is wanted (whether a «أعِد» waits): the whole opinion reads the ear's words against the range, the
+   *  costliest step of a «أعِد» (P4, 2026-12-15: 0.1–0.7 s of the VM's CPU each, and it was made twice). */
+  private earWaiting(): boolean {
+    if (!this.deps.ear || !this.guardFrom()) return false;
+    const t = this.tracker;
+    const e = this.cuts.filter((c) => c.of === t.ayat).at(-1)?.ear;
+    return !!e && e.heard === undefined;
+  }
+
   /** The second ear's reading of what a «أعِد» now is about, against the mushaf from his place when that audio began.
    *  It heard the last stretch, with the one before it as one when it could; the stretches the guards judge (guardFrom)
    *  must all be in what it heard. 'wait': its words are not in yet; null: no second reading (no ear, audio it did not
    *  get, a «أعِد» that may be about a stretch it did not hear). */
   private earOpinion(): (Opinion & { heard: string }) | 'wait' | null {
+    if (this.earWaiting()) return 'wait';
     const g = this.guardFrom();
     const t = this.tracker;
     if (!this.deps.ear || !g) return null;
@@ -2862,7 +2873,7 @@ export class RecitationSession {
     clearTimeout(w.timer);
     this.earWait = null;
     const redo = this.redoWord(normalizeTranscript(cleanSpoken(this.teacher)));
-    if (redo && this.earOpinion() === 'wait') this.ev.onEvent('second ear: no words in time');
+    if (redo && this.earWaiting()) this.ev.onEvent('second ear: no words in time');
     const why = redo ? this.earMute() : '';
     // what the second ear added to the time a «أعِد» takes (feedback speed is the user's first priority): kept with the session
     this.ev.onEvent(`second ear: «أعِد» waited ${Date.now() - w.at} ms, ${why ? 'dropped' : 'played'}`);
@@ -3556,7 +3567,7 @@ export class RecitationSession {
       const held = soon || (!this.voiced && !this.muted && !redo && (this.countHeld() || this.mayQuote(norm)));
       if (!this.voiced && !this.muted && !held && !this.earWait && cleanSpoken(this.teacher)) {
         // no guard vouches for the stretch and the second ear's words of it are a moment away: the «أعِد» waits for them
-        if (redo && this.earOpinion() === 'wait') this.earWait = { timer: setTimeout(() => this.earDecide(), EAR_WAIT_MS), ended: [], at: Date.now() };
+        if (redo && this.earWaiting()) this.earWait = { timer: setTimeout(() => this.earDecide(), EAR_WAIT_MS), ended: [], at: Date.now() };
         else this.voice(redo);
       }
     }
