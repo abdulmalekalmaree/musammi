@@ -23,7 +23,7 @@
 - **أظهِر الكتابة أو أخفِها** بزرّ العين، أو بصوتك: «أخفِ الكتابة». إذا أخفيتَها كتب التطبيق ما تقرؤه صواباً في موضعه من الصفحة، كلمةً كلمة، وآخر كلمة بالأخضر لحظة. وإذا بدأتَ من وسط الصفحة ظهر ما قبل موضعك منها.
 - **«أعِد»** عند الخطأ كما في المُسَمِّع: يمحو التطبيق ما كتبه من ذلك المقطع، ويعلّم موضع الخطأ بالأحمر، ويبقى أثره خفيفاً في الصفحة إلى آخر الجلسة.
 - **الأسطر مستوية بالكشيدة** كما في المطبوع، موزّعة على كلمات السطر بالتساوي.
-- **لا فتح أبداً**، لا عند السكوت ولا عند الطلب: الصفحة بين يديك، أظهِرها بالعين، أو اضغط عليها مطوّلاً فتظهر ما دمتَ ضاغطاً.
+- **الفتح إذا قلتَ «افتح»** (أو «ما بعدها؟») كما في المُسَمِّع: يشغّله التطبيق بصوت القارئ المسجّل من موضعك إلى أقرب وقف، ولا فتح من تلقاء شيخك. والصفحة بين يديك أيضاً: أظهِرها بالعين، أو اضغط عليها مطوّلاً فتظهر ما دمتَ ضاغطاً.
 - **قلّب إلى صفحة** فأنت تقرأ منها. **واقرأ من موضع آخر قاصداً** فتنتقل الصفحة إليه، وتنقلب وحدها حين تتمّ آخر سطر فيها.
 - **«أسمعني…»** يتلو العيون الكوشي، فتنتقل الصفحة إلى موضعه ظاهرةً، وتُعلَّم الكلمة التي يتلوها، ثم تعود الكتابة كما كانت.
 - **الترجمة المسموعة**: «أسمعني ترجمة الآية بالفرنسية»، «اقرأ لي معاني سورة الملك بالإنجليزية»: تسجيلٌ بشري لترجمة معاني منشورة، آيةً آية، فتنتقل الصفحة إلى الآية المترجمة ظاهرةً؛ و«مع التلاوة» تُسمعك كل آية بصوت القارئ ثم ترجمتها. اثنتان وعشرون لغة، والإسبانية والسواحيلية سوراً كاملة. يوقفها اللمس أو «حسبك»، وليست في الصلاة.
@@ -50,7 +50,7 @@ detection, exams, recordings and the stop word «حسبك». What differs:
 |---|---|---|
 | Screen | the conversation: what you recited (as printed, when right) and the teacher's replies | the mushaf page; the teacher's last remark floats over it for 7 s (up to 25 s when long; a tap opens it), and the menu's «المحادثة» shows the whole session as the conversation writes it |
 | Riwayat | eight | Warsh only |
-| Fath | on «افتح» (in the reciter's recorded voice); in prayer also after 3.5 s of silence mid-ayah and on istiṭʿām | **never**; on «افتح» the teacher whispers «أظهِر الصفحة» |
+| Fath | on «افتح» (in the reciter's recorded voice); in prayer also after 3.5 s of silence mid-ayah and on istiṭʿām | on «افتح», as on the conversation (the recording; owner 2026-12-07: «لكن «افتح» ينبغي أن تشتغل أيضا»); none of the app's own |
 | In prayer | «سبحان الله» on a mistake, and the fath | «سبحان الله» on a mistake, **no fath** (any other reply is muted by the app, not only by the prompt; a «أعِد» the teacher says there is played as the recorded «سبحان الله») |
 | The teacher's own voice | words of the mushaf near the place are muted while he recites (an unasked fath) | the same whatever his last stretch looked like, unless he asked in words; praise («أحسنت») over a recitation that goes on is muted too (it stays after a correction, at a surah's end, at the end of a passage he said he would recite («سأقرأ من الآية 1 إلى 10», «سأقرأ خمس آيات»: passage.ts), when he asks) |
 | Another surah asked for by voice | opened | opened and shown at once; asked for in one or two words: the teacher asks first |
@@ -138,7 +138,7 @@ shows:
   on past it or opens another place (then `null`). It answers the 11-09 finding «a real «أعِد», and no hint of where
   to start again». The rendering is minimal on purpose (the page's design is not this module's): `MushafMarks.expect`
   and one rule in `mushaf.css`, `.w.expect`, a thin red line under the word's place, hidden or not. The word itself
-  is never shown: no fath on the page; a long press shows the page as before.
+  is not shown by this mark: «افتح» plays it from the recording; a long press shows the page as before.
 
 These follow a screen recording of the behaviour the owner wanted (Tarteel, Hafs, Maryam 49–50): the page before
 the starting point appears once the place is found, the newest word is green, and the places of mistakes stay
@@ -175,7 +175,7 @@ marked on the page.
 ### 4. The teacher
 
 `systemInstruction(riwaya, 'mushaf')` ([`prompt.ts`](../client/src/live/prompt.ts)) is the same prompt with the
-fath rules replaced by "never give a fath", no tafsir, no other riwaya, and its own «عن التطبيق». `liveConfig`
+salat's own fath taken out (on «افتح» the app plays the recording, as on the conversation), no tafsir, no other riwaya, and its own «عن التطبيق». `liveConfig`
 drops the `tafsir` and `set_riwaya` tools. The mode travels in the token request (`/api/live/token`, `mode`), or into
 the token the browser mints with the reciter's own key.
 
@@ -183,8 +183,8 @@ the token the browser mints with the reciter's own key.
 
 The mode is app state (`mushafMode` in [`App.tsx`](../client/src/App.tsx)), set from the path at load and switched by
 `set_option screen` (the teacher's tool, on «افتح المصحف» / «ارجع إلى الكلام») or the two buttons. The session keeps
-running: `RecitationSession.setMode()` changes `deps.mode`, so the session's own rules hold at once (no fath clip,
-in salat nothing but «سبحان الله» on the page), tells the teacher in a note what holds from now on, and makes the handover
+running: `RecitationSession.setMode()` changes `deps.mode`, so the session's own rules hold at once (in salat
+nothing but «سبحان الله» on the page, and no fath of the app's own), tells the teacher in a note what holds from now on, and makes the handover
 due at the next quiet moment (the connection counts as 450 s old). That handover opens a new context with the mode's
 prompt and tools, told where the reciter is with the mushaf text: a resumed session keeps the prompt and tools it was
 opened with and ignores the new token's (probe 2026-11-10, archive/campaign-2026-11-10/N4-skills-data.md). The page's state (the words written, where «أعِد» fell) is kept by the
@@ -261,12 +261,12 @@ Nothing of its own: it ships with al-Musammiʿ (`npx wrangler deploy`), with its
 - every printed word of all 6,214 ayat is reached when the ayah is recited as printed;
 - the layout places every printed word once, in order;
 - entering and leaving the mode ([`test/screen_switch.ts`](../test/screen_switch.ts)): `set_option screen` and the buttons
-  switch the mode and tell the teacher, «افتح المصحف» asks no fath while «افتح» alone does and never on the page,
+  switch the mode and tell the teacher, «افتح المصحف» asks no fath while «افتح» alone does, on both screens,
   another riwaya is switched to Warsh first, `show_ayah` is a card on the conversation and the page on the mushaf;
 - through the session: a stretch writes its words and the page follows, «أعِد» takes them back and marks the place,
   a dropped word is written once the stretch passes, and so is one lost between two stretches; «صٓ» is written after
-  the stretch that follows it, «افتح» asks
-  no fath, and turning to a page sends its text to the teacher.
+  the stretch that follows it, «افتح» plays
+  the fath, and turning to a page sends its text to the teacher.
 
 [`test/mushaf_ui.ts`](../test/mushaf_ui.ts) checks the page's controls: the facts line on the whole mushaf, the go-to's
 parsing, the similar ayat, bookmarks, the examples against the prompt of each screen, and the session's side

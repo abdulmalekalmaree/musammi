@@ -124,7 +124,7 @@ const check = (label: string, ok: boolean, info: unknown = '') => {
   }
   const page = commandsFor('mushaf').flatMap((g) => g.items.map((c) => c.say));
   const talk = commandsFor(undefined).flatMap((g) => g.items.map((c) => c.say));
-  check('the page offers no fath, no tafsir, no other riwaya', !page.includes('افتح') && !page.includes('ما معنى هذه الآية؟') && !page.includes('سأقرأ لقالون') && !page.includes('افتح المصحف') && page.includes('ارجع إلى الكلام'), page.length);
+  check('the page offers «افتح» (owner 2026-12-07), no tafsir, no other riwaya', page.includes('افتح') && !page.includes('ما معنى هذه الآية؟') && !page.includes('سأقرأ لقالون') && !page.includes('افتح المصحف') && page.includes('ارجع إلى الكلام'), page.length);
   check('the conversation offers them, and the way to the page', talk.includes('افتح') && talk.includes('ما معنى هذه الآية؟') && talk.includes('سأقرأ لقالون') && talk.includes('افتح المصحف') && !talk.includes('ارجع إلى الكلام'), talk.length);
   check('the salat’s words are said, never typed', COMMAND_GROUPS.find((g) => g.id === 'salat')!.items.every((c) => c.voice) && COMMAND_GROUPS.filter((g) => g.id !== 'salat').every((g) => g.items.every((c) => !c.voice)));
   check('the page’s prompt tells of the menu, the sheet and the settings', ['علامة آخر الآية', 'ماذا أستطيع أن أقول؟', 'تكبير الصفحة', 'لون الصفحة', 'وصلك مكتوباً'].every((w) => prompts.mushaf.includes(w)));

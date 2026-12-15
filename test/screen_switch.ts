@@ -74,12 +74,15 @@ function session(key = 'warsh', mode?: 'mushaf') {
   await tool('show_ayah', { surah: 25, ayah: 17 });
   check('show_ayah on the conversation is a card', cards.length === 1 && shown.length === 0, { cards: cards.length, shown });
   let r = await tool('set_option', { name: 'screen', value: 'mushaf' });
-  check('set_option screen=mushaf: the page, the note in the answer', deps.mode === 'mushaf' && /صار المصحف على الشاشة/.test(r.result) && /لا تفتح عليه أبداً/.test(r.result), r.result?.slice(0, 60));
+  check('set_option screen=mushaf: the page, the note in the answer', deps.mode === 'mushaf' && /صار المصحف على الشاشة/.test(r.result) && /لا تفتح عليه من تلقاء نفسك/.test(r.result) && /إذا قال «افتح» شغّله التطبيق من التسجيل/.test(r.result), r.result?.slice(0, 60));
   check('…the app told, this session only', options.at(-1)?.name === 'screen' && options.at(-1)?.value === 'mushaf' && options.at(-1)?.save === false, options.at(-1));
   check('…the event', events.some((e) => e === 'screen mushaf (voice)'), events.filter((e) => e.startsWith('screen')));
   check('…a handover due at the next quiet moment (the connection now counts as 450 s old)', Date.now() - s.connectedAt >= 450_000, { age: Date.now() - s.connectedAt });
   hear('افتح ');
-  check('on the page «افتح» asks no fath', faths() === 1, events.filter((e) => e.startsWith('fath')));
+  // owner 2026-12-07 00:40 (11:09, 26:16): «لكن «افتح» ينبغي أن تشتغل أيضا، وأن يتم الفتح من خلال التشغيل»; «لماذا لا فتح هنا؟»
+  check('on the page «افتح» plays the fath from the recording, as on the conversation', faths() === 2, events.filter((e) => e.startsWith('fath')));
+  hear('افتح المصحف ');
+  check('…and «افتح المصحف» there still asks none', faths() === 2, events.filter((e) => e.startsWith('fath')));
   hear('أين هي؟ '); // (show_ayah runs only on a request to see, bdd7675)
   await tool('show_ayah', { surah: 25, ayah: 17 });
   check('show_ayah on the page turns to it', shown.length === 1 && cards.length === 1, { cards: cards.length, shown });
