@@ -289,6 +289,31 @@ const STATES = {
       await p.waitForSelector('.top .brand', { timeout: 3000 });
     },
   },
+  // the larger page follows the writing (V1 #8): hidden, zoomed, 12:110-111 written at the page's foot; the newest
+  // word must be inside its page's frame (else the state is reported failed)
+  // the larger page follows the writing (V1 #8): hidden, zoomed (412 px: a line wider than the screen), 12:110 written
+  // to «أنّهم», at the left end of its line, past the screen's edge; that newest word must be inside its page's frame
+  // once the writing has moved it there (else the state is reported failed)
+  'mushaf-zoom-follow': {
+    path: '/mushaf?p=248',
+    store: { extra: { hifz_warsh_page_zoom: '1' } },
+    run: async (p) => {
+      await p.waitForTimeout(1200);
+      await p.locator('.morb').click();
+      await p.waitForFunction(() => window.__fake);
+      await p.locator('.mbar .mtool').first().click();
+      await ev(p, 'ev.onWords([0, 1, 2, 3, 4, 5].map((k) => ({ id: 1708, k })), false)');
+      await p.waitForTimeout(800);
+      const seen = await p.evaluate(() => {
+        const w = [...document.querySelectorAll('.w.fresh')].at(-1);
+        const f = w?.closest('.mpage');
+        if (!w || !f) return 'no fresh word';
+        const a = w.getBoundingClientRect(), b = f.getBoundingClientRect();
+        return a.top >= b.top && a.bottom <= b.bottom && a.left >= b.left && a.right <= b.right ? '' : `newest word at x ${Math.round(a.left)}-${Math.round(a.right)} y ${Math.round(a.top)}-${Math.round(a.bottom)}, frame x ${Math.round(b.left)}-${Math.round(b.right)} y ${Math.round(b.top)}-${Math.round(b.bottom)}`;
+      });
+      if (seen) throw new Error('zoom follow: ' + seen);
+    },
+  },
   'mushaf-say': { path: '/mushaf?p=248', run: async (p) => (await p.waitForTimeout(1200), await p.getByRole('button', { name: 'ماذا أستطيع أن أقول؟' }).click(), await p.waitForTimeout(400)) },
 };
 for (const size of SIZES) {
