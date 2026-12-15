@@ -190,7 +190,8 @@ const TALK = /(^| )(هل|ماذا|لماذا|كيف|صحيح|طيب|يا شيخ|
 // He asks for the next words, as the second ear wrote it when the first transcript garbled the request («مثلنا ماذا
 // بعدها؟» written «مثلنا ما ذهبتا», 11-23 07:41 at 193 s: «أعِد» on it, J1's J15)
 // A question about words he quotes («ما فصل الخطاب؟», «ما معنى…», «فسّر…»): answered even when the words are followed
-const QUESTION_OF = /(^| )(ما|معني|معنا|تفسير|فسر|اشرح|يعني)( |$)/;
+// («أين فصل الخطاب؟», «وين…», «فين…», «كم…»: RV 12-15 #4)
+const QUESTION_OF = /(^| )(ما|معني|معنا|تفسير|فسر|اشرح|يعني|اين|وين|فين|كم)( |$)/;
 const ASKS_NEXT = /(^| )(ما بعدها|ماذا بعد(ها|ه)?)( |$)/;
 // A surah's opening letters as a transcript writes them, joined or by their names (surahEnded)
 const OPENING_SAID = /^(الم|المص|الر|المر|كهيعص|طه|طسم|طس|يس|حم|عسق|حمعسق|طا|طاء|ها|هاء|يا|ياء|حا|حاء|را|راء|سين|ميم|لام|الف|عين|صاد|قاف|نون|كاف)$/;
