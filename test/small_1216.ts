@@ -26,7 +26,7 @@ interface Turn {
 }
 
 /** A session whose tracker is at s:a after `read` words of it (followed), playing turns; what played and what was muted. */
-function run(s0: number, a0: number, read: number, turns: Turn[], { from = s0 + ':' + a0 } = {}) {
+function run(s0: number, a0: number, read: number, turns: Turn[], { from = s0 + ':' + a0, place = false } = {}) {
   const events: string[] = [], teacher: string[] = [], played: string[] = [], sent: string[] = [];
   const ev: any = new Proxy({}, { get: (_t, k) => (k === 'onEvent' ? (e: string) => events.push(e) : k === 'onTeacher' ? (t: string) => teacher.push(t) : () => {}) });
   const s: any = new RecitationSession({ mushaf: { key: 'warsh', quran, surahs, diffs: {} } } as any, ev);
@@ -46,7 +46,11 @@ function run(s0: number, a0: number, read: number, turns: Turn[], { from = s0 + 
   t.setRange(rangeFrom(quran, fs, fa));
   s.tracker = t;
   const w = n(ayah(s0, a0).c).split(' ').filter(Boolean);
-  if (read) t.feed(w.slice(0, read).join(' ') + ' ');
+  // place: the session put him at s0:a0 word `read` with nothing read (a resume, a page opened), as resume() does
+  if (place) {
+    t.startAt(ayah(s0, a0), read);
+    s.current = { s: s0, a: a0 };
+  } else if (read) t.feed(w.slice(0, read).join(' ') + ' ');
   s.stretchFrom = t.mark();
   let now = 1_000_000;
   const realNow = Date.now;
@@ -82,6 +86,26 @@ function run(s0: number, a0: number, read: number, turns: Turn[], { from = s0 + 
   const w = n(ayah(25, 17).c).split(' ');
   const r = run(25, 17, 8, [{ heard: [w.slice(8, 10).join(' ') + ' ويقولون كذا '], said: ['(سكتُّ', ' لإتمام قراءتك)', ' أعِد.'] }]);
   check('1 session: the bracketed words are not played; the recorded «أعِد» is', !r.played.includes('audio') && r.played.includes('word:aad'), r);
+}
+
+// ── 2. «ما الآية التي قبلها؟» at an ayah's head with nothing of it read (L1 FG case b: resumed at Warsh 39:9 w0, the app
+// asked play_recitation for 39:7, «it» taken as 39:8, the ayah of the word behind his place). With nothing read since his
+// place was set, «it» is the ayah he stands at (the session's current place); once he has read, the ayah of his last word.
+{
+  const ASK: Turn = { heard: ['أسألك ما الآية التي قبلها؟ '], said: 'هي الآية الثامنة.' };
+  const asks = (r: ReturnType<typeof run>) => r.events.find((e) => e.startsWith('asks play_recitation')) ?? '';
+  let r = run(39, 9, 0, [ASK], { from: '39:8', place: true });
+  check('2 resumed at 39:9 w0, nothing read: the ayah before is 39:8', asks(r).startsWith('asks play_recitation 39:8:'), asks(r));
+  r = run(39, 9, 4, [ASK], { from: '39:8', place: true });
+  check('2 resumed at 39:9 w4, nothing read: 39:8 (as before)', asks(r).startsWith('asks play_recitation 39:8:'), asks(r));
+  const all = n(ayah(39, 8).c).split(' ').filter(Boolean).length;
+  r = run(39, 8, all, [ASK], { from: '39:7' });
+  // (as on int-1215: the tracker follows his question's «ما» into 39:9 first, so «it» is 39:9 there; only the fresh place changed)
+  check('2 39:8 read to its end, then the question: as before (39:8)', asks(r).startsWith('asks play_recitation 39:8:'), asks(r));
+  r = run(39, 9, 5, [ASK], { from: '39:8' });
+  check('2 inside 39:9 (5 words read): 39:8 (as before)', asks(r).startsWith('asks play_recitation 39:8:'), asks(r));
+  r = run(39, 9, 0, [ASK]);
+  check('2 his place unknown (a range, nothing read, no place): no ask (as before)', !asks(r), asks(r));
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');

@@ -5141,7 +5141,9 @@ export class RecitationSession {
     // the ayah before his place (S2 bug 9: 12-08 12:15:07 26 s, «أسألك ما الآية التي قبلها؟» at 39:9 answered with 39:8
     // recited in the model's own voice, Hafs spelling, against the prompt): a reply before play_recitation is called is
     // muted and the model told to call it for that ayah, so that the recording is heard
-    const here = this.tracker.ayahAt(this.tracker.at() - 1) ?? this.current;
+    // («it» is the ayah of the last word he read; with nothing read since his place was set, a resume or a page opened at
+    // an ayah's head, the ayah he stands at: L1 12-15, resumed at Warsh 39:9 w0, 39:7 was asked for)
+    const here = (this.tracker.matched > 0 ? this.tracker.ayahAt(this.tracker.at() - 1) : undefined) ?? this.current;
     if (!ask && PREV_ASK.test(said) && !this.praying && !this.exam && !this.lesson && here && here.a > 1 && !(this.dataAsk?.tool === 'play_recitation' && Date.now() - this.dataAsk.at < DATA_ASK_MS)) {
       this.dataAsk = { tool: 'play_recitation', at: Date.now(), called: false, s: here.s, a: here.a - 1 };
       this.ev.onEvent(`asks play_recitation ${here.s}:${here.a - 1}: «${said.slice(0, 40)}»`);
