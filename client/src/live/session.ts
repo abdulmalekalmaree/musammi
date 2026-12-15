@@ -293,8 +293,12 @@ const minutesAr = (ms: number) => {
   return n === 1 ? 'دقيقة' : n === 2 ? 'دقيقتين' : n <= 10 ? `${n} دقائق` : `${n} دقيقة`;
 };
 // A session that cannot recover says so and lets the mic go: since when the teacher has not heard him, and what to do.
-const LOST_MSG = (ms: number) => `انقطع الاتصال منذ ${minutesAr(ms)} ولم يعد، وما قرأتَه بعده لم يُسمع. اضغط الدائرة لتبدأ من جديد.`;
+// «وما قرأتَه بعده لم يُسمع» only when he did read after the loss: a page put away and reopened hours later was told so
+// though nothing was said (S3 point 13: 12-13 10:42, hidden at 16 s, «انقطع الاتصال منذ 3 ساعات ولم يعد، وما قرأتَه بعده
+// لم يُسمع»)
+const LOST_MSG = (ms: number, read = true) => `انقطع الاتصال منذ ${minutesAr(ms)} ولم يعد${read ? '، وما قرأتَه بعده لم يُسمع' : ''}. اضغط الدائرة لتبدأ من جديد.`;
 const DROPS_MSG = 'الاتصال ينقطع مرة بعد مرة، فانتهت الجلسة. اضغط الدائرة لتبدأ من جديد.';
+const AWAY_END_MS = 5000; // a session that ends this soon after the page is shown again ended while away (endedAway)
 const pageHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
 // Handover before Google's ~600 s cut. localStorage hifz_handover_s shortens it for tests.
 const HANDOVER_MS = (() => {
@@ -823,6 +827,8 @@ export class RecitationSession {
   private napUntil = 0;
   private shownAt = 0;
   private hiddenAt = 0; // when the page was last hidden (0: shown); see idleLimit
+  private lastHiddenAt = 0; // ...and that moment kept after it is shown again (endedAt)
+  private endAt = 0; // endedAt
   private voiceEver = false; // a voiced frame of his reached the session (heardVoice)
   private lastMicAt = 0;
   private orphanAt = 0;
@@ -1069,7 +1075,7 @@ export class RecitationSession {
     this.stopRecording = this.deps.record?.(this.stream) ?? null;
     for (const w of Object.keys(WORDS) as Word[]) this.loadWord(w);
     document.addEventListener('visibilitychange', this.onVisible);
-    this.hiddenAt = pageHidden() ? Date.now() : 0; // (a page hidden before the listener was there)
+    this.hiddenAt = this.lastHiddenAt = pageHidden() ? Date.now() : 0; // (a page hidden before the listener was there)
     globalThis.addEventListener?.('online', this.onOnline);
     await this.keepScreenOn();
     this.resume();
@@ -1655,6 +1661,7 @@ export class RecitationSession {
     this.ev.onEvent(document.visibilityState);
     if (document.visibilityState !== 'visible') {
       this.hiddenAt ||= Date.now();
+      this.lastHiddenAt = this.hiddenAt;
       return;
     }
     // He is back: the idle clock starts again from now. The time the page was away is not «three minutes without a
@@ -1681,6 +1688,21 @@ export class RecitationSession {
     if (this.ready && this.ws?.readyState === WebSocket.OPEN) return;
     this.dropSocket();
     void this.reconnect(why);
+  }
+
+  /** The session ends itself (idle, or the connection given up) while the page is hidden, or as it is shown again
+   *  (AWAY_END_MS), and nothing happened since it was put away: its end is the moment it was put away (endedAt). */
+  private endedAway() {
+    const now = Date.now();
+    const away = this.hiddenAt > 0 || pageHidden() || (this.shownAt > 0 && now - this.shownAt < AWAY_END_MS);
+    if (away && this.lastHiddenAt > 0 && this.lastHiddenAt >= Math.max(this.lastActiveAt, this.lastRecitedAt)) this.endAt = this.lastHiddenAt;
+  }
+
+  /** When the session really ended, if not now: a session that ended itself on a page put away. The saved `end` was
+   *  the moment he came back to the phone, which may be hours later (S3 point 13: 12-09 19:23, used 46 s then put away,
+   *  ended on his return 5 h 23 min later: saved as a session of 20074 s; 12-13 10:42 of 11221 s for 16 s of use). */
+  endedAt(): number | undefined {
+    return this.endAt || undefined;
   }
 
   /** How long without recitation or talk ends the session. A hidden page (hiddenAt also covers the frames a page thawed
@@ -1919,6 +1941,7 @@ export class RecitationSession {
     const end = (detail: string, how: string) => {
       clearTimeout(lostTimer);
       this.ev.onEvent(`reconnect: gave up ${how}`);
+      this.endedAway();
       this.stop();
       this.ev.onState('closed', detail);
     };
@@ -1964,7 +1987,7 @@ export class RecitationSession {
         // milliseconds), and a session awake past the ten minutes ended on it: hidden 9.5 min in a pocket, taken out,
         // and the first slow try on 3G was the last (the second review of 11-21, S5).
         const since = Date.now() - began;
-        if ((slept || Date.now() - napAt > wait + SLEPT_MS) && since >= HIDDEN_MAX_MS) return end(LOST_MSG(since), `after ${Math.round(since / 1000)}s, ${tries} tries, the page asleep past the limit`);
+        if ((slept || Date.now() - napAt > wait + SLEPT_MS) && since >= HIDDEN_MAX_MS) return end(LOST_MSG(since, this.outageVoice >= UNHEARD_VOICE_MS), `after ${Math.round(since / 1000)}s, ${tries} tries, the page asleep past the limit`);
         // A session the idle rule would end on the new connection's first frame (nothing said or recited for longer than
         // it allows, the outage silent: see the reconnected branch) is ended now, without a connection opened for it:
         // a phone back after 14 min to 3.6 h reconnected, three times into a new context, only to end (11-19 21:53,
@@ -1972,6 +1995,7 @@ export class RecitationSession {
         if (this.idleOver() && this.outageVoice < UNHEARD_VOICE_MS) {
           clearTimeout(lostTimer);
           this.ev.onEvent(`reconnect: not tried, nothing said for ${Math.round((Date.now() - Math.max(this.lastActiveAt, this.lastRecitedAt)) / 1000)}s`);
+          this.endedAway();
           this.stop();
           this.ev.onState('closed', IDLE_MSG);
           return;
@@ -2028,7 +2052,7 @@ export class RecitationSession {
         const now = Date.now();
         const hidden = pageHidden();
         const how = `after ${Math.round((now - began) / 1000)}s, ${tries} tries${hidden ? ', the page hidden' : ''}`;
-        if (now - t0 >= (hidden ? HIDDEN_MAX_MS : RECONNECT_MS)) return quota ? end(QUOTA_MSG, `(quota) ${how}`) : end(LOST_MSG(now - began), how);
+        if (now - t0 >= (hidden ? HIDDEN_MAX_MS : RECONNECT_MS)) return quota ? end(QUOTA_MSG, `(quota) ${how}`) : end(LOST_MSG(now - began, this.outageVoice >= UNHEARD_VOICE_MS), how);
         if (hidden && !slow && now - t0 >= RECONNECT_MS) {
           slow = true;
           this.ev.onEvent(`reconnect: the page is hidden, one try every ${HIDDEN_RETRY_MS / 1000}s until it is shown`);
@@ -2333,6 +2357,7 @@ export class RecitationSession {
     if (this.holding) return;
     if (!this.myVoice) this.record(pcm);
     if (this.ready && this.idleOver(now)) {
+      this.endedAway();
       this.stop();
       this.ev.onState('closed', IDLE_MSG);
       return;
