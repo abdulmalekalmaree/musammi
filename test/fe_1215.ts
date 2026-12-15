@@ -1,0 +1,102 @@
+// FE (2026-12-15): S1's SAFE bugs on the «أعِد»/fath path, each from the session's own words (archive/campaign-2026-12-15/
+// S1.md §4, FE.md). Sessions of the owner's phone, Warsh, build index-CXqtzFCK (d5ee158).
+//  #1  12-07 16:59, 126 s: a slip mid 33:17 into 33:9's look-alike ENDING: the «أعِد» named «بصيرا» (33:9), the fath gave it
+//  #8  12-07 01:35, 17 s: a correction stated in words, unasked, after its «أعِد» was muted
+//  #9  12-07 16:59, 199-201 s: «لماذا فتحت؟» (his «ما فتحت») sent as a why-«أعِد» note; a why-note's answer muted as «fath played»
+//  #10 12-06 21:24, 79 s: «أعِد» on French talk to a companion (the second ear's reading has no Arabic letter)
+//  #11 12-07 00:36, 20 s: the app's own «أعِد» coming back through the mic, written as his line «أعد.»
+//  #15 12-07 16:55, 44 s and 49 s: «سکوت» (Persian kaf) spoken
+// Build/run: scripts/run_tests.sh fe_1215
+import { readFileSync } from 'node:fs';
+import { RecitationSession, cleanSpoken } from '../client/src/live/session';
+import { type Heard } from '../client/src/live/ear';
+import { PositionTracker, rangeFrom } from '../client/src/live/reference';
+(globalThis as any).WebSocket = { OPEN: 1 };
+const R = 'client/public/riwayat/';
+const load = (k: string, f: string) => JSON.parse(readFileSync(`${R}${k}/${f}`, 'utf8'));
+const mushaf = { key: 'warsh', quran: load('warsh', 'quran.json'), surahs: load('warsh', 'surahs.json'), diffs: load('warsh', 'diff.json'), toHafs: {} };
+const ayah = (s: number, a: number) => mushaf.quran.find((x: any) => x.s === s && x.a === a);
+
+let fails = 0;
+const check = (label: string, ok: boolean, info: unknown) => {
+  console.log(`${ok ? 'OK  ' : 'FAIL'} ${label} ${JSON.stringify(info)}`);
+  fails += +!ok;
+};
+const tick = () => new Promise((r) => setTimeout(r, 0));
+let now = 1_000_000;
+Date.now = () => now;
+
+/** As test/fx1_ear_1205.ts: a session resumed at (s, a, w); read(sec, heard, …pieces); reply(…pieces) streams the
+ *  model's words in those pieces. Also: his lines as written (onYou), and the notes sent. */
+function session(at: [number, number, number?], withEar = false) {
+  const events: string[] = [], teacher: string[] = [], lines: { text: string; done: boolean }[] = [], notes: string[] = [];
+  const ev: any = new Proxy({}, {
+    get: (_t, k) =>
+      k === 'onEvent' ? (e: string) => events.push(e)
+      : k === 'onTeacher' ? (t: string) => teacher.push(t)
+      : k === 'onYou' ? (text: string, done: boolean) => lines.push({ text, done })
+      : () => {},
+  });
+  let next: Heard | null = null;
+  const ear = { feed() {}, cut: () => Promise.resolve(next), warm() {}, close() {} };
+  const s: any = new RecitationSession({ mushaf, resume: { riwaya: 'warsh', s: at[0], a: at[1], w: at[2] ?? 0, ago: 1 }, ear: withEar ? ear : undefined } as any, ev);
+  s.ws = { readyState: 1, bufferedAmount: 0, send: (x: string) => { const o = JSON.parse(x); if (o.realtimeInput?.text) notes.push(o.realtimeInput.text); }, close() {} };
+  s.ready = true;
+  s.lastActiveAt = Date.now();
+  s.startTurnAudio = () => {};
+  s.extendReference = () => {};
+  s.prefetchFath = () => {};
+  s.play = () => {};
+  s.playFath = () => {};
+  s.sayWord = () => true;
+  s.outCtx = { currentTime: 100 };
+  s.resume();
+  s.noteOnReopen = '';
+  s.closing = false;
+  const loud = new Float32Array(1600).map((_, i) => 0.2 * Math.sin(i / 3));
+  const frame = (f: Float32Array) => {
+    now += 100;
+    s.closing = false;
+    s.onMic(f.slice());
+  };
+  const read = async (sec: number, heard: Heard | null, ...pieces: string[]) => {
+    next = heard;
+    for (let i = 0; i < sec * 10; i++) frame(loud);
+    for (let i = 0; i < 6; i++) frame(new Float32Array(1600));
+    for (const p of pieces) {
+      now += 60;
+      s.handle({ serverContent: { inputTranscription: { text: p + ' ' } } });
+    }
+    await tick();
+  };
+  const silent = () => s.handle({ serverContent: { generationComplete: true } });
+  const reply = async (...pieces: string[]) => {
+    const p0 = events.filter((e) => e.startsWith('«أعِد» on')).length, m0 = events.filter((e) => e.startsWith('muted')).length, t0 = teacher.length;
+    const playedAfter: boolean[] = [];
+    s.handle({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'AAAA' } }] } } });
+    for (const p of pieces) {
+      s.handle({ serverContent: { outputTranscription: { text: p } } });
+      await tick();
+      playedAfter.push(!!s.voiced);
+    }
+    now += 600;
+    await tick();
+    s.handle({ serverContent: { generationComplete: true } });
+    s.handle({ serverContent: { turnComplete: true } });
+    await tick();
+    return { redo: events.filter((e) => e.startsWith('«أعِد» on')).length > p0, said: teacher.length > t0, playedAfter, muted: events.filter((e) => e.startsWith('muted'))[m0] ?? '' };
+  };
+  return { s, events, read, silent, reply, teacher, lines, notes };
+}
+
+// ── #15 «سکوت» ────────────────────────────────────────────────────────────────────────────────────────────────────
+{
+  check('#15 «سکوت» (Persian kaf U+06A9): nothing spoken', cleanSpoken('سکوت') === '', cleanSpoken('سکوت'));
+  check('#15 «(سکوت تام)»: nothing spoken', cleanSpoken('(سکوت تام)') === '', cleanSpoken('(سکوت تام)'));
+  check('#15 control: «سكوت» (Arabic kaf) still nothing', cleanSpoken('سكوت') === '', cleanSpoken('سكوت'));
+  check('#15 control: «أعِد» kept', cleanSpoken('أعِد') === 'أعِد', cleanSpoken('أعِد'));
+  check('#15 control: an answer with a Persian kaf in it kept', cleanSpoken('السکوت علامة الرضا') !== '', cleanSpoken('السکوت علامة الرضا'));
+}
+
+console.log(fails ? `\n${fails} FAILED` : '\nall passed');
+process.exit(fails ? 1 : 0);

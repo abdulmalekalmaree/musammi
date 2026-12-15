@@ -598,7 +598,9 @@ export function cleanSpoken(text: string): string {
     .trim();
   // the model naming its silence instead of keeping it («السكوت هنا», «صمت تام»; in brackets too: «(صمت)» was played
   // three times in a live run of 11-21, his 11-08 23:02 audio)
-  if (/^(ال)?(سكوت|صمت)( التام| تام| هنا)?$/.test(t.replace(/[\u064B-\u0652]/g, '').replace(/^[(\[«"'\s]+|[)\]»"'\s.!،]+$/g, ''))) return '';
+  // (the Persian/Urdu letter forms folded first: «سکوت» with the Persian kaf U+06A9 was spoken twice, 12-07 16:55 at 44 s
+  // and 49 s, S1 #15)
+  if (/^(ال)?(سكوت|صمت)( التام| تام| هنا)?$/.test(t.replace(/[\u064B-\u0652]/g, '').replace(/\u06A9/g, 'ك').replace(/[\u06CC\u06D2]/g, 'ي').replace(/[\u06C1\u06BE\u06D5]/g, 'ه').replace(/^[(\[«"'\s]+|[)\]»"'\s.!،]+$/g, ''))) return '';
   // a reply of no word at all: one letter, a tatweel («ب», «ـ» played as blips on right recitation, 11-09 campaign)
   // (a translation he asked for is read in its own letters: translations/tool.ts; the T probe of 11-21 found every
   // French, English and Russian reading dropped here as «no word»)
