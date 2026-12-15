@@ -189,6 +189,8 @@ const STANDING = /كل مره|دائما|وهكذا/;
 const TALK = /(^| )(هل|ماذا|لماذا|كيف|صحيح|طيب|يا شيخ|اعيد|الخطا|انا|قلت|نعم|اسف|عفوا|شكرا|اتمم|اكمل|كمل|لا لا)( |$)/;
 // He asks for the next words, as the second ear wrote it when the first transcript garbled the request («مثلنا ماذا
 // بعدها؟» written «مثلنا ما ذهبتا», 11-23 07:41 at 193 s: «أعِد» on it, J1's J15)
+// A question about words he quotes («ما فصل الخطاب؟», «ما معنى…», «فسّر…»): answered even when the words are followed
+const QUESTION_OF = /(^| )(ما|معني|معنا|تفسير|فسر|اشرح|يعني)( |$)/;
 const ASKS_NEXT = /(^| )(ما بعدها|ماذا بعد(ها|ه)?)( |$)/;
 // A surah's opening letters as a transcript writes them, joined or by their names (surahEnded)
 const OPENING_SAID = /^(الم|المص|الر|المر|كهيعص|طه|طسم|طس|يس|حم|عسق|حمعسق|طا|طاء|ها|هاء|يا|ياء|حا|حاء|را|راء|سين|ميم|لام|الف|عين|صاد|قاف|نون|كاف)$/;
@@ -894,6 +896,7 @@ export class RecitationSession {
   private vouched: { at: number; m: ReturnType<PositionTracker['mark']>; of: Ayah[] } | null = null;
   private recitedLast = false; // his last finished stretch read at the tracker's place (not talk)
   private talkedLast = false; // his last finished stretch had a word of talk and hardly read at his place
+  private lastYouCount = { heard: 0, matched: 0 }; // his last finished stretch: its words, and those followed (askedInRecitation)
   private readLittleLast = false; // his last finished stretch hardly read at his place (under half its words followed)
   private wordPlayed: Word | '' = ''; // this turn's reply is the recorded word: the model's audio is dropped
   private words = new Map<Word, Promise<AudioBuffer | null>>();
@@ -2659,6 +2662,7 @@ export class RecitationSession {
     if (!redo && GREETS_BACK.test(norm) && (this.reciting || this.overRecitation()) && !GREETED.test(normalizeTranscript(`${this.lastAsked} ${this.you} ${this.heardText}`)) && !/^(ال)?سلام$/.test(normalizeTranscript(this.heardText)))
       return 'unasked greeting';
     if (!redo && isPraise(norm) && this.praiseOverRecitation()) return 'unasked praise';
+    if (!redo && this.askedInRecitation()) return 'question of his recitation';
     if (this.praying) return redo ? (this.stretchWasRight() ? 'breath' : this.earMute()) : this.noOwnFath || !this.tracker.isNear(first) ? 'not a fath' : '';
     // (the second ear last: what the first transcript can vouch for needs no second reading)
     if (redo && this.surahEnded()) return 'surah ended';
@@ -2725,6 +2729,23 @@ export class RecitationSession {
     if (r && (r.broke || r.pass < r.words)) return false;
     const next = t.ayahAt(t.at() + 1), last = t.ayahAt(t.at() - 1);
     return !!next && !!last && next.s === last.s; // (two words or fewer left of the surah: its end is praised)
+  }
+
+  /** His stretch, written as a question, is his recitation at his place and one word more at most, a word that asks
+   *  nothing: the transcript's «؟» on recitation, with a word misheard or added. S2 bug 8: 12-08 11:50:36 188 s, «متى
+   *  وفصل الخطاب؟» written for his «وفصل الخطاب» (38:20), answered aloud over his recitation with 93 characters of tafsir
+   *  («قال ابن جُزَيّ: فصل الخطاب هو…»). A question in words of talk or a request («ما معنى…», «ماذا بعدها؟», «اقرأ…») is
+   *  answered as before, and so is anything the app asked or a tool answers. Checked on the reply's first words, with
+   *  what is already known: nothing waits on it. */
+  private askedInRecitation(): boolean {
+    if (this.praying || this.exam || this.lesson || this.afterTool || this.toolPending || this.fathPending || Date.now() - this.toolAt < ASKED_MS || Date.now() - this.typedAt < ASKED_MS) return false;
+    const open = !!this.you.trim();
+    const said = open ? this.you : Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : '';
+    if (!/[؟?]\s*$/.test(said)) return false;
+    const p = plain(said);
+    if (TALK.test(p) || REQUEST.test(p) || ASKING.test(p) || FATH_ASKED.test(p) || ASKS_NEXT.test(p) || ASKS_STEM.test(p) || QUESTION_OF.test(p)) return false;
+    const { heard, matched } = open ? { heard: this.heardOf(this.you), matched: this.tracker.matched - this.youMatched } : this.lastYouCount;
+    return heard >= 3 && matched >= heard - 1;
   }
 
   /** He has come to the end of the passage he said he would recite («سأقرأ من الآية 1 إلى 10», «سأقرأ خمس آيات»: passage.ts):
@@ -3434,6 +3455,7 @@ export class RecitationSession {
       this.recitedLast = heard >= 2 && matched >= heard * 0.6;
       this.talkedLast = heard >= 1 && this.talkIn(this.you) && matched < heard * 0.5;
       this.readLittleLast = heard >= 1 && matched < heard * 0.5; // (optionAsked: talk, whatever its words)
+      this.lastYouCount = { heard, matched };
       const words = this.youLine(heard);
       this.ev.onYou(this.you.trim(), true, this.youInMushaf(), words); // trimmed: App's already-shown check missed the untrimmed text, lines twice
       if (words) this.ev.onVerdict?.(words.some((w) => !w.ok || w.d) || matched < heard * 0.8 ? 'doubt' : 'right');
