@@ -26,11 +26,14 @@ export const TALK_PAUSES: PauseOptions = { pauseMs: 1300, maxStretchMs: 20000, d
 // - 79 of 1409 cuts closed a stretch with no speech in it at all (knocks, the phone handled, sounds and voices far
 //   from the mic): each a turn of noise for the model to answer.
 // `on: false` is the segmenter as it was (the same cuts on every recording, frame for frame).
-// OFF for now: offline it puts the cuts at his pauses (W2.md), but in 20 live runs on his four quiet clips of 12-05
-// the false «أعد» did not get fewer (other causes make them), and twice a short quiet stretch that is now cut on
-// its own was written «افتح سورة» by Google and the fath played over him. To be switched on only with more live runs.
+// ON since 12-15 (P1, archive/campaign-2026-12-15/P1.md; X6.md): 104 clean live pairs on 19 of his clips (X6, 12-06),
+// old (off) against new (on, with session.ts thinFath, which asks the second ear before a fath from a thin stretch):
+// false «أعد» 40 → 24, the same slip caught no later (paired, slip end → «أعد»: median -0.01 s, later 3 / earlier 4),
+// lost lines 80 → 52, cuts inside his speech 34 % → 25 %, no fath played wrongly in either arm. Earlier (W2, 20 runs on
+// his four quiet clips of 12-05) twice a short quiet stretch cut on its own was written «افتح سورة» and the fath played
+// over him: thinFath is what stops that. `on: false` is the way back.
 export const NOISE = {
-  on: false,
+  on: true,
   // His own level: a slow log-average of the loud frames from the third in a row on (a knock teaches nothing), about
   // 5 s of voice; known after `warm` such frames (1.5 s). Until then every line is the old one.
   alpha: 0.02,

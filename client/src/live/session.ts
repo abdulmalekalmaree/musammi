@@ -322,6 +322,18 @@ const UNHEARD_CUTS = 4; // stretches cut and sent with no word back since: the m
 // the last generation means the reply answers him, not nothing. A breath or the echo of «أعد» stays well under it.
 const UNHEARD_VOICE_MS = 2000;
 const FATH_VOICE_MS = 400; // «افتح» is half a second of voice; a breath is under this
+// «افتح» written from a stretch too thin to hold it is asked of the second ear before the fath plays (thinFath). Live,
+// 12-05 (W2, his 02:42 clip with the level line on, 2 of 12 runs): a very quiet «جاءهم نصرنا» cut as a stretch of its own
+// came back as «افتح سورة» and the recording played over the rest of his recitation; the second ear had no word for it.
+// That stretch: voice at 0.53 of his own level, begun 300 ms after the words before it. The nine «افتح» of his recorded
+// sessions that Whisper hears too (11-26 → 11-27) hold 300 ms of voice or more at 0.74 to 1.84 of his level
+// (archive/campaign-2026-12-05/W2/fath_req.py); the one of 11-10 12:41 (198 s, after a «أعِد») is at 0.62-0.70 of it but
+// comes after 4.7 s of silence: a request is said after he stops, so a quiet one after a pause is not doubted (in one
+// logged run that silence fell inside the stretch, after a played «أعِد»: the measure is of the stretch's last sound).
+const FATH_THIN_MS = 300; // under three frames of voice
+const FATH_QUIET = 0.65; // or its voice under this share of his own level (pauses.ts ownLevel)…
+const FATH_PAUSE_MS = 700; // …with less than this of quiet between his words before it and its first sound
+const FATH_STRETCH_MS = 3000; // the cut that closed that stretch is this recent (else its measure is not this request's)
 const STALE_END = 'turn end of the answer before this cut: the turn stays closed'; // (staleTurnEnd; kept with the session)
 // No answer begins this soon after a cut: in 4,249 answers of the logged live runs the first message of one came
 // 0.42 s after the activityEnd at the least; the four that came sooner (0.02-0.20 s) were the answer to the turn before.
@@ -795,6 +807,12 @@ export class RecitationSession {
   private cutCount = 0;
   private stretchVoiced = 0; // ms of voice in the stretch being said, and in the one last cut
   private cutVoiced = 0;
+  // (thinFath) the last sound of the stretch being said: its ms of voice, the sum of its frames' levels, the quiet before
+  // its first frame (a pause inside a stretch starts it anew); and the last sound of the stretch last cut, its mean level
+  private tail = { voiced: 0, level: 0, gap: 0 };
+  private cutTail = { voiced: 0, level: 0, gap: 0 };
+  private quietRun = 1e9; // ms since his last voiced frame
+  private fathDoubted = -1; // the stretch (cutCount) whose «افتح» was asked of the second ear: once a stretch
   private cutMatched = false; // a chunk of the stretch last cut was followed
   private voiceUnmatched = 0; // ms of voice in stretches since the last followed chunk whose words matched nothing
   private openSlip: { said: string; due: string; a: number } | null = null; // his first words before the ayah opened, a slip (heardBeforeOpen)
@@ -2216,10 +2234,15 @@ export class RecitationSession {
       this.voiceEver = true;
       this.voiceSinceGen += 100;
       this.stretchVoiced += 100;
+      // (thinFath) the stretch's last sound: what follows a pause inside it is measured alone, with the quiet before it
+      if (!this.tail.voiced || this.quietRun >= FATH_PAUSE_MS) this.tail = { voiced: 0, level: 0, gap: this.quietRun };
+      this.tail.voiced += 100;
+      this.tail.level += this.seg.level;
+      this.quietRun = 0;
       if (!this.stretchBegan) this.voiceBack(now);
       this.stretchBegan ||= now;
       this.voiceFrom ??= Math.max(0, this.tapePos - pcm.length - TAPE_BEFORE);
-    }
+    } else this.quietRun += 100;
 
     // Client-side barge-in for long answers only: a one-word «أعد» must play over the recitation.
     this.voicedRunMs = this.seg.speaking ? this.voicedRunMs + 100 : 0;
@@ -2301,6 +2324,8 @@ export class RecitationSession {
       // words the transcription lost)
       if (!this.cutMatched) this.voiceUnmatched += this.cutVoiced;
       this.cutVoiced = this.stretchVoiced;
+      this.cutTail = { voiced: this.tail.voiced, level: this.tail.voiced ? this.tail.level / (this.tail.voiced / 100) : 0, gap: this.tail.gap };
+      this.tail = { voiced: 0, level: 0, gap: 0 };
       this.stretchVoiced = 0;
       this.cutMatched = false;
       this.cutWords = 0;
@@ -2959,6 +2984,40 @@ export class RecitationSession {
   /** The fath: in salat when the reciter stopped or repeated where they stopped (asking for what follows), out of it
    *  when asked. The words come from the default reciter's recording (fath.ts); only a recording without word timings
    *  for this surah leaves them to the model's whisper. */
+  /** «افتح» as the first transcript wrote it, from a sound that can hardly hold the word: the whole stretch is under
+   *  300 ms of voice, or its last sound (what follows the last pause inside it) is voice under 0.65 of his own level
+   *  that went on from his words before it with no pause. Returns how it is thin, '' when it is not (a clear request,
+   *  or a low one after he stopped: the fath at once, as ever), when there is no second ear to ask, or when the last
+   *  cut is not this request's. (Not the last sound's own ms of voice: his whispered «افتح افتح» after a pause, 11-09
+   *  23:02 at 340 s, is one frame over the voice line, and a real request.) */
+  private thinFath(): string {
+    const c = this.cuts.at(-1), t = this.cutTail;
+    if (!this.deps.ear || !c || Date.now() - c.at > FATH_STRETCH_MS) return '';
+    const own = this.seg.ownLevel;
+    if (this.cutVoiced < FATH_THIN_MS) return `${this.cutVoiced} ms of voice`;
+    if (own && t.level < own * FATH_QUIET && t.gap < FATH_PAUSE_MS) return `voice at ${(t.level / own).toFixed(2)} of his level, ${t.gap} ms after his words`;
+    return '';
+  }
+
+  /** The thin stretch's «افتح» is played only when the second ear, which heard the same stretch, wrote a request for
+   *  the fath too (its words are waited for, EAR_WAIT_MS at most). Nothing from it, or other words: the transcription
+   *  made the word up, nothing is played, and he may say it again. */
+  private async fathIfHeard(thin: string) {
+    if (this.fathDoubted === this.cutCount) return; // (the stretch's words come in pieces)
+    this.fathDoubted = this.cutCount;
+    const c = this.cuts.at(-1), at = Date.now(), said = plain(this.you).trim();
+    for (let i = 0; i < EAR_WAIT_MS / 50 && c?.ear && c.ear.heard === undefined; i++) await new Promise((r) => setTimeout(r, 50));
+    const heard = plain(c?.ear?.heard?.text ?? '').trim();
+    if (!FATH_ASKED.test(heard)) {
+      this.ev.onEvent(`fath asked on «${said.slice(-40)}» (${thin}): the second ear heard ${heard ? `«${heard.slice(-60)}»` : 'nothing'}, no request: not played`);
+      return;
+    }
+    if (this.stopped || this.noFath || this.fathClip || this.mushafAudio || !(this.tracker.at() > 0 || this.exam)) return;
+    this.ev.onEvent(`fath asked on «${said.slice(-40)}» (${thin}): the second ear heard it too, ${Date.now() - at} ms`);
+    this.lapseSent = false;
+    this.askFath('طلب القارئ الفتح');
+  }
+
   private askFath(what: string) {
     this.lapseSent = true; // one fath per stop
     const next = this.tracker.nextPhrase();
@@ -3524,8 +3583,12 @@ export class RecitationSession {
         const youWords = plain(this.you).trim().split(/\s+/).length;
         if (!this.noFath && FATH_ASKED.test(plain(this.you).trim()) && !SCREEN_ASKED.test(plain(this.you).trim()) && (youWords <= 4 || (youWords <= 8 && this.tracker.matched === this.youMatched)) &&
             (this.tracker.at() > 0 || this.exam)) {
-          this.lapseSent = false;
-          this.askFath('طلب القارئ الفتح');
+          const thin = this.thinFath();
+          if (thin) void this.fathIfHeard(thin);
+          else {
+            this.lapseSent = false;
+            this.askFath('طلب القارئ الفتح');
+          }
         }
         // talk, not recitation: under half its words followed (a stray «ما» or «قلت» is in the mushaf too)
         const talk = this.tracker.matched - this.youMatched <= Math.floor(youWords / 2);
