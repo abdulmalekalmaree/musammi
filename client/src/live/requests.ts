@@ -99,7 +99,7 @@ export function asked(said: string): Asked {
   out.talqin = /(^| )(حفظني|احفظني|حفظلي|تحفظني|تحفظاني|تحفظوني|حفظوني|لقني|لقنني|نحفظ|احفظ|اتبعك|نتبعك)( |$)|(^| )(اريد|بغيت|نبغي|ابغي) (ان )?(احفظ|نحفظ)/.test(t) || undefined;
   // «وليس التي بعدها», «لا، ليست التالية»: said to refuse the next one, not to ask for it (11-09 23:09: after Taha 72
   // played for «التي تشبهها», «…وليس التي بعدها» got 73). Not a bare «لا»: «لا، التي بعدها» asks for it.
-  const NEXT = '(التاليه|التالي|الموالية|الموالي|المواليه|الموالييه|بعدها|زيد|زد)';
+  const NEXT = '(التاليه|التالي|التاليتين|التاليات|الموالية|الموالي|المواليه|الموالييه|المواليتين|المواليات|بعدها|زيد|زد)';
   const refused = new RegExp(`(^| )(و|ف)?(ليس|ليست|ماشي|مش|غير) ((ال)?(تي|لي|اللي|التي) )?(من )?${NEXT}( |$)`).test(t);
   if (!refused && new RegExp(`(^| )${NEXT}( |$)`).test(t)) out.next = true;
   if (/(^| )(قبلها|السابقه|السابق|اللي قبل|التي قبل)( |$)/.test(t) && !out.next) out.prev = true;
@@ -217,11 +217,12 @@ export interface Played {
 
 /**
  * The ayat he asked for, whatever the model filled in: «N آيات» are N ayat of the riwaya's count from the first one
- * (the basmala is none), «التالية» goes on after the last played with the same count, a lesson's step is its size;
+ * (the basmala is none), «التالية» goes on after the last played with the same count (nothing played yet: the ayah
+ * after `here`, the last he read in), a lesson's step is its size;
  * «N مرات» is how many times. A phrase («من قوله…») or what he read last are left as they are. `fixed` says what
  * was changed, for the session's events.
  */
-export function askedRange(args: PlaceArgs, want: Asked, last: Played | null, ayahCount: (s: number) => number, surahNow?: number): { args: PlaceArgs; times: number; fixed: string[] } {
+export function askedRange(args: PlaceArgs, want: Asked, last: Played | null, ayahCount: (s: number) => number, surahNow?: number, here?: { s: number; a: number }): { args: PlaceArgs; times: number; fixed: string[] } {
   const out: PlaceArgs = { ...args };
   const fixed: string[] = [];
   const times = Math.min(10, Math.max(1, Math.round(Number(args.times) || want.times || 1)));
@@ -235,6 +236,12 @@ export function askedRange(args: PlaceArgs, want: Asked, last: Played | null, ay
     n = want.chunk ?? want.ayat ?? last.to - last.from + 1;
     from = last.to + 1;
     out.surah = last.s;
+  } else if (want.next && !last && here && (!Number(args.surah) || Number(args.surah) === here.s)) {
+    // nothing played yet: the ayah after the last one he read in, not one the model picked (12-10 16:18 at 225 s:
+    // «اقرأ الآية التالية.» played 40:46 while he was near 40:35; V1 #24)
+    n = want.chunk ?? want.ayat ?? 1;
+    from = here.a + 1;
+    out.surah = here.s;
   } else if (want.prev && last && last.from > 1 && (!Number(args.surah) || Number(args.surah) === last.s)) {
     n = want.chunk ?? want.ayat ?? last.to - last.from + 1;
     from = Math.max(1, last.from - n);
