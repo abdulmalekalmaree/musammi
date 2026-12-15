@@ -247,6 +247,15 @@ if (want('menu')) {
     await w.waitForTimeout(1200);
     check(`Warsh: a similar ayah (${where}) opens the page with it pointed`, (await w.locator('.mapp').count()) === 1 && (await w.locator('.w.sel').count()) > 0);
     await shot(w, 'menu-412-warsh-similar-page');
+    // RV16 B1: the pointed ayah is used once; going to the talk screen and back must not replay it (no new openAt)
+    const before = await w.evaluate(() => (window.__opened ?? []).length);
+    await w.locator('.mtalk').click();
+    await w.waitForTimeout(500);
+    await w.locator('button.mode-btn[aria-label^="وضع المصحف"]').click();
+    await w.waitForSelector('.mapp', { timeout: 5000 }).catch(() => {});
+    await w.waitForTimeout(2000);
+    const again = await w.evaluate((b) => (window.__opened ?? []).slice(b), before);
+    check('Warsh: back to the page later, the similar ayah is not pointed again (no openAt)', again.length === 0, again);
   }
   // salat closes the menu
   await w.locator('.mtalk').click();
