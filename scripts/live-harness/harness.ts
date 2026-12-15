@@ -303,12 +303,10 @@ function forceDeafNow() {
   forced = true;
   const ear = (deps.ear as any)?.real;
   if (ear) {
-    ear.fails = 3; // (MAX_FAILS)
-    ear.wanted = false;
-    ear.gaveUp = true;
-    ear.retryAt = Date.now() + 60_000;
+    // (as its own give-up: the socket gone, what waited answered null, the third failure in a row)
     ear.drop();
-    out({ k: 'ev', w: 'harness: second ear put off (as after three failed tries)' });
+    ear.fails = 2;
+    ear.lost('forced by the harness');
   }
   const old = s.ws;
   s.ws = null;
