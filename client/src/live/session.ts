@@ -26,7 +26,7 @@
 // - A resumed session keeps the system instruction and the tools it was opened with: the new token's are ignored (probe
 //   2026-11-10, N4). A mode or riwaya switch therefore hands over into a new context, told where we are (contextNote).
 
-import { DEFAULT_PAUSES, PauseSegmenter } from './pauses';
+import { DEFAULT_PAUSES, LOUD, loudSpan, PauseSegmenter } from './pauses';
 import { isNumberWord, joinLetters, readRunAfter, type ReadRun, type FarshHeard, formatReference, MushafLocator, PositionTracker, rangeFrom, readsLike, seatFold, sim, skeletonAr, skeletonLatin, type Ayah, type HafsDiffs, type SurahInfo } from './reference';
 import { normalizeTranscript } from '../utils/arabic';
 import { libraryNote, riwayaBrief } from './prompt';
@@ -462,6 +462,12 @@ const CORRECTS_HEAD = /^(لقد |قد )?(قلت|قرات|نطقت)( |$)|^(و)?(�
 const SKIP_UNMATCHED = 3;
 const PACE_S = 0.8; // seconds per word, pauses included, before his own is known (murattal 0.9–2, ḥadr ~0.6)
 const VOICED_PACE_S = 0.6; // voiced seconds per word, likewise
+// A first place is not taken from words his voice had no time for (tooFast; fault 1 of his 12-15 21:25 session: sixteen
+// words of 6:20 written for the 4.0 s in which he said six of 4:165, 4.0 words a second). His own pace, words written
+// over the time of his voice at its level, in the 260 replayed runs of his sessions and the reciters' corpus (W-PLACE16):
+// median 1.3 words a second, see FAST_PACE's margin there.
+const FAST_PACE = 3.5; // words a second
+const FAST_WORDS = 8; // fewer words than this are not measured (a short stretch's seconds are too few to divide by)
 const SKIP_SHARE = 0.6; // the unexplained time must hold this share of the words left out at his pace
 // A connection lost (deaf, dropped) shortly before: what he recited into it may never come back as words, so a jump
 // over it is doubted (11-09 campaign: al-Rahman, 23 s deaf then a reconnect; 55:4 «left out» → a false «أعد»).
@@ -833,7 +839,7 @@ export class RecitationSession {
   // and what came back of it (for the why-answer); of: the range the mark was taken in
   // ear: what the second ear heard when the stretch ended (undefined: not in yet; null: it cannot tell)
   // quiet: the silence so far when it fell; then the whole quiet around it once his voice is back (HEAD_DIP_MS), voiced
-  private cuts: { m: ReturnType<PositionTracker['mark']>; at: number; began: number; of: Ayah[]; said: string; wrote?: boolean; quiet?: number; voiced?: boolean; ear?: { heard?: Heard | null } }[] = [];
+  private cuts: { m: ReturnType<PositionTracker['mark']>; at: number; began: number; of: Ayah[]; said: string; wrote?: boolean; quiet?: number; voiced?: boolean; loud?: { ms: number; top: number }; ear?: { heard?: Heard | null } }[] = [];
   // a «أعِد» waiting for the second ear's words of the last stretch (EAR_WAIT_MS): the generation's end is kept until then
   private earWait: { timer: ReturnType<typeof setTimeout>; ended: unknown[]; at: number } | null = null;
   private stretchBegan = 0; // his first voiced frame since the last cut
@@ -910,6 +916,12 @@ export class RecitationSession {
   private cutCount = 0;
   private stretchVoiced = 0; // ms of voice in the stretch being said, and in the one last cut
   private cutVoiced = 0;
+  private chunkText = ''; // the chunk of his transcript being handled, as written
+  // the stretch being said, from its first sound: each frame's level (Infinity while a long answer plays: his voice cannot
+  // be told from its echo) and whether the segmenter took it for voice (loudSpan: the time his voice had, tooFast)
+  private sound: number[] = [];
+  private soundVoiced: boolean[] = [];
+  private loudCarry = 0; // his voice's time in the stretches no word had come back for when the connection was renewed (their cuts are forgotten there)
   // (thinFath) the last sound of the stretch being said: its ms of voice, the sum of its frames' levels, the quiet before
   // its first frame (a pause inside a stretch starts it anew); and the last sound of the stretch last cut, its mean level
   private tail = { voiced: 0, level: 0, gap: 0 };
@@ -2225,6 +2237,7 @@ export class RecitationSession {
     // the trail had anything to say at its first cut, nor the second ear: 11-27 20:57, 44 s, «أعِد» on «» played 2 s
     // after the reconnect while he began 31:27 again, right; J4 A)
     if (this.tracker.ayat.length) this.lastCut = this.tracker.mark();
+    this.loudCarry = this.unwritten() ?? 0;
     this.cuts = [];
     this.finishYou();
     this.closing = true; // hold the mic audio until the new connection is up
@@ -2513,6 +2526,10 @@ export class RecitationSession {
       this.ev.onEvent(`mic max=${this.micMax.toFixed(3)} ${gain > 1 ? `${this.lifted ? 'seg-' : ''}gain=×${gain.toFixed(1)} ` : ''}${this.ready ? '' : 'not-ready '}${this.closing ? 'held' : 'open'}${this.seg.ownLevel ? ` his=${this.seg.ownLevel.toFixed(3)} line=${Math.max(this.seg.line, this.seg.roomLine).toFixed(3)}` : ''}`);
       this.micMax = 0;
     }
+    if ((this.sound.length || this.seg.speaking || deaf) && this.sound.length < LOUD.maxFrames) {
+      this.sound.push(deaf ? Infinity : this.seg.level);
+      this.soundVoiced.push(this.seg.speaking && !deaf);
+    } else if (this.sound.length) this.sound[this.sound.length - 1] = Infinity; // (longer than what is kept: his to the end)
     if (this.seg.speaking && !deaf) {
       this.voiceEver = true;
       this.voiceSinceGen += 100;
@@ -2603,7 +2620,8 @@ export class RecitationSession {
       this.stretchMark = { ...this.tracker.mark(), reached: this.tracker.reached };
       this.stretchFrom = this.lastCut;
       this.lastCut = this.tracker.mark();
-      this.cuts = [...this.cuts.slice(-9), { m: this.lastCut, at: now, began: this.stretchBegan || now, of: this.tracker.ayat, said: '', quiet: this.seg.silentMs }];
+      this.cuts = [...this.cuts.slice(-9), { m: this.lastCut, at: now, began: this.stretchBegan || now, of: this.tracker.ayat, said: '', quiet: this.seg.silentMs, loud: loudSpan(this.sound, this.soundVoiced) }];
+      [this.sound, this.soundVoiced] = [[], []];
       this.earCut();
       this.stretchBegan = 0;
       this.ev.onEvent(`cut lvl=${this.seg.level.toFixed(3)}`);
@@ -3885,6 +3903,7 @@ export class RecitationSession {
       if (echo) {
         if (/بسم/.test(normalizeTranscript(t))) this.openedAt = Date.now(); // (were it his basmala after all, its tail is still the opening's)
       } else if (ARABIC.test(t)) {
+        this.chunkText = t;
         this.ev.onHeard();
         this.cutsUnheard = 0;
         if (!this.you) {
@@ -4868,6 +4887,7 @@ export class RecitationSession {
     const found = this.readsAtOne(g.words, true);
     if (found && !t.ayat.includes(found.ayah)) {
       const was = t.current();
+      if (this.tooFast()) return void (g.words = []);
       this.ev.onEvent(`guessed place ${was ? `${was.s}:${was.a}` : '?'} (from ${g.at.s}:${g.at.a}): his words read at ${found.ayah.s}:${found.ayah.a}, placed there`);
       this.placeAt(found.ayah, g.words.slice(found.from), true);
       return;
@@ -4930,6 +4950,41 @@ export class RecitationSession {
     return found;
   }
 
+  /** His voice's time (ms, loudSpan) in the stretches whose words may still be on their way: the one last cut, the ones
+   *  before it that got no word back yet (a transcript comes late after a held turn or a reconnect), and the one being
+   *  said. null: more such stretches than are kept. */
+  private unwritten(): number | null {
+    let ms = loudSpan(this.sound, this.soundVoiced).ms;
+    for (let i = this.cuts.length - 1; i >= 0; i--) {
+      ms += this.cuts[i].loud?.ms ?? 0;
+      if (i > 0 && this.cuts[i - 1].said.trim()) return ms;
+    }
+    return this.cuts.length >= 10 ? null : ms + this.loudCarry;
+  }
+
+  /** The words written since the last cut, and the seconds his voice had for them (unwritten). null: it cannot be
+   *  told: no mic (tests), no cut yet, a quiet voice (LOUD.min: the segmenter misses most of it), under a second of
+   *  voice at his level. */
+  private writtenPace(): { words: number; sec: number } | null {
+    const c = this.cuts.at(-1);
+    if (!this.micFrames || !c?.loud || c.loud.top < LOUD.min) return null;
+    const words = normalizeTranscript(`${c.said} ${this.chunkText}`).split(' ').filter(Boolean).length;
+    const ms = this.unwritten();
+    return ms !== null && ms >= 1000 ? { words, sec: ms / 1000 } : null;
+  }
+
+  /** More words were written than his voice had time for (FAST_PACE): the transcript's own (an ayah it knows, written
+   *  whole for a few of its words, or for another's), not his. No place is taken from them, and they find none later:
+   *  he is where he was, with no place if he had none. Only a first place is asked this (findPlace before his place is
+   *  confirmed, guessPlace): nothing waits, and no «أعِد» or fath at a known place passes through here. */
+  private tooFast(): boolean {
+    const p = this.writtenPace();
+    if (!p || p.words < FAST_WORDS || p.words <= p.sec * FAST_PACE) return false;
+    this.ev.onEvent(`${p.words} words written for ${p.sec.toFixed(1)} s of his voice: not his, no place taken from them`);
+    this.unplaced = [];
+    return true;
+  }
+
   /** `followed`: his words followed in the open range before this chunk. */
   private findPlace(chunk: string, followed = this.tracker.matched) {
     const m = this.deps.mushaf;
@@ -4962,6 +5017,7 @@ export class RecitationSession {
     const head = confirmed ? found : this.headFrom(found);
     const start = confirmed ? this.freshMove(found) : head.from;
     if (start < 0) return;
+    if (!confirmed && this.tooFast()) return;
     at = head.ayah;
     const left = this.tracker.current();
     if (confirmed) this.ev.onEvent(`moved ${left ? `${left.s}:${left.a}` : '?'}→${at.s}:${at.a} (a new place, from its first word: «${this.unplaced.slice(start).join(' ')}»)`);
