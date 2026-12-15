@@ -131,6 +131,16 @@ const check = (label: string, ok: boolean, info: unknown = '') => {
   // V1 #5 (owner 2026-12-07 00:40, 01:33): a visible way back to the conversation from the page
   check('the page’s «عن التطبيق» names the button back to the conversation', prompts.mushaf.includes('بزرّ الكلام أعلى الشاشة'));
   check('…and the page has it in its header', /<header className="mtop">[\s\S]*?onClick=\{p\.onTalk\}[\s\S]*?<\/header>/.test(readFileSync('client/src/mushaf/MushafScreen.tsx', 'utf8')));
+  // V1 #6 (owner 2026-12-07 00:40, 12:05: «هنا ينبغي الإشارة إلى المميزات الأخرى… لأن الآن هناك ترجمة»): the «المزيد»
+  // help line names every option of the ayah's menu, as AyahMenu.tsx labels them
+  {
+    const menu = readFileSync('client/src/mushaf/AyahMenu.tsx', 'utf8');
+    const labels = [...menu.matchAll(/<span(?: aria-live="polite")?>\s*([^<{]+?)\s*(?:<bdi>|<\/span>|\{)/g)].map((x) => x[1].trim()).filter((x) => x && x !== 'نُسخت');
+    const help = readFileSync('client/src/mushaf/MushafScreen.tsx', 'utf8').match(/<p className="mmore-help">([\s\S]*?)<\/p>/)?.[1] ?? '';
+    const absent = labels.filter((l) => !help.includes(`«${l}»`));
+    check('the «المزيد» help names every option of the ayah menu', labels.length >= 9 && absent.length === 0, { labels, absent });
+    check('…and no «لا فتح هنا» (V1 #3)', !help.includes('لا فتح'), '');
+  }
   check('…and the conversation’s of the sheet and the guide', prompts.talk.includes('ماذا أستطيع أن أقول؟') && prompts.talk.includes('دليل البدء'));
 }
 
