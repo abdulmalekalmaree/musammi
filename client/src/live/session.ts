@@ -295,7 +295,16 @@ const HANDOVER_FORCE_MS = HANDOVER_MS + 90000;
 const HANDOVER_TRY_MS = 5000; // one handover attempt (the mic is held meanwhile; it usually takes ~1 s)
 const HANDOVER_BUDGET_MS = 8000; // then the ordinary reconnect takes over
 const STILL_CONNECTED = /already connected/i; // the old connection is not yet released on Google's side
-const STILL_TRIES = 5; // tries with the handle while «already connected» (the backoff: ~15 s), then a new context
+// «already connected»: Google still holds the handle's session for the old socket. In 9 sessions of 12-06 → 12-14 it was
+// held from 5 s to over a minute (24 refused tries; 2 of 9 outages recovered). A try without the handle was never refused
+// so (sessions since 10-30: of 9 new-context tries after such refusals 7 connected at once, 2 found no network; and on
+// 12-10 a new session connected 10 s after the 01:52 one's third refusal). So the handle is dropped at the first refusal
+// after a drop of the network (1006, a stall, a slept page: no handle came back after one, 0 of 17 outages), at the
+// second after a socket the app closed itself on a live network (the deaf check, a failed handover: 3 of 7 came back,
+// at the 2nd or 3rd try), and the new context is tried at once and told his place and text (contextNote). It was kept for
+// five tries (11-28, from a fake socket only), and the outage ran out on it.
+const STILL_TRIES_CLEAN = 2;
+const CLOSED_HERE = /^no reply in|^handover failed/; // the app closed the old socket itself, the network up
 const RESUME_GONE = /handle|resum|expired|not.?found|invalid/i; // a setup refused for its resumption handle
 // Mic frames (100 ms) held while the turn is closed: the whole reconnect (budget + one attempt), so that no
 // recitation is lost — a gap would look like skipped ayat to the tracker (a false «أعد»).
@@ -1807,7 +1816,8 @@ export class RecitationSession {
       this.connectionLost();
       let wait = this.drops.length > 1 ? 1000 * 2 ** (this.drops.length - 2) : 0; // dropped again soon: wait first
       let refused = 0;
-      let stillRefused = 0; // tries refused as «already connected» (STILL_TRIES)
+      let stillRefused = 0; // tries refused as «already connected» (STILL_TRIES_CLEAN)
+      let soon = false; // the handle was just dropped for «already connected»: the new context needs no wait
       let slow = false; // hidden and the quick tries spent
       let i = 0;
       // the page came back: what failed while it was hidden (a phone's hidden page has no network) says nothing of now
@@ -1874,13 +1884,13 @@ export class RecitationSession {
           if (QUOTA.test(msg) || msg === QUOTA_MSG) return end(QUOTA_MSG, '(quota)');
           // The token came but the resumed setup did not: the handle may be gone (expired, or lost with the server's
           // session). Twice (or said so): go on in a new context; afterReconnect() tells the model where we are.
-          // «already connected»: the handle is good, the old connection not yet released; tried again with it, a few times
-          // (two such refusals 1–2 s apart dropped it, and the session went on in a new context with its place lost:
-          // seven sessions of 11-23 → 11-27)
-          const still = STILL_CONNECTED.test(msg) && ++stillRefused < STILL_TRIES;
+          // «already connected»: the old connection is not yet released on Google's side, and may not be for a minute or
+          // more: the handle is dropped soon (STILL_TRIES_CLEAN), and the new context tried at once
+          const still = STILL_CONNECTED.test(msg) && ++stillRefused < (CLOSED_HERE.test(why) ? STILL_TRIES_CLEAN : 1);
           if (handle && (err as { refused?: boolean }).refused && !still && (STILL_CONNECTED.test(msg) || ++refused >= 2 || RESUME_GONE.test(msg))) {
             this.resumeHandle = null;
-            this.ev.onEvent('resumption refused: new context');
+            this.ev.onEvent(`resumption refused: new context${STILL_CONNECTED.test(msg) ? ' (the old connection still held)' : ''}`);
+            if (STILL_CONNECTED.test(msg)) soon = true;
           }
         }
         slept = Date.now() - triedAt > CONNECT_MS + SLEPT_MS;
@@ -1898,7 +1908,8 @@ export class RecitationSession {
           slow = true;
           this.ev.onEvent(`reconnect: the page is hidden, one try every ${HIDDEN_RETRY_MS / 1000}s until it is shown`);
         }
-        wait = slow && hidden ? HIDDEN_RETRY_MS : Math.min(8000, 1000 * 2 ** (i - 1));
+        wait = soon ? 250 : slow && hidden ? HIDDEN_RETRY_MS : Math.min(8000, 1000 * 2 ** (i - 1));
+        soon = false;
         if (hidden) wait = Math.max(500, Math.min(wait, t0 + HIDDEN_MAX_MS - now)); // the last one falls on the limit
       }
     } finally {
