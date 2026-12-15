@@ -75,13 +75,26 @@ async function session(withEar = true) {
   const rest = (sec: number) => {
     for (let i = 0; i < sec * 10; i++) frame(0);
   };
+  // (P7) the frames alone, no cut or transcript after them; `next`: what the second ear will hear of the next cut
+  const frames = (sec: number, level: number) => {
+    for (let i = 0; i < Math.round(sec * 10); i++) frame(0.2 * level);
+  };
+  const earNext = (h: Heard | null | undefined) => (next = h);
+  // his next words at `level` of his level, written before their cut (as Google often does), cut, the answer ended
+  const recite = (level = 1) => {
+    next = null;
+    frames(1.5, level);
+    s.handle({ serverContent: { inputTranscription: { text: 'جاءهم نصرنا فننجي من نشاء' } } });
+    for (let i = 0; i < 4; i++) frame(0);
+    s.handle({ serverContent: { generationComplete: true } });
+  };
   const asked = () => events.filter((e) => e.startsWith('fath? (طلب القارئ الفتح)')).length;
   const doubt = () => events.filter((e) => e.startsWith('fath asked on')).at(-1) ?? '';
   // his first words, at his level: he is followed, and his level is known
   await say(4, 1, null, 'حتى إذا استيئس الرسل وظنوا أنهم قد كذبوا');
   s.handle({ serverContent: { generationComplete: true } });
   await tick();
-  return { s, events, say, rest, asked, doubt, ear };
+  return { s, events, say, rest, asked, doubt, ear, frames, earNext, recite };
 }
 const heard = (t: string): Heard => ({ text: t, stretches: 1 });
 
@@ -213,6 +226,63 @@ const heard = (t: string): Heard => ({ text: t, stretches: 1 });
   t.s.handle({ serverContent: { inputTranscription: { text: ' سورة' } } });
   await sleep(120);
   check('two pieces of one thin stretch: asked of the ear once', t.events.filter((e) => e.startsWith('fath asked on')).length === 1 && t.asked() === 0, t.events.filter((e) => e.startsWith('fath')));
+}
+
+// 7. (P7, 2026-12-15) «افتح» written BEFORE its own stretch is cut. Replay r2-b3/s1241 on int-1215: his words at his
+//    level cut at 33.1 s, the answer to them over, then a far voice at 0.41 of his level, 200 ms after his words, written
+//    «افتح» at 34.55 s while still open (cut at 34.8 s; the second ear heard «ما تشغليش»). The stretch cut 1.45 s before
+//    was measured (his level: not thin) and the fath played at once. Its own stretch is measured now: thin, so its cut
+//    and the second ear decide.
+{
+  const t = await session();
+  t.recite();
+  t.earNext(heard('ما تشغليش'));
+  t.frames(0.9, 0.4); // the far voice, its stretch not cut yet
+  t.s.handle({ serverContent: { inputTranscription: { text: 'افتح' } } });
+  check('«افتح» written before its thin stretch is cut: nothing played at once', t.asked() === 0, [t.asked(), t.events.slice(-3)]);
+  t.rest(0.5); // (its cut, 300 ms of quiet)
+  await sleep(200);
+  check('…its cut came, the ear heard «ما تشغليش»: no fath', t.asked() === 0 && t.doubt().includes('its stretch not cut yet') && t.doubt().includes('«ما تشغليش»') && t.doubt().endsWith('not played'), [t.asked(), t.doubt()]);
+}
+{
+  const t = await session();
+  t.recite();
+  t.earNext(heard('افتح'));
+  t.frames(0.9, 0.4);
+  t.s.handle({ serverContent: { inputTranscription: { text: 'افتح' } } });
+  t.rest(0.5);
+  await sleep(200);
+  check('…the same, the ear wrote «افتح» too: the fath', t.asked() === 1 && t.doubt().includes('the second ear heard it too'), [t.asked(), t.doubt()]);
+}
+{
+  const t = await session();
+  t.recite();
+  t.frames(3, 0.4); // the far voice goes on: no cut comes
+  t.s.handle({ serverContent: { inputTranscription: { text: 'افتح' } } });
+  await sleep(600);
+  check('…its stretch not cut within the wait: no fath', t.asked() === 0 && /not cut in \d+ ms/.test(t.doubt()), [t.asked(), t.doubt()]);
+}
+// 7b. The other way: a clear «افتح» of his after a pause, written before its cut, the stretch cut before it thin: at once.
+{
+  const t = await session();
+  t.recite(0.2);
+  t.rest(0.8);
+  t.frames(0.8, 1);
+  t.s.handle({ serverContent: { inputTranscription: { text: 'افتح' } } });
+  check('clear «افتح» written before its cut, the stretch before it thin: the fath at once', t.asked() === 1 && !t.doubt(), [t.asked(), t.doubt(), t.events.slice(-3)]);
+}
+// 7c. A thin stretch cut, his voice back loud before its words come, the turn not reopened yet (nothing of the new voice
+//     sent): the words are that cut's (12-05 02:42), its thin measure stands.
+{
+  const t = await session();
+  t.earNext(null);
+  for (let i = 0; i < 14; i++) t.frames(0.1, 0.2);
+  t.rest(0.4);
+  t.frames(0.6, 1); // his recitation goes on, held: the turn is still closed for the cut's answer
+  t.s.closing = true;
+  t.s.handle({ serverContent: { inputTranscription: { text: 'افتح سورة' } } });
+  await sleep(120);
+  check('thin stretch cut, its «افتح سورة» late while he recites on: still that cut\'s, no fath', t.asked() === 0 && t.doubt().endsWith('not played') && !t.doubt().includes('not cut yet'), [t.asked(), t.doubt()]);
 }
 
 if (fails) {

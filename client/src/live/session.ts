@@ -360,6 +360,12 @@ const FATH_THIN_MS = 300; // under three frames of voice
 const FATH_QUIET = 0.65; // or its voice under this share of his own level (pauses.ts ownLevel)…
 const FATH_PAUSE_MS = 700; // …with less than this of quiet between his words before it and its first sound
 const FATH_STRETCH_MS = 3000; // the cut that closed that stretch is this recent (else its measure is not this request's)
+// …unless the request's own stretch is not cut yet: Google wrote «افتح» while it was still being said (the turn reopened
+// after the last cut and the mic has had voice since). That stretch is judged instead, as it stands: not thin, the fath
+// at once; thin, it waits this long at most for its cut, then for the second ear's words of it (EAR_WAIT_MS). P7,
+// 2026-12-15: replay r2-b3/s1241 on int-1215, «افتح» written at 34.55 s, its cut at 34.8 s: the stretch cut 1.45 s
+// before (his words) was measured in its place, and the second ear's words of that one would have been asked.
+const FATH_CUT_WAIT_MS = 300;
 const STALE_END = 'turn end of the answer before this cut: the turn stays closed'; // (staleTurnEnd; kept with the session)
 // A message of the model or a mic frame whose handling took this long on his device: kept with the session (`slow step`),
 // at most SLOW_STEPS times. P4 (2026-12-15): a «أعِد» was decided in 0.4-1 s of a VM core's time before it played (the
@@ -3204,23 +3210,36 @@ export class RecitationSession {
    *  that went on from his words before it with no pause. Returns how it is thin, '' when it is not (a clear request,
    *  or a low one after he stopped: the fath at once, as ever), when there is no second ear to ask, or when the last
    *  cut is not this request's. (Not the last sound's own ms of voice: his whispered «افتح افتح» after a pause, 11-09
-   *  23:02 at 340 s, is one frame over the voice line, and a real request.) */
-  private thinFath(): string {
-    const c = this.cuts.at(-1), t = this.cutTail;
-    if (!this.deps.ear || !c || Date.now() - c.at > FATH_STRETCH_MS) return '';
-    const own = this.seg.ownLevel;
-    if (this.cutVoiced < FATH_THIN_MS) return `${this.cutVoiced} ms of voice`;
-    if (own && t.level < own * FATH_QUIET && t.gap < FATH_PAUSE_MS) return `voice at ${(t.level / own).toFixed(2)} of his level, ${t.gap} ms after his words`;
-    return '';
+   *  23:02 at 340 s, is one frame over the voice line, and a real request.) `open`: its stretch is the one still being
+   *  said, measured so far (FATH_CUT_WAIT_MS). */
+  private thinFath(): { thin: string; open: boolean } {
+    const c = this.cuts.at(-1);
+    // the request's stretch still open (FATH_CUT_WAIT_MS): the turn reopened after the last cut (its answer ended) and
+    // the mic has had voice since, which is what Google wrote now (while the turn is closed nothing new is sent to it)
+    const open = !this.closing && this.stretchVoiced > 0;
+    if (!this.deps.ear || (!open && (!c || Date.now() - c.at > FATH_STRETCH_MS))) return { thin: '', open };
+    const voiced = open ? this.stretchVoiced : this.cutVoiced;
+    const t = open ? { level: this.tail.voiced ? this.tail.level / (this.tail.voiced / 100) : 0, gap: this.tail.gap } : this.cutTail;
+    const own = this.seg.ownLevel, of = open ? ', its stretch not cut yet' : '';
+    if (voiced < FATH_THIN_MS) return { thin: `${voiced} ms of voice${of}`, open };
+    if (own && t.level < own * FATH_QUIET && t.gap < FATH_PAUSE_MS) return { thin: `voice at ${(t.level / own).toFixed(2)} of his level, ${t.gap} ms after his words${of}`, open };
+    return { thin: '', open };
   }
 
   /** The thin stretch's «افتح» is played only when the second ear, which heard the same stretch, wrote a request for
    *  the fath too (its words are waited for, EAR_WAIT_MS at most). Nothing from it, or other words: the transcription
    *  made the word up, nothing is played, and he may say it again. */
-  private async fathIfHeard(thin: string) {
-    if (this.fathDoubted === this.cutCount) return; // (the stretch's words come in pieces)
-    this.fathDoubted = this.cutCount;
-    const c = this.cuts.at(-1), at = Date.now(), said = plain(this.you).trim();
+  private async fathIfHeard(thin: string, open: boolean) {
+    const of = this.cutCount + (open ? 1 : 0); // (a stretch not cut yet is the one its cut will count)
+    if (this.fathDoubted === of) return; // (the stretch's words come in pieces)
+    this.fathDoubted = of;
+    const at = Date.now(), said = plain(this.you).trim();
+    for (let i = 0; i < FATH_CUT_WAIT_MS / 50 && this.cutCount < of; i++) await new Promise((r) => setTimeout(r, 50));
+    if (this.cutCount < of) {
+      this.ev.onEvent(`fath asked on «${said.slice(-40)}» (${thin}): not cut in ${Date.now() - at} ms, the second ear has nothing of it: not played`);
+      return;
+    }
+    const c = this.cuts.at(-1);
     for (let i = 0; i < EAR_WAIT_MS / 50 && c?.ear && c.ear.heard === undefined; i++) await new Promise((r) => setTimeout(r, 50));
     const heard = plain(c?.ear?.heard?.text ?? '').trim();
     if (!FATH_ASKED.test(heard)) {
@@ -3802,8 +3821,8 @@ export class RecitationSession {
         const youWords = plain(this.you).trim().split(/\s+/).length;
         if (FATH_ASKED.test(plain(this.you).trim()) && !SCREEN_ASKED.test(plain(this.you).trim()) && (youWords <= 4 || (youWords <= 8 && this.tracker.matched === this.youMatched)) &&
             (this.tracker.at() > 0 || this.exam)) {
-          const thin = this.thinFath();
-          if (thin) void this.fathIfHeard(thin);
+          const { thin, open } = this.thinFath();
+          if (thin) void this.fathIfHeard(thin, open);
           else {
             this.lapseSent = false;
             this.askFath('طلب القارئ الفتح');
