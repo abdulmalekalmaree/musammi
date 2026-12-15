@@ -376,6 +376,10 @@ const PROBE_VOICE_MS = 10_000, PROBE_WORDS = 4;
 const MUTE_CUTS = 20, MUTE_MS = 120_000, MUTE_TRIES = 2;
 const FIRST_TALK_MS = 6000;
 const UNHEARD_CUTS = 4; // stretches cut and sent with no word back since: the mic is not reaching Google
+// …stretches that held his voice: UNHEARD_HIS_MS of it at UNHEARD_HIS of his own level or over (any voice while that is
+// not known). Four cuts of near silence (12-15 21:25, 57-68 s, lvl ≤ 0.005, mic max 0.034, his level 0.050) put
+// «قرّب الهاتف أو ارفع صوتك» on the screen while he said nothing (T1 12-15 fault 7).
+const UNHEARD_HIS = 0.5, UNHEARD_HIS_MS = 300;
 // His speech that Google wrote nothing of (a question, 2026-11-03 «لماذا أعيد؟», «هل من خطأ؟»): this much voice since
 // the last generation means the reply answers him, not nothing. A breath or the echo of «أعد» stays well under it.
 const UNHEARD_VOICE_MS = 2000;
@@ -925,6 +929,7 @@ export class RecitationSession {
   private cutCount = 0;
   private stretchVoiced = 0; // ms of voice in the stretch being said, and in the one last cut
   private stretchLoud = 0; // …of it at DEAD_MIC or over (the deaf check counts a stretch that held his voice)
+  private stretchHis = 0; // …of it at UNHEARD_HIS of his own level or over (the «unheard» count)
   private cutVoiced = 0;
   // (thinFath) the last sound of the stretch being said: its ms of voice, the sum of its frames' levels, the quiet before
   // its first frame (a pause inside a stretch starts it anew); and the last sound of the stretch last cut, its mean level
@@ -2551,6 +2556,7 @@ export class RecitationSession {
       this.voiceSinceGen += 100;
       this.stretchVoiced += 100;
       if (this.seg.level >= DEAD_MIC) this.stretchLoud += 100;
+      if (this.seg.level >= UNHEARD_HIS * this.seg.ownLevel) this.stretchHis += 100;
       // (thinFath) the stretch's last sound: what follows a pause inside it is measured alone, with the quiet before it
       if (!this.tail.voiced || this.quietRun >= FATH_PAUSE_MS) this.tail = { voiced: 0, level: 0, gap: this.quietRun };
       this.tail.voiced += 100;
@@ -2651,11 +2657,13 @@ export class RecitationSession {
       this.stretchVoiced = 0;
       const held = this.stretchLoud >= DEAD_HELD_MS; // (DEAD_HELD_MS)
       this.stretchLoud = 0;
+      const his = this.stretchHis >= UNHEARD_HIS_MS; // (UNHEARD_HIS)
+      this.stretchHis = 0;
       this.cutMatched = false;
       this.cutWords = 0;
       this.cutCount++;
       this.muteCheck(now);
-      if (++this.cutsUnheard === UNHEARD_CUTS) this.ev.onEvent(`unheard: ${UNHEARD_CUTS} cuts, no word back (mic max=${this.micMax.toFixed(3)})`);
+      if (his && ++this.cutsUnheard === UNHEARD_CUTS) this.ev.onEvent(`unheard: ${UNHEARD_CUTS} cuts, no word back (mic max=${this.micMax.toFixed(3)})`);
       // a connection that answers nothing at all, with his voice clearly there: dead on Google's side (2026-11-08 00:31:
       // five stretches, 50 s, no transcript, no generation, no close; the next session heard him at once)
       // (checked at every such cut from the third: a live connection ends a generation for every turn, even a silent one;

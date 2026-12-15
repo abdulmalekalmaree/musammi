@@ -966,7 +966,7 @@ await run('14a. stretches of room noise nothing comes back from do not make his 
   net.text = wordsOf(26, 70).join(' ');
   s.micFrames = 1; // (the 30 s «mic max» window holds his voice at the cut)
   await said(s, 4000); // he begins: his first loud stretch
-  check('the noise was cut into stretches with no word back (the 12-08 «unheard: 4 cuts»)', noiseCuts >= 5 && m.events(/^unheard: 4 cuts/).length === 1, { noiseCuts });
+  check('the noise was cut into stretches with no word back', noiseCuts >= 5, { noiseCuts });
   check('…and the cut of his first loud stretch does not call the connection deaf (12-08: «no reply in 82s with voice»)', deafNow(m).length === 0 && up(s), deafNow(m));
   await reciteCut(s, 20_000);
   check('…he is heard on the same connection', deafNow(m).length === 0 && m.events(/^reconnected/).length === 0 && s.cutsUnheard < 3, { deaf: deafNow(m), cutsUnheard: s.cutsUnheard });
@@ -1060,6 +1060,26 @@ await run('14f. the second ear is told when the teacher\'s connection is back af
   net.down = false;
   await mic(s, 5000, tone);
   check('reconnected after the outage: revive() once', up(s) && m.events(/^reconnected/).length === 1 && revived === 1, { revived, e: m.events(/^reconnect/) });
+});
+
+// ── 15. the «unheard» ring counts stretches that held his voice (T1 12-15 fault 7) ─────────────────────────────
+// 12-15 21:25 (s4), 57-68 s: four cuts of near silence (lvl ≤ 0.005, mic max 0.034, his level 0.050) raised «unheard: 4
+// cuts» and «قرّب الهاتف أو ارفع صوتك» while he said nothing; he ended 1.7 s later.
+await run('15. stretches of near silence do not raise «unheard»; his own unwritten voice still does', async () => {
+  const m = make();
+  const { s } = m;
+  const links: string[] = [];
+  s.ev.onLink = (l: string) => links.push(l);
+  await begin(m);
+  net.text = wordsOf(26, 69).join(' ');
+  await stretch(s, 3000); // his level is known (the tone)
+  await advance(1500);
+  net.answer = 'gen'; // the teacher ends its turns on nothing (s4: «gen heard=0»)
+  for (let i = 0; i < 6; i++) await said(s, 500, noise); // (a rustle, a breath: half a second each, s4's «cut lvl=0.000»)
+  check('six cuts of room sound under half his level: no «unheard», the ring not raised', m.events(/^cut /).length >= 6 && m.events(/^unheard/).length === 0 && !links.includes('unheard'), { cuts: m.events(/^cut /).length, un: m.events(/^unheard/), links });
+  const quiet = () => Float32Array.from({ length: 1600 }, (_, i) => 0.18 * Math.sin((2 * Math.PI * 200 * i) / 16000)); // 0.6 of his level
+  for (let i = 0; i < 5; i++) await said(s, 2000, quiet); // his quieter voice that Google writes nothing of
+  check('…his own voice (0.6 of his level) with no word back: «unheard: 4 cuts» and the ring, as before', m.events(/^unheard: 4 cuts/).length === 1 && links.at(-1) === 'unheard', { un: m.events(/^unheard/), link: links.at(-1) });
 });
 
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
