@@ -212,6 +212,34 @@ function session(at: [number, number, number?], withEar = false) {
   check('#10 control: an Arabic reading the ear finds wrong («يعلمون» for «ينصرون»): played', b.redo, { b, ev: y.events.filter((e) => e.startsWith('second ear')) });
 }
 
+// ── RV 12-15 #3: a stretch the first hearing followed, written in Latin letters by the second ear, keeps its «أعِد» ──
+{
+  const x = session([2, 123, 0], true);
+  x.s.everFollowed = true;
+  await x.read(4, { text: 'wattaqu yawman la tajzi nafsun an nafsin shay an wa la yuqbalu minha adlun wa la tanfa uha shafa atun wa la hum ya lamun', stretches: 1 },
+    'واتقوا يوما لا تجزي نفس عن نفس شيئا ولا يقبل منها عدل ولا تنفعها شفاعة ولا هم يعلمون');
+  const a = await x.reply('أعِد');
+  check('RV#3 «أعِد» on a stretch followed as recitation, the ear writing it in Latin letters: played', a.redo && !String(a.muted).includes('another language'), a);
+}
+
+// ── RV 12-15 #5: the FE hold, when the first streamed piece is «لقد» alone ───────────────────────────────────────────
+{
+  const x = session([4, 168, 0], true);
+  await x.read(4, { text: 'إن الذين كفروا وظلموا لم يكن الله ليغفر لهم', stretches: 1 }, 'إن الذين كفروا وظلموا لم يكن الله', 'غير الله');
+  await x.reply('أعِد');
+  await x.read(1.5, null, 'نذهب اداه.');
+  const b = await x.reply('لقد ', 'قلت "غير الله"، ', 'والصواب هو: "ليغفر لهم".');
+  check('RV#5 «لقد» | «قلت…» | «والصواب…»: not played (not even «لقد»)', !b.said && !b.playedAfter.some(Boolean) && String(b.muted).startsWith('muted (correction unasked)'), b);
+}
+{
+  const x = session([4, 168, 0]);
+  await x.read(3, null, 'إن الذين كفروا وظلموا لم يكن الله ليغفر لهم');
+  x.silent();
+  await x.read(1.5, null, 'هل تسمعني؟');
+  const b = await x.reply('لقد ', 'سمعتك جيدا.');
+  check('RV#5 control: «لقد» | «سمعتك جيدا.» plays (held one piece only)', b.said && !b.muted, b);
+}
+
 // ── #11 the app's «أعِد» coming back as his line ────────────────────────────────────────────────────────────────────
 {
   const x = session([89, 18, 0]);

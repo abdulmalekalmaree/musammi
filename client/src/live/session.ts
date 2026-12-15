@@ -2861,7 +2861,8 @@ export class RecitationSession {
    *  not held here): the correction word is as fast as ever. */
   private mayCorrect(norm: string): boolean {
     if (this.lesson || this.exam || this.afterTool || this.toolPending || this.fathPending || Date.now() - this.toolAt < ASKED_MS || Date.now() - this.noteAt < ASKED_MS) return false;
-    return CORRECTS_HEAD.test(norm) && norm.split(' ').length < 12 && !CORRECTS.test(norm) && !this.askedWhy();
+    // («لقد» or «قد» alone, the first streamed piece of «لقد قلتَ…»: held for the next piece too, RV 12-15 #5)
+    return (CORRECTS_HEAD.test(norm) || /^(لقد|قد)$/.test(norm)) && norm.split(' ').length < 12 && !CORRECTS.test(norm) && !this.askedWhy();
   }
 
   private mayQuote(norm: string, upTo = 3): boolean {
