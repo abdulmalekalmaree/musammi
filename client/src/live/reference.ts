@@ -1316,6 +1316,17 @@ export class PositionTracker {
 
   /** Feed incremental transcription chunks. Returns true when the position moved. */
   feed(chunk: string): boolean {
+    // a piece held at the end of the stretch before (heldFrom, a «يا»), and this stretch, after the cut, opens with the
+    // whole word it was a piece of, or says the piece again: he began the word anew, the piece is gone. Kept, it was
+    // read as a word of its own before the word («…وأهلي من» held at a cut, then «مما يعملون»: «من مما يعملون», the
+    // stretch not followed; R1-review-int F4, P5 12-15).
+    if (this.opens && this.pending.trim() && chunk.trim()) {
+      const H = normalizeTranscript(this.pending).split(' ').filter(Boolean), C = normalizeTranscript(chunk).split(' ').filter(Boolean);
+      // (…not when the piece and the same letters after it are the mushaf's one word: «من | من» is «مِمَّن» written in two, 2:113)
+      const again = C.length >= H.length && H.every((w, j) => w === C[j]) && this.fit([...H, ...C.slice(0, H.length)].join(' ')).split(' ').length === 2 * H.length;
+      const whole = !!C.length && [this.ptr - 1, this.ptr, this.ptr + 1].some((k) => k >= 0 && k < this.words.length && this.isWord(k, C[0]) && this.opensWord(H, k, 0));
+      if (H.length && (again || whole)) this.pending = '';
+    }
     this.pending += chunk;
     // Only consume complete words (a chunk may end mid-word).
     let lastSpace = this.pending.lastIndexOf(' ');
