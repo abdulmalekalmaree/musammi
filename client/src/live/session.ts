@@ -323,6 +323,12 @@ const UNHEARD_CUTS = 4; // stretches cut and sent with no word back since: the m
 const UNHEARD_VOICE_MS = 2000;
 const FATH_VOICE_MS = 400; // «افتح» is half a second of voice; a breath is under this
 const STALE_END = 'turn end of the answer before this cut: the turn stays closed'; // (staleTurnEnd; kept with the session)
+// A message of the model or a mic frame whose handling took this long on his device: kept with the session (`slow step`),
+// at most SLOW_STEPS times. P4 (2026-12-15): a «أعِد» was decided in 0.4-1 s of a VM core's time before it played (the
+// second ear's reading placed in the range); this tells what his phone spends. Date.now(): the replays' virtual clock
+// does not move inside a step, so they never log one.
+const SLOW_STEP_MS = 150;
+const SLOW_STEPS = 30;
 // No answer begins this soon after a cut: in 4,249 answers of the logged live runs the first message of one came
 // 0.42 s after the activityEnd at the least; the four that came sooner (0.02-0.20 s) were the answer to the turn before.
 // (As the client sees it, so the link's round trip is in it: 20 ms where that was measured. On a slower link an old
@@ -855,6 +861,7 @@ export class RecitationSession {
   private pending: string[] = []; // audio held until we know the turn is voiced
   private micMax = 0; // loudest frame in the last 30 s, and frames counted (diagnostics: is the mic alive?)
   private micFrames = 0;
+  private slowSteps = 0; // (SLOW_STEP_MS)
   private heard = 0; // transcript characters of the current stretch (diagnostics)
   private heardText = ''; // the transcript since the last generation, and the tracker when it began
   private heardFrom = 0;
@@ -966,7 +973,11 @@ export class RecitationSession {
     await this.micCtx.audioWorklet.addModule(url);
     URL.revokeObjectURL(url);
     const tap = new AudioWorkletNode(this.micCtx, 'tap');
-    tap.port.onmessage = (e: MessageEvent<Float32Array>) => this.onMic(e.data);
+    tap.port.onmessage = (e: MessageEvent<Float32Array>) => {
+      const t0 = Date.now();
+      this.onMic(e.data);
+      this.slowStep(t0);
+    };
     this.micCtx.createMediaStreamSource(this.stream).connect(tap);
     this.stream.getAudioTracks()[0]?.addEventListener('ended', () => this.ev.onEvent('mic-ended'));
     this.stopRecording = this.deps.record?.(this.stream) ?? null;
@@ -1701,7 +1712,9 @@ export class RecitationSession {
               resolve();
               return;
             }
+            const t0 = Date.now();
             this.handle(msg);
+            this.slowStep(t0, msg);
           };
           sock.onerror = () => {
             errored = true; // the close that follows says why
@@ -2174,6 +2187,16 @@ export class RecitationSession {
     }
     this.ev.onMushafAudio(null);
     this.lastActiveAt = Date.now();
+  }
+
+  /** A step that held the page this long (SLOW_STEP_MS) is said in the session's events, with what it was. */
+  private slowStep(t0: number, msg?: any) {
+    const ms = Date.now() - t0;
+    if (ms < SLOW_STEP_MS || this.slowSteps >= SLOW_STEPS) return;
+    this.slowSteps++;
+    const sc = msg?.serverContent;
+    const what = !msg ? 'mic frame' : sc?.outputTranscription ? `teacher «${String(sc.outputTranscription.text ?? '').trim().slice(0, 20)}»` : sc?.inputTranscription ? 'his words' : msg.toolCall ? 'tool call' : sc?.generationComplete || sc?.turnComplete ? 'answer end' : 'message';
+    this.ev.onEvent(`slow step ${ms} ms: ${what}`);
   }
 
   private onMic(f32: Float32Array) {
