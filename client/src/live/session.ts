@@ -4683,6 +4683,7 @@ export class RecitationSession {
     if (!place) return;
     this.continued = this.cutCount;
     this.continuing = true;
+    const cut0 = this.cutCount, voiced0 = this.stretchVoiced;
     try {
       const c = this.cuts.at(-1), said = plain(this.you).trim();
       for (let i = 0; i < EAR_WAIT_MS / 50 && c?.ear && c.ear.heard === undefined; i++) await new Promise((r) => setTimeout(r, 50));
@@ -4709,6 +4710,10 @@ export class RecitationSession {
       }
       const r = await recitationSpan(m, { ...args, reciter: this.prefReciter || undefined }, place.s);
       if ('error' in r || this.mushafAudio || this.fathClip || this.stopped) return;
+      // he went on reciting while it was looked at (the ear's wait, the span): the recording is not played over him, his
+      // mic would go to the stop listener only (RV 12-15 #8)
+      if (this.lastRecitedAt > end || this.cutCount !== cut0 || this.stretchVoiced > voiced0 + 300 || this.praying || this.myVoice)
+        return void this.ev.onEvent(`«${said}» after the ${h!.kind === 'fath' ? 'fath' : 'recording'}: he went on reciting meanwhile, not played`);
       const played = r.ayat.length ? { s: place.s, from: r.ayat[0].a, to: r.ayat[r.ayat.length - 1].a } : null;
       if (played) [this.lastPlayed, this.heardLast] = [played, { kind: 'ayat', ...played, at: Date.now() }];
       this.ev.onEvent(`«${said}» after the ${h!.kind === 'fath' ? 'fath' : 'recording'}: on from ${args.surah}:${args.from_ayah}${args.from_word ? '@' + args.from_word : ''}`);
