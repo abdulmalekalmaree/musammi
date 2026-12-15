@@ -14,10 +14,13 @@ const sess = (f) => JSON.parse(fs.readFileSync(path.join(sessDir, f), 'utf8'));
 const WARSH = sess('2026-12-05T03-21-21-673Z.json'); // warsh, a «أعِد», «(تلاوة لم أتابعها)»
 const WARSH2 = sess('2026-12-05T02-43-27-709Z.json'); // warsh, 12:110-111 with a gap
 const HAFS = sess('2026-12-05T03-30-37-823Z.json'); // hafs, 47:1-3 (the 03:31 screenshot)
-const VIEWS = [
-  { name: '393', width: 393, height: 873 },
-  { name: '360', width: 360, height: 800 },
-];
+// VIEW=412 (or any width): that one phone width alone, 915 px high
+const VIEWS = process.env.VIEW
+  ? [{ name: process.env.VIEW, width: Number(process.env.VIEW), height: 915 }]
+  : [
+      { name: '393', width: 393, height: 873 },
+      { name: '360', width: 360, height: 800 },
+    ];
 const SIZES = [0.8, 0.9, 1, 1.15, 1.3, 1.5];
 
 const history = [WARSH, WARSH2, HAFS].map((s) => ({ at: s.at, end: s.end, riwaya: s.riwaya, where: s.where, lines: s.lines }));
@@ -277,6 +280,15 @@ const STATES = {
   },
   'mushaf-more': { path: '/mushaf?p=248', run: async (p) => (await p.waitForTimeout(1200), await p.locator('.mbar .mtool').last().click(), await p.waitForTimeout(400)) },
   'mushaf-index': { path: '/mushaf?p=248', run: async (p) => (await p.waitForTimeout(1200), await p.getByRole('button', { name: 'الفهرس' }).click(), await p.waitForTimeout(400)) },
+  // the button back to the conversation in the page's header (V1 #5): the talk screen after the tap
+  'mushaf-to-talk': {
+    path: '/mushaf?p=248',
+    run: async (p) => {
+      await p.waitForTimeout(1200);
+      await p.getByRole('button', { name: /^شاشة الكلام/ }).click();
+      await p.waitForSelector('.top .brand', { timeout: 3000 });
+    },
+  },
   'mushaf-say': { path: '/mushaf?p=248', run: async (p) => (await p.waitForTimeout(1200), await p.getByRole('button', { name: 'ماذا أستطيع أن أقول؟' }).click(), await p.waitForTimeout(400)) },
 };
 for (const size of SIZES) {

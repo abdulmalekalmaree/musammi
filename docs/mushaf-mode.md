@@ -19,7 +19,7 @@
 
 بدل شاشة الكلام، **صفحة المصحف** أمامك: مصحف المدينة (مجمع الملك فهد، ١٤٤١)، رواية ورش عن نافع من طريق الأزرق، بخط ورش الذي في المُسَمِّع، خمسة عشر سطراً مستوية في كل صفحة، وأرقام الآيات بالأرقام العادية (1، 2، 3).
 
-- **من المُسَمِّع نفسه:** قل «افتح المصحف» (أو «أرني صفحة المصحف») أو اضغط زرّ المصحف أعلى الشاشة، قبل الجلسة أو في أثنائها، فتحلّ الصفحة محلّ شاشة الكلام مفتوحةً على موضعك وعليها ما قرأتَه صواباً. و«ارجع إلى الكلام» (أو «شاشة الكلام» من القائمة) تعيد شاشة الكلام.
+- **من المُسَمِّع نفسه:** قل «افتح المصحف» (أو «أرني صفحة المصحف») أو اضغط زرّ المصحف أعلى الشاشة، قبل الجلسة أو في أثنائها، فتحلّ الصفحة محلّ شاشة الكلام مفتوحةً على موضعك وعليها ما قرأتَه صواباً. و«ارجع إلى الكلام» (أو زرّ الكلام أعلى الصفحة، أو «شاشة الكلام» من القائمة) تعيد شاشة الكلام.
 - **أظهِر الكتابة أو أخفِها** بزرّ العين، أو بصوتك: «أخفِ الكتابة». إذا أخفيتَها كتب التطبيق ما تقرؤه صواباً في موضعه من الصفحة، كلمةً كلمة، وآخر كلمة بالأخضر لحظة. وإذا بدأتَ من وسط الصفحة ظهر ما قبل موضعك منها.
 - **«أعِد»** عند الخطأ كما في المُسَمِّع: يمحو التطبيق ما كتبه من ذلك المقطع، ويعلّم موضع الخطأ بالأحمر، ويبقى أثره خفيفاً في الصفحة إلى آخر الجلسة.
 - **الأسطر مستوية بالكشيدة** كما في المطبوع، موزّعة على كلمات السطر بالتساوي.
@@ -66,7 +66,7 @@ detection, exams, recordings and the stop word «حسبك». What differs:
 
 It is the same app, in a second mode: at the path `/mushaf` from the start, or switched to inside al-Musammiʿ by
 voice («افتح المصحف», the `set_option` tool with `screen=mushaf`) or the book button in the header, and back with
-«ارجع إلى الكلام» or the menu's «شاشة الكلام». The same origin, so a Gemini key or private link already saved in
+«ارجع إلى الكلام», the button at the page's top left (since 2026-12-15) or the menu's «شاشة الكلام». The same origin, so a Gemini key or private link already saved in
 al-Musammiʿ serves it too, with nothing to enter again, and the same Worker with its secrets. The address follows
 the mode, so a reload keeps it, and an app installed from `/mushaf` («تثبيت التطبيق») opens on the page. Everything
 mode-specific is behind `mode: 'mushaf'` in the session and the prompt, so al-Musammiʿ itself behaves exactly as

@@ -31,7 +31,7 @@ Warsh by default, and seven other riwayat of the King Fahd Complex mushafs.**
 
 الشرح المفصّل للمبتدئين: **[musammi.benjelloun.dev/guide](https://musammi.benjelloun.dev/guide)**.
 
-**وضع المصحف (تجريبي):** صفحة مصحف المدينة برواية ورش أمامك بدل شاشة الكلام، تُظهر الكتابة أو تُخفيها، فإذا أخفيتَها كُتب ما تقرؤه صواباً في موضعه، و«افتح» يفتح عليك بصوت القارئ المسجّل كما في شاشة الكلام. قل في التطبيق «افتح المصحف» أو اضغط زرّ المصحف أعلى الشاشة، ولو في أثناء الجلسة، و«ارجع إلى الكلام» يعيدك؛ أو افتحه مباشرة: **[musammi.benjelloun.dev/mushaf](https://musammi.benjelloun.dev/mushaf)** · [الشرح](docs/mushaf-mode.md).
+**وضع المصحف (تجريبي):** صفحة مصحف المدينة برواية ورش أمامك بدل شاشة الكلام، تُظهر الكتابة أو تُخفيها، فإذا أخفيتَها كُتب ما تقرؤه صواباً في موضعه، و«افتح» يفتح عليك بصوت القارئ المسجّل كما في شاشة الكلام. قل في التطبيق «افتح المصحف» أو اضغط زرّ المصحف أعلى الشاشة، ولو في أثناء الجلسة، و«ارجع إلى الكلام» أو زرّ الكلام أعلى الصفحة يعيدك؛ أو افتحه مباشرة: **[musammi.benjelloun.dev/mushaf](https://musammi.benjelloun.dev/mushaf)** · [الشرح](docs/mushaf-mode.md).
 
 **تنبيه:** في الخطة المجانية قد يطّلع مراجعون من Google على ما يصلها (صوت تلاوتك ونصّها) وتستعمله في تحسين منتجاتها، ويشترط Google أن يكون صاحب المفتاح قد بلغ 18 سنة.
 
@@ -90,8 +90,8 @@ recording as on the conversation; the page itself can be shown at any time (the 
 elsewhere and it moves there, ask for al-Kushi and it turns to the page and follows him word by word. Prayer mode,
 exams, recordings, memorising by repeating, the review and the session written out (the menu's «المحادثة») work as above, and a letter read the Hafs way is marked on the page; the tafsir too. Reach it from the app by voice («افتح المصحف», also «أرني صفحة
 المصحف») or the book button in the header, before or during a session: the session goes on, the page opens where you
-are with what you have recited written, and the teacher follows the page's rules from that moment; «ارجع إلى الكلام»
-or the menu's «شاشة الكلام» brings the conversation back. Or open it directly at
+are with what you have recited written, and the teacher follows the page's rules from that moment; «ارجع إلى الكلام»,
+the button at the page's top left or the menu's «شاشة الكلام» brings the conversation back. Or open it directly at
 **[musammi.benjelloun.dev/mushaf](https://musammi.benjelloun.dev/mushaf)** (an installed app from there opens on the
 page): a key already saved in the app works there too.
 How the pages are laid out and how the words are written: **[docs/mushaf-mode.md](docs/mushaf-mode.md)**.

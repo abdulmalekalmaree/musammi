@@ -128,6 +128,9 @@ const check = (label: string, ok: boolean, info: unknown = '') => {
   check('the conversation offers them, and the way to the page', talk.includes('افتح') && talk.includes('ما معنى هذه الآية؟') && talk.includes('سأقرأ لقالون') && talk.includes('افتح المصحف') && !talk.includes('ارجع إلى الكلام'), talk.length);
   check('the salat’s words are said, never typed', COMMAND_GROUPS.find((g) => g.id === 'salat')!.items.every((c) => c.voice) && COMMAND_GROUPS.filter((g) => g.id !== 'salat').every((g) => g.items.every((c) => !c.voice)));
   check('the page’s prompt tells of the menu, the sheet and the settings', ['علامة آخر الآية', 'ماذا أستطيع أن أقول؟', 'تكبير الصفحة', 'لون الصفحة', 'وصلك مكتوباً'].every((w) => prompts.mushaf.includes(w)));
+  // V1 #5 (owner 2026-12-07 00:40, 01:33): a visible way back to the conversation from the page
+  check('the page’s «عن التطبيق» names the button back to the conversation', prompts.mushaf.includes('بزرّ الكلام أعلى الشاشة'));
+  check('…and the page has it in its header', /<header className="mtop">[\s\S]*?onClick=\{p\.onTalk\}[\s\S]*?<\/header>/.test(readFileSync('client/src/mushaf/MushafScreen.tsx', 'utf8')));
   check('…and the conversation’s of the sheet and the guide', prompts.talk.includes('ماذا أستطيع أن أقول؟') && prompts.talk.includes('دليل البدء'));
 }
 

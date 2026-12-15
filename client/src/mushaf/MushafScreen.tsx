@@ -274,6 +274,11 @@ export const MushafScreen: React.FC<Props> = (p) => {
           {p.praying && <span className="prayer">في الصلاة</span>}
           <span className="mstatus-text">{line}</span>
         </span>
+        {/* back to the conversation at a glance, as its book button leads here (owner 2026-12-07 00:40, 01:33: «هناك
+            طريقة مرئية للانتقال إلى وضع المصحف ولا توجد طريقة مرئية قريبة للانتقال إلى وضع الكلام») */}
+        <button className="mode-btn mtalk" onClick={p.onTalk} aria-label="شاشة الكلام: الكلام بدل صفحة المصحف" title="شاشة الكلام">
+          <Mic size={18} aria-hidden="true" />
+        </button>
       </header>
 
       <main className="mstage">
