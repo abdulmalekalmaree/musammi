@@ -59,18 +59,44 @@ export function formatReference(
   return lines.join('\n');
 }
 
+// sim: 1 − the edit distance over the longer word's length. Speed (P4, 2026-12-15): the same value as the two-array
+// version it replaces (the same distance, the same division), from two reused rows and a memo of the pairs already
+// measured. A «أعِد» is decided after the second ear's reading is placed in the range, word against word (ear.ts
+// read(), placeStretch's scan): up to 0.7 s of one VM core per «أعِد» in the 260 replays (more on a phone), all of it
+// before the word plays.
+let levPrev = new Int32Array(32), levCur = new Int32Array(32);
+const simMemo = new Map<string, Map<string, number>>();
+let simMemoSize = 0;
+const SIM_MEMO_MAX = 60000; // pairs kept (then all let go): a few MB at most on the phone
 export const sim = (a: string, b: string) => {
   if (a === b) return 1;
   const m = a.length, n = b.length;
   if (!m || !n) return 0;
-  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  let row = simMemo.get(a);
+  const known = row?.get(b);
+  if (known !== undefined) return known;
+  if (levPrev.length <= n) [levPrev, levCur] = [new Int32Array(n + 1), new Int32Array(n + 1)];
+  let prev = levPrev, cur = levCur;
+  for (let j = 0; j <= n; j++) prev[j] = j;
   for (let i = 1; i <= m; i++) {
-    const cur = [i];
-    for (let j = 1; j <= n; j++)
-      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    prev = cur;
+    cur[0] = i;
+    const c = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j++) {
+      const del = prev[j] + 1, ins = cur[j - 1] + 1, sub = prev[j - 1] + (c === b.charCodeAt(j - 1) ? 0 : 1);
+      cur[j] = del < ins ? (del < sub ? del : sub) : ins < sub ? ins : sub;
+    }
+    [prev, cur] = [cur, prev];
   }
-  return 1 - prev[n] / Math.max(m, n);
+  const v = 1 - prev[n] / Math.max(m, n);
+  if (simMemoSize >= SIM_MEMO_MAX) {
+    simMemo.clear();
+    simMemoSize = 0;
+    row = undefined;
+  }
+  if (!row) simMemo.set(a, (row = new Map()));
+  row.set(b, v);
+  simMemoSize++;
+  return v;
 };
 
 const OPENING_WORDS = ['اعوذ بالله السميع العليم من الشيطان الرجيم', 'اعوذ بالله من الشيطان الرجيم', 'بالله من الشيطان الرجيم', 'بسم الله الرحمن الرحيم'].map((x) => x.split(' '));
