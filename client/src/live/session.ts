@@ -5214,6 +5214,12 @@ export class RecitationSession {
         // keeps it); the tafsir is the page's too (owner 2026-12-07)
         if (this.onPage && c.name === 'set_riwaya') {
           response = { error: 'وضع المصحف بورش وحدها؛ الروايات الأخرى في شاشة الكلام («ارجع إلى الكلام»)' };
+        } else if ((c.name === 'play_reciter' || c.name === 'play_recitation') && this.fathClip) {
+          // The fath plays (his «افتح»): the mic goes nowhere meanwhile, so this call answers nothing he said over it, and
+          // playing would cut the clip (stopMushaf). 11-21 23:26, s716–717: the right fath clip «ذلك بأنهم اتبعوا…»,
+          // then play_reciter on his complaint of the minute before: the clip cut after 1 s, 30 s of his own voice held.
+          this.ev.onEvent(`tool ${c.name} while the fath plays: not run`);
+          response = { result: 'لم يُنفَّذ: يُسمعه التطبيق الآن الفتح الذي طلبه بصوت القارئ المسجّل، ولا يُقطع. اسكت واسمعه يكمل، ولا تستدعِ هذا إلا إذا طلبه بعد ذلك.' };
         } else if (c.name === 'session_review') {
           this.ev.onEvent(`session review: ${this.runs.length} runs, ${this.redos.length} «أعد»`);
           response = { result: this.sessionReview() };
