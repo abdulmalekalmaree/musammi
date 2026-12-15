@@ -239,7 +239,8 @@ sequenceDiagram
   time the app was in the background does not count: shown again within 10 minutes, the 3 minutes start afresh;
   away longer, the session ends without opening a new connection. A page left in the background ends after 10
   minutes without a word. Opened as the installed app, a session starts by itself only on a page you can see; put
-  away before a word was heard, it ends 10 s later and starts again when the app is shown.
+  away before a word was heard, it ends 10 s later and starts again when the app is shown. The first open after an
+  update starts nothing and waits for one tap («وصل تحديث للتطبيق: اضغط الدائرة لتبدأ»); after that, as before.
 </details>
 
 <details>

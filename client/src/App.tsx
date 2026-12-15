@@ -20,7 +20,7 @@ import { SettingsSheet } from './mushaf/SettingsSheet';
 import { Commands } from './mushaf/Commands';
 import { IdleAudio, menuTranslationAudio } from './mushaf/idleAudio';
 import { BUILD, reloadIfStale } from './update';
-import { AutoStart, markUpdateReload, pageLoad, takeUpdateReload } from './utils/autoStart';
+import { AutoStart, markUpdateReload, newBuild, pageLoad, startedBuild, takeUpdateReload } from './utils/autoStart';
 import { cachedLoad, refreshEntryCopies } from './utils/entryCopies';
 import { firstAyahOn, loadLayout, pageIndex, pageWords, wordKey, type MushafLayout } from './mushaf/layout';
 import type { HafsMark, MushafMarks } from './mushaf/MushafView';
@@ -63,6 +63,8 @@ const LOST_NOTE = 'انقطع الاتصال وأحاول إعادته. شيخك
 const REFUSED_NOTE = 'هذه الجلسة لا تُحفظ إلا على هذا الجهاز: الرابط الخاص المحفوظ فيه مرفوض. افتح رابطك الخاص من جديد.';
 // with a Gemini key alone (no private link) nothing leaves the phone but the voice to Google: said where he starts
 const LOCAL_ONLY = 'جلساتك تُحفظ على هذا الجهاز وحده، ولا يُسجَّل صوتك.';
+// the first open of a new build waits for his tap (utils/autoStart.ts newBuild; owner's lean 2026-12-16, e-autostart)
+const UPDATE_NOTE = 'وصل تحديث للتطبيق: اضغط الدائرة لتبدأ';
 
 const store = {
   get(key: string) {
@@ -289,6 +291,7 @@ export const App: React.FC = () => {
     session: () => session.current,
     hidden: () => document.visibilityState === 'hidden',
   });
+  const heldForUpdate = useRef(false); // this open of a new build did not start by itself: said in the next session's log
   const autosave = useRef(() => {});
   autosave.current = () => {
     if (startedAt.current) save(running(), linesNow.current);
@@ -439,7 +442,10 @@ export const App: React.FC = () => {
     document.addEventListener('pointerdown', onTouch, true);
     document.addEventListener('keydown', onTouch, true);
     const standalone = matchMedia('(display-mode: standalone)').matches;
-    if ((accessKey || geminiKey) && (standalone || new URLSearchParams(location.search).has('start'))) auto.launched();
+    if ((accessKey || geminiKey) && (standalone || new URLSearchParams(location.search).has('start')) && auto.launched(newBuild(BUILD)) === 'update') {
+      heldForUpdate.current = true;
+      setNote(UPDATE_NOTE);
+    }
     return () => {
       auto.dispose();
       document.removeEventListener('visibilitychange', onVis);
@@ -834,6 +840,7 @@ export const App: React.FC = () => {
       return;
     }
     autoRun.current.started(auto);
+    startedBuild(BUILD); // a session on this build: the next open starts by itself (utils/autoStart.ts)
     setNote('');
     setLines([]);
     setHideText(false);
@@ -863,6 +870,10 @@ export const App: React.FC = () => {
     if (BUILD) onEvent(`build ${BUILD}`);
     onEvent(`env ${envLine(accessKey, geminiKey, isGuest(accessKey), { load: PAGE_LOAD, age: performance.now() })}`);
     if (device.current) onEvent(`device ${device.current}`);
+    if (heldForUpdate.current) {
+      heldForUpdate.current = false;
+      onEvent('auto-start: held (new build), started by his tap');
+    }
     try {
       const lacks = unsupported();
       if (lacks) throw new Error(lacks);

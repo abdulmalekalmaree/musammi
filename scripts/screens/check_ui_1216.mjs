@@ -127,6 +127,51 @@ if (want('writing')) {
   }
 }
 
+if (want('autostart')) {
+  console.log('## e-autostart: the first open of a new build waits for one tap');
+  const started = (p) => p.evaluate(() => !!window.__fake);
+  const build = async (p) => p.evaluate(() => document.querySelector('script[type=module][src*="/assets/index-"]')?.src.match(/index-[\w-]+\.js/)?.[0] ?? '');
+  // cold launch onto a new build (the stored build is another one)
+  const p = await open({ url: '/?start', store: { hifz_warsh_started_build: 'index-OLD.js' } });
+  await p.waitForTimeout(1500);
+  const B = await build(p);
+  check(`the page runs a real build (${B})`, /^index-/.test(B));
+  check('new build (cold launch, ?start): nothing started', !(await started(p)));
+  check('…the ready screen says why', (await p.locator('.note').innerText().catch(() => '')).includes('وصل تحديث للتطبيق: اضغط الدائرة لتبدأ'));
+  await shot(p, 'autostart-412-held');
+  await startSession(p);
+  check('his tap starts it; the stored build is now this one', (await started(p)) && (await p.evaluate(() => localStorage.getItem('hifz_warsh_started_build'))) === B);
+  check('…and the note is gone', (await p.locator('.note').count()) === 0);
+  await p.reload({ waitUntil: 'networkidle' });
+  await p.waitForTimeout(1200);
+  check('reopened on the same build: starts by itself, no tap', await started(p));
+  await shot(p, 'autostart-412-same-build');
+  await p.context().close();
+  // update.ts's self-reload onto a new build (its mark in sessionStorage; load=reload+update), as the installed app
+  const q = await open({ url: '/', standalone: true, store: { hifz_warsh_started_build: 'index-OLD.js' } });
+  await q.evaluate(() => sessionStorage.setItem('hifz_warsh_update_reload', String(Date.now())));
+  await q.reload({ waitUntil: 'networkidle' });
+  await q.waitForTimeout(1500);
+  check('installed app, self-reload onto a new build: nothing started, the note shown', !(await started(q)) && (await q.locator('.note').innerText().catch(() => '')).includes('وصل تحديث'));
+  await q.context().close();
+  // installed app, same build: as today
+  const r = await open({ url: '/', standalone: true, store: { hifz_warsh_started_build: B } });
+  await r.waitForTimeout(1200);
+  check('installed app, same build: starts by itself', await started(r));
+  await r.context().close();
+  // a browser tab (not installed, no ?start) never started by itself, and still does not
+  const t = await open({ url: '/', store: { hifz_warsh_started_build: B } });
+  await t.waitForTimeout(800);
+  check('a plain tab: no start without a tap (as before)', !(await started(t)) && (await t.locator('.note').count()) === 0);
+  await t.context().close();
+  // the mushaf app, new build
+  const m = await open({ url: '/mushaf?p=248&start', store: { hifz_warsh_started_build: 'index-OLD.js' } });
+  await m.waitForTimeout(1500);
+  check('the mushaf app, new build: held too, the note on the page', !(await started(m)) && (await m.locator('.mnote').innerText().catch(() => '')).includes('وصل تحديث'));
+  await shot(m, 'autostart-412-mushaf-held');
+  await m.context().close();
+}
+
 await browser.close();
 check('no console errors', errors.length === 0, errors.slice(0, 5));
 process.exit(failed ? 1 : 0);
