@@ -640,11 +640,14 @@ function toBase64(bytes: Uint8Array): string {
 const ayahTail = (x: Ayah) => normalizeTranscript(x.c || x.t).split(' ').filter((w) => w && !/^[\d٠-٩]+$/.test(w)).slice(-3).join(' ');
 const tails = new WeakMap<Ayah[], Map<string, number>>();
 /** How many ayat of the mushaf end with each three words (endSlide). */
-function tailCounts(q: Ayah[]): Map<string, number> {
+export function tailCounts(q: Ayah[]): Map<string, number> {
   let m = tails.get(q);
   if (!m) {
     m = new Map();
-    for (const x of q) m.set(ayahTail(x), (m.get(ayahTail(x)) ?? 0) + 1);
+    for (const x of q) {
+      const a = ayahTail(x);
+      m.set(a, (m.get(a) ?? 0) + 1);
+    }
     tails.set(q, m);
   }
   return m;
@@ -944,6 +947,9 @@ export class RecitationSession {
   constructor(private deps: SessionDeps, private ev: SessionEvents) {
     for (const [k, v] of Object.entries(deps.options ?? {})) if (v) this.applyOption(k as OptionName, v);
     if (deps.mushaf) mushafPairs(deps.mushaf.quran); // (now, not at the first «أعِد» that asks for them)
+    // (…and the ayat endings endSlide counts: ~0.1 s of a VM core, once, spent at his first stretch read after a slide
+    // check; P4 2026-12-15)
+    if (deps.mushaf) tailCounts(deps.mushaf.quran);
   }
 
   /** The mushaf mode: the page is the screen (client/src/mushaf/); set at the start, or switched to and back (setMode). */
@@ -3954,6 +3960,7 @@ export class RecitationSession {
     const next = await this.deps.switchRiwaya(riwayaOf(key).key);
     this.deps.mushaf = next;
     mushafPairs(next.quran);
+    tailCounts(next.quran);
     this.farshHafs.clear(); // the farsh are the new riwaya's now
     this.farshOwn = 0;
     this.endLesson('riwaya');
