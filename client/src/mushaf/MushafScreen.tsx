@@ -117,6 +117,7 @@ interface Props {
   /** an ayah to go to and point at once the page is drawn: a similar ayah picked in the talk screen's ayah menu (n: a
    *  new pick each time) */
   pointAt?: { id: number; n: number } | null;
+  onPointed?: () => void;
 }
 
 // The mutashabihat built from the mushaf's text (half a megabyte): fetched when «المتشابهات» is first asked for (here,
@@ -236,6 +237,7 @@ export const MushafScreen: React.FC<Props> = (p) => {
     if (!p.pointAt || pointedFor.current === p.pointAt.n || !p.layout || !book || !pageOf) return;
     pointedFor.current = p.pointAt.n;
     goAyah(p.pointAt.id);
+    p.onPointed?.(); // used once: a page opened again later must not go back to it (RV16 B1)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.pointAt, p.layout, book, pageOf]);
 

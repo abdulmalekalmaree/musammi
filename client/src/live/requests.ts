@@ -121,7 +121,7 @@ export function asked(said: string): Asked {
   if (out.part) out.hizb = hizbNumber(t);
   // the whole surah: a surah named and «كلها», «كاملة», «إلى الأخير», «حتى آخرها» (L1 12-15: «شغّل سورة الملك كلها آية آية إلى
   // الأخير», the model left to_ayah out and 67:1 alone played). Not a part of a hizb, a page or a lesson («حفّظني السورة كلها»)
-  if (/(^| )(ال)?سوره( |$)/.test(t) && !out.part && !out.page && !out.talqin && (/(^| )(كلها|كامله|كاملا|بكاملها|باكملها)( |$)/.test(t) || /(^| )(الي|حتي) (الاخير|اخرها|النهايه|نهايتها|اللخر|للخر)( |$)|(^| )(للاخر|للاخير|لللخر)( |$)/.test(t))) out.whole = true;
+  if (/(^| )(ال)?سوره( |$)/.test(t) && !out.part && !out.page && !out.talqin && (/(^| )(كلها|كامله|كاملا|بكاملها|باكملها)( |$)/.test(t) || /(^| )(الي|حتي) (الاخير|اخرها|النهايه|نهايتها|اللخر|للخر)( |$)|(^| )(الي|حتي) (اخر|نهايه) (ال)?سوره( |$)|(^| )(للاخر|للاخير|لللخر)( |$)/.test(t))) out.whole = true;
   for (const k of Object.keys(out) as (keyof Asked)[]) if (out[k] === undefined) delete out[k];
   return out;
 }

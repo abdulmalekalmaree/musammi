@@ -559,6 +559,7 @@ export const App: React.FC = () => {
     const d = await setRiwaya(riwayaOf(key).key);
     surahNames = d.surahs;
     setRiwayaState(d.key);
+    setAyahMenu(null); // a menu opened on the other riwaya's text (RV16 F2)
     exam.current = { key: '', queue: [], n: 0 };
     resetRecited(); // the line under the recitation: nothing of this riwaya finished yet
     return d;
@@ -942,6 +943,8 @@ export const App: React.FC = () => {
   function switchScreen(mushaf: boolean, how: 'voice' | 'button') {
     modeRef.current = mushaf ? 'mushaf' : undefined;
     setMushafMode(mushaf);
+    setShowSettings(false); // the talk screen's sheet and ayah menu do not wait for the next visit (RV16 F2)
+    setAyahMenu(null);
     if (!mushaf) idle.current?.stop();
     if (how !== 'button') return;
     const s = session.current;
@@ -1235,6 +1238,7 @@ export const App: React.FC = () => {
         renderHistory={(onClose) => <History items={history} onClose={onClose} />}
         renderTalk={(onClose) => <Talk lines={lines} position={position} onClose={onClose} />}
         pointAt={pointAt}
+        onPointed={() => setPointAt(null)}
       />
       </>
     );

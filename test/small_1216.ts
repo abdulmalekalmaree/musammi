@@ -136,6 +136,10 @@ function run(s0: number, a0: number, read: number, turns: Turn[], { from = s0 + 
   check('3 «… من الآية العاشرة حتى آخرها», {31, 10} → 10–33', f.args.from_ayah === 10 && f.args.to_ayah === 33, f);
   f = askedRange({ surah: 67, from_ayah: 1, to_ayah: 30 }, asked(L1), null, c, 67);
   check('3 an end the model gave stays (1–30)', f.args.to_ayah === 30 && !f.fixed.length, f);
+  f = askedRange({ surah: 67, from_ayah: 1 }, asked('اقرأ سورة الملك إلى آخر السورة'), null, c, 67);
+  check('3 «… إلى آخر السورة» (RV16 F3): end filled 1–31 (Warsh count)', f.args.to_ayah === 31, f);
+  f = askedRange({ surah: 67, from_ayah: 1 }, asked('شغل سورة الملك حتى نهاية السورة'), null, c, 67);
+  check('3 «… حتى نهاية السورة»: end filled 1–31 (Warsh count)', f.args.to_ayah === 31, f);
   f = askedRange({ surah: 67, from_ayah: 1 }, asked('شغل سورة الملك'), null, c, 67);
   check('3 «شغّل سورة الملك» (no «كلها»): as before (no end filled)', !f.args.to_ayah, f);
   f = askedRange({ surah: 67, from_ayah: 5 }, asked('اقرأ الآية الخامسة إلى آخرها'), null, c, 67);
