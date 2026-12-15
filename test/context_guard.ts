@@ -234,13 +234,16 @@ const tick = (ms: number) => (now += ms);
   }
 }
 
-// 5b. On the page the talk screen's tools are still declared until the new context: tafsir and set_riwaya are refused there
+// 5b. On the page the talk screen's set_riwaya is still declared until the new context: refused there; the tafsir is
+// the page's too (owner 2026-12-07 01:08, 01:58: «كل المزايا الموجودة في وضع الكلام لا يوجد مسوغ لإلغائها في وضع المصحف»)
 {
   const { s, tool } = session('mushaf');
+  s.deps.tafsir = async (id: number, book?: string) => ({ ayah_hafs: id, book: book ?? 'ibn_juzay', text: '…' });
+  s.deps.mushaf.toHafs = { '25:17': 2872 };
   let r = await tool('set_riwaya', { riwaya: 'hafs' });
   check('on the page set_riwaya is refused (Warsh only)', /بورش وحدها/.test(r.error ?? '') && s.deps.mushaf.key === 'warsh', r);
   r = await tool('tafsir', { surah: 25, ayah: 17 });
-  check('…and tafsir', /لا تفسير/.test(r.error ?? ''), r);
+  check('…the tafsir answers there', !r.error && r.ayah_hafs === 2872 && r.book === 'ibn_juzay', r);
 }
 
 // 6. «في أي آية بقيت؟» answered from memory: muted, and the app sends the past sessions; with the tool called it plays

@@ -1,6 +1,6 @@
 // The mushaf mode reached from the app (user 2026-11-07): set_option screen=mushaf|talk by voice, and the buttons
-// (setMode). «افتح المصحف» asks the page, not a fath; «افتح» alone still does, and never once on the page; the page is
-// Warsh only, so another riwaya is switched first; show_ayah is a card on the conversation and the page on the mushaf.
+// (setMode). «افتح المصحف» asks the page, not a fath; «افتح» alone still does, on the page too (owner 2026-12-07); the
+// page has the tafsir and is Warsh only, so another riwaya is switched first; show_ayah is a card on the conversation and the page on the mushaf.
 // Drives RecitationSession.handle() like test/session_review.ts.
 // Build: client/node_modules/.bin/esbuild test/screen_switch.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/screen.mjs
 // Run:   node /tmp/hw/screen.mjs   (from the repo root; exit 1 on a failure)
@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { RecitationSession } from '../client/src/live/session';
 import { PositionTracker, rangeFrom } from '../client/src/live/reference';
 import { normalizeTranscript as n } from '../client/src/utils/arabic';
+import { liveConfig } from '../client/src/live/prompt';
 (globalThis as any).WebSocket = { OPEN: 1 };
 const quran: any[] = JSON.parse(readFileSync('client/public/riwayat/warsh/quran.json', 'utf8'));
 const surahs = JSON.parse(readFileSync('client/public/riwayat/warsh/surahs.json', 'utf8'));
@@ -122,6 +123,15 @@ function session(key = 'warsh', mode?: 'mushaf') {
   const { s, deps, events } = session('warsh', 'mushaf');
   s.setMode(undefined, 'button');
   check('started on the page, back to the conversation', deps.mode === undefined && events.includes('screen talk (button)'), events.filter((e) => e.startsWith('screen')));
+}
+{
+  // the tools per mode: the tafsir on both screens (owner 2026-12-07 01:08: «كل المزايا الموجودة في وضع الكلام لا يوجد
+  // مسوغ لإلغائها في وضع المصحف»), another riwaya on the conversation only
+  const names = (mode?: 'mushaf') => liveConfig('warsh', mode).tools[0].functionDeclarations.map((f: any) => f.name);
+  check('the page declares the tafsir, not set_riwaya', names('mushaf').includes('tafsir') && !names('mushaf').includes('set_riwaya'), names('mushaf'));
+  check('the conversation declares both', names().includes('tafsir') && names().includes('set_riwaya'), names());
+  const page = liveConfig('warsh', 'mushaf').systemInstruction;
+  check('the page\'s prompt sends meaning questions to the tafsir tool', page.includes('معنى آية أو تفسيرها أو إعرابها → tafsir') && !page.includes('لا كتب تفسير') && !page.includes('لا تفسير'), '');
 }
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);

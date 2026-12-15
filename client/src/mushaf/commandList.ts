@@ -11,7 +11,7 @@ export interface Command {
   hint: string;
   /** the words of the prompt that carry it, when the example itself is not quoted there */
   from?: string;
-  /** on one screen only (the page has no tafsir and one riwaya) */
+  /** on one screen only (the page has one riwaya) */
   only?: 'talk' | 'mushaf';
   /** said by voice only: the salat's own words are not typed for him */
   voice?: true;
@@ -107,7 +107,7 @@ export const COMMAND_GROUPS: CommandGroup[] = [
     title: 'المكتبة',
     about: 'يجيب شيخك من الكتب نفسها لا من حفظه، ويذكر المصدر.',
     items: [
-      { say: 'ما معنى هذه الآية؟', hint: 'من التفسير', from: 'معنى آية', only: 'talk' },
+      { say: 'ما معنى هذه الآية؟', hint: 'من التفسير', from: 'معنى آية' },
       { say: 'كيف قرأ القرّاء هذه الكلمة؟', hint: 'من البدور الزاهرة والنشر', from: 'كيف قرأ القرّاء' },
       { say: 'متى نزلت هذه السورة؟', hint: 'علوم القرآن من الإتقان', from: 'علوم القرآن' },
     ],
@@ -129,7 +129,7 @@ export const COMMAND_GROUPS: CommandGroup[] = [
   },
 ];
 
-/** The groups as a screen lists them: the page has no tafsir and one riwaya. */
+/** The groups as a screen lists them: the page has one riwaya. */
 export function commandsFor(mode: Mode): CommandGroup[] {
   const screen = mode === 'mushaf' ? 'mushaf' : 'talk';
   return COMMAND_GROUPS.map((g) => ({ ...g, items: g.items.filter((c) => !c.only || c.only === screen) })).filter((g) => g.items.length);

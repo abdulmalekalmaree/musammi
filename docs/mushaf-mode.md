@@ -28,7 +28,7 @@
 - **«أسمعني…»** يتلو العيون الكوشي، فتنتقل الصفحة إلى موضعه ظاهرةً، وتُعلَّم الكلمة التي يتلوها، ثم تعود الكتابة كما كانت.
 - **الترجمة المسموعة**: «أسمعني ترجمة الآية بالفرنسية»، «اقرأ لي معاني سورة الملك بالإنجليزية»: تسجيلٌ بشري لترجمة معاني منشورة، آيةً آية، فتنتقل الصفحة إلى الآية المترجمة ظاهرةً؛ و«مع التلاوة» تُسمعك كل آية بصوت القارئ ثم ترجمتها. اثنتان وعشرون لغة، والإسبانية والسواحيلية سوراً كاملة. يوقفها اللمس أو «حسبك»، وليست في الصلاة.
 - **الصلاة** كما في المُسَمِّع: كبّر واقرأ، تُظلم الشاشة، ولا يقول شيخك إلا «سبحان الله» على الخطأ، ولا فتح.
-- **«اختبرني»**، و**«حفّظني سورة الملك»** (التلقين: تنتقل الصفحة إلى الخطوة ظاهرةً ما دام القارئ يتلوها)، و«اقرأ لي الآية التي تشبهها في سورة طه»، والقارئ بالاسم وعدد المرات، و«شغّل ما قلت»، و«راجع الجلسة»، والجلسات السابقة، و«حسبك»، والمكتبة (البدور الزاهرة، النشر، الإتقان) كما هي. **لا تفسير** في هذا الوضع، ولا رواية غير ورش.
+- **«اختبرني»**، و**«حفّظني سورة الملك»** (التلقين: تنتقل الصفحة إلى الخطوة ظاهرةً ما دام القارئ يتلوها)، و«اقرأ لي الآية التي تشبهها في سورة طه»، والقارئ بالاسم وعدد المرات، و«شغّل ما قلت»، و«راجع الجلسة»، والجلسات السابقة، و«حسبك»، والمكتبة (البدور الزاهرة، النشر، الإتقان) كما هي. و**التفسير** كما في المُسَمِّع («ما معنى هذه الآية؟»: ابن جُزَيّ وتفاسير الشاملة). ولا رواية غير ورش.
 - **الحرف الذي تقرؤه بقراءة حفص** يُكتب في الصفحة بلون حفص الأخضر، كما في شاشة الكلام، وتمحوه إعادتُك الكلمة على ورش.
 - **«المحادثة»** في قائمة «المزيد»: الجلسة مكتوبةً كما في شاشة الكلام (ما قرأتَه، والكلمة التي لم يتابعها التطبيق باهتة، وكلام شيخك كله)، وموضعك. ويبقى كلام الشيخ فوق الصفحة أطول إذا طال، ولمسُه يفتح المحادثة. وفي القائمة أيضاً «إنهاء الجلسة».
 - **ترجمة المعاني** بست وثلاثين لغة من QuranEnc.com: «ترجم لي الآية بالفرنسية» أو «الترجمة» في قائمة الآية تظهر الآية وترجمتها ومصدرها؛ و«اقرأ لي ترجمتها» بلغة لا تسجيل لها (الإندونيسية مثلاً) يقرؤها شيخك من النص المخزَّن كما هو، وبلغة لها تسجيل يُسمعك التسجيل. الترجمات بعدّ حفص وعلى قراءته، فتُعلَّم آيات الفرش بـ«الترجمة على قراءة حفص». ولا سطر للترجمة تحت التلاوة في هذا الوضع. ولا ترجمة في الصلاة.
@@ -56,7 +56,7 @@ detection, exams, recordings and the stop word «حسبك». What differs:
 | Another surah asked for by voice | opened | opened and shown at once; asked for in one or two words: the teacher asks first |
 | `open_mushaf` on talk in another language that names no place (both transcriptions) | opened | not opened (`otherTongue`), his place stays; a number, «surah», «verse», «page», «sourate» or the surah's name in it, the call again within 30 s once he has spoken again (not at once), a typed or tapped request, or no second reading: opened |
 | A bare command of one or two words («اقرأ», «شغّل», «افتح الآن») that the second ear did not hear | run | not run (`madeUp`): the transcription writes these words for the end of an ayah or a guest's other language; said again within 30 s, typed or tapped, or with no second reading: run |
-| Tafsir | Ibn Juzay, and the owner's Shamela tafsirs | none (the tool is not declared) |
+| Tafsir | Ibn Juzay, and the owner's Shamela tafsirs | the same (owner 2026-12-07: «كل المزايا الموجودة في وضع الكلام لا يوجد مسوغ لإلغائها في وضع المصحف») |
 | «أرني الآية» | a card with the ayah | the page of that ayah, shown |
 | A recording | plays | plays, turns to its page, shows it, follows al-Kushi word by word |
 | Translations | a sheet over the conversation (the «الترجمة» link under a shown ayah, «ترجمة المعاني بلغات أخرى» before a session, or by voice), and optionally a line under each ayah finished | the same sheet over the page (the ayah menu's «الترجمة», or by voice); no line under the recitation (the sheet does not offer it here) |
@@ -175,8 +175,8 @@ marked on the page.
 ### 4. The teacher
 
 `systemInstruction(riwaya, 'mushaf')` ([`prompt.ts`](../client/src/live/prompt.ts)) is the same prompt with the
-salat's own fath taken out (on «افتح» the app plays the recording, as on the conversation), no tafsir, no other riwaya, and its own «عن التطبيق». `liveConfig`
-drops the `tafsir` and `set_riwaya` tools. The mode travels in the token request (`/api/live/token`, `mode`), or into
+salat's own fath taken out (on «افتح» the app plays the recording, as on the conversation), no other riwaya, and its own «عن التطبيق». `liveConfig`
+drops the `set_riwaya` tool (the `tafsir` stays, as on the conversation). The mode travels in the token request (`/api/live/token`, `mode`), or into
 the token the browser mints with the reciter's own key.
 
 ### 5. Entering and leaving mid-session

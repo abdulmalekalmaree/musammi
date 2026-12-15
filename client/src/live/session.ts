@@ -244,9 +244,9 @@ export type Options = Partial<Record<OptionName, string>>;
 const VOICE_SCALE: Record<string, number> = { low: 0.6, normal: 1, loud: 1.35 };
 // The screen switched mid-session (setMode): what holds from now on, until the handover brings the mode's own prompt.
 const NOTE_MUSHAF =
-  '(ملاحظة آلية من التطبيق: انتقلت الشاشة إلى وضع المصحف: صفحة مصحف المدينة برواية ورش أمام القارئ، يقلّبها بإصبعه، ويُظهر كتابتها أو يخفيها بزرّ العين، فإذا أخفاها كتب التطبيق ما يقرؤه صواباً في موضعه. من الآن: لا تفتح عليه من تلقاء نفسك، لا بعد خطأ ولا عند سكوت ولا في الصلاة؛ وإذا قال «افتح» شغّله التطبيق من التسجيل وتصلك ملاحظة بذلك فاسكت. في الصلاة لا تقل غير «سبحان الله» على الخطأ. لا تفسير في هذا الوضع، ولا رواية غير ورش. show_ayah تفتح صفحة الآية ظاهرة. وإذا طلب العودة إلى شاشة الكلام («ارجع إلى الكلام») فاستدعِ set_option بـ screen=talk. لا تقل شيئاً بسبب هذه الملاحظة.)';
+  '(ملاحظة آلية من التطبيق: انتقلت الشاشة إلى وضع المصحف: صفحة مصحف المدينة برواية ورش أمام القارئ، يقلّبها بإصبعه، ويُظهر كتابتها أو يخفيها بزرّ العين، فإذا أخفاها كتب التطبيق ما يقرؤه صواباً في موضعه. من الآن: لا تفتح عليه من تلقاء نفسك، لا بعد خطأ ولا عند سكوت ولا في الصلاة؛ وإذا قال «افتح» شغّله التطبيق من التسجيل وتصلك ملاحظة بذلك فاسكت. في الصلاة لا تقل غير «سبحان الله» على الخطأ. ولا رواية غير ورش. show_ayah تفتح صفحة الآية ظاهرة. وإذا طلب العودة إلى شاشة الكلام («ارجع إلى الكلام») فاستدعِ set_option بـ screen=talk. لا تقل شيئاً بسبب هذه الملاحظة.)';
 const NOTE_TALK =
-  '(ملاحظة آلية من التطبيق: عادت شاشة الكلام بدل صفحة المصحف: يُكتب عليها ما يقرأ وما تقول. من الآن قواعد المُسَمِّع: لا فتح من تلقاء نفسك خارج الصلاة، وإذا قال «افتح» شغّله التطبيق من التسجيل وتصلك ملاحظة بذلك فاسكت؛ وفي الصلاة «سبحان الله» على الخطأ، والفتح عند الاستطعام يشغّله التطبيق. التفسير والروايات الأخرى تعود بعد لحظة. وإذا طلب المصحف («افتح المصحف») فاستدعِ set_option بـ screen=mushaf. لا تقل شيئاً بسبب هذه الملاحظة.)';
+  '(ملاحظة آلية من التطبيق: عادت شاشة الكلام بدل صفحة المصحف: يُكتب عليها ما يقرأ وما تقول. من الآن قواعد المُسَمِّع: لا فتح من تلقاء نفسك خارج الصلاة، وإذا قال «افتح» شغّله التطبيق من التسجيل وتصلك ملاحظة بذلك فاسكت؛ وفي الصلاة «سبحان الله» على الخطأ، والفتح عند الاستطعام يشغّله التطبيق. والروايات الأخرى تعود بعد لحظة. وإذا طلب المصحف («افتح المصحف») فاستدعِ set_option بـ screen=mushaf. لا تقل شيئاً بسبب هذه الملاحظة.)';
 // Reconnecting: nothing may hang the session or loop for ever.
 const CONNECT_MS = 15000; // one attempt (token, socket, setup) gets this long
 const START_TRIES = 3; // the first connection, when the network fails it before Google has answered
@@ -4821,9 +4821,10 @@ export class RecitationSession {
       }
       try {
         const m = this.deps.mushaf;
-        // the talk screen's tools are still declared on the page until the handover's new context (a resumed one keeps them)
-        if (this.onPage && (c.name === 'tafsir' || c.name === 'set_riwaya')) {
-          response = { error: c.name === 'tafsir' ? 'لا تفسير في وضع المصحف' : 'وضع المصحف بورش وحدها؛ الروايات الأخرى في شاشة الكلام («ارجع إلى الكلام»)' };
+        // the talk screen's set_riwaya is still declared on the page until the handover's new context (a resumed one
+        // keeps it); the tafsir is the page's too (owner 2026-12-07)
+        if (this.onPage && c.name === 'set_riwaya') {
+          response = { error: 'وضع المصحف بورش وحدها؛ الروايات الأخرى في شاشة الكلام («ارجع إلى الكلام»)' };
         } else if (c.name === 'session_review') {
           this.ev.onEvent(`session review: ${this.runs.length} runs, ${this.redos.length} «أعد»`);
           response = { result: this.sessionReview() };
