@@ -85,5 +85,32 @@ r = run([{ heard: ['سأقرأ سورة الغاشية '], said: 'تفضّل، �
 check('an invitation after his announcement plays', r.teacher.length === 1 && r.muted.length === 0, r);
 r = run([{ heard: ['نعم '], said: 'نعم، هي في سورة الشعراء.' }]);
 check('an answer with content after «نعم» plays', r.teacher.length === 1 && r.muted.length === 0, r);
+// V1 #1 (owner, recording 12-07 00:20): after his isti'adha or basmala alone the teacher says nothing and listens, and
+// the welcome is said once. The replies are the sessions' own.
+const ISTI = 'أعوذ بالله من الشيطان الرجيم. ';
+r = run([{ heard: [ISTI], said: 'أعوذ بالله من الشيطان الرجيم.' }]);
+check('12-06 23:11: his isti\'adha echoed back is not played (after his opening)', r.teacher.length === 0 && r.muted.join() === 'after his opening', r);
+r = run([{ heard: ['بسم الله الرحمن الرحيم '], said: 'بسم الله الرحمن الرحيم، تفضل، أنا معك.' }]);
+check('12-06 23:11: «بسم الله الرحمن الرحيم، تفضل، أنا معك» to his basmala is not played', r.teacher.length === 0 && r.muted.join() === 'after his opening', r);
+r = run([{ heard: ['أعوذ بالله '], said: 'أعوذ بالله من الشيطان الرجيم، بسم الله الرحمن الرحمن الرحيم.' }]);
+check('11-29 18:19: his isti\'adha cut short, the teacher\'s isti\'adha and basmala are not played', r.teacher.length === 0 && r.muted.join() === 'after his opening', r);
+r = run([{ heard: [ISTI], said: 'بسم الله، أسمعك.' }]);
+check('11-26 23:30: «بسم الله، أسمعك» to his isti\'adha is not played', r.teacher.length === 0 && r.muted.join() === 'after his opening', r);
+r = run([{ heard: [ISTI, 'بسم الله الرحمن الرحيم '], said: 'بسم الله، ابدأ.' }]);
+check('«بسم الله، ابدأ» to both is not played', r.teacher.length === 0 && r.muted.join() === 'after his opening', r);
+r = run([{ heard: [ISTI + w.slice(0, 4).join(' ') + ' '], said: 'أعِد.' }]);
+check('a «أعِد» on his recitation after the isti\'adha still plays', r.teacher.length === 1 && r.muted.length === 0, r);
+r = run([{ heard: [ISTI], said: 'ما السورة التي تريد أن تقرأها؟' }]);
+check('a question after the isti\'adha alone is not this rule\'s (plays)', r.teacher.length === 1 && r.muted.length === 0, r);
+r = run([
+  { heard: ['كيف حالك يا شيخ '], said: 'أهلاً بك. أنا هنا في مجلسنا للقرآن، بكل ود ورحمة، أستمع لك متى شئت. كيف يمكنني مساعدتك اليوم؟' },
+  { heard: ['أهلاً بك. '], said: 'أهلاً بك. أنا هنا في مجلسنا للقرآن، أستمع إليك بكل رحابة صدر.' },
+]);
+check('12-07 00:20: the welcome plays once; again to his «أهلاً بك» it is not played (welcome again)', r.teacher.length === 1 && r.muted.join() === 'welcome again', r);
+r = run([
+  { heard: ['كيف حالك يا شيخ '], said: 'أهلاً بك. أنا هنا في مجلسنا للقرآن.' },
+  { heard: ['أهلا، كم آية في سورة الغاشية؟ '], said: 'أهلاً بك، فيها ست وعشرون آية.' },
+]);
+check('…but an answer that begins with «أهلاً» to his question plays', r.teacher.length === 2 && r.muted.length === 0, r);
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);

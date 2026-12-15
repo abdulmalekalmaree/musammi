@@ -426,6 +426,14 @@ const LATIN_OPENINGS = ['بسم الله الرحمن الرحيم', 'اعوذ �
 // got three in 12 s, 22:30 four greetings on nothing. Judged on the reply's first words, like every mute.
 const INVITE_WORDS = new Set(['بسم', 'باسم', 'الله', 'الرحمن', 'الرحيم', 'تفضل', 'تفضلي', 'انا', 'معك', 'اسمعك', 'اسمع', 'خذ', 'وقتك', 'ابدا', 'بالراحه', 'هيا', 'يلا', 'متى', 'شئت', 'في', 'انتظارك', 'لك']);
 const INVITE_MS = 60000;
+// His isti'adha or basmala alone is no question: the teacher says nothing and listens (owner, recording 12-07 00:20:
+// «تقول له أعوذ بالله… يقول لك هو أعوذ بالله… بدل أن يستمع. تقول له بسم الله الرحمن الرحيم يقول لك بسم الله، ابدأ»).
+// Sessions 12-06 23:11 (the isti'adha echoed; «بسم الله الرحمن الرحيم، تفضل، أنا معك.»), 11-29 18:19, 11-26 23:30.
+const OPENING_HEARD = new Set(['اعوذ', 'بالله', 'من', 'الشيطان', 'الرجيم', 'السميع', 'العليم', 'بسم', 'باسم', 'الله', 'الرحمن', 'الرحيم']);
+const OPENING_REPLY = new Set([...INVITE_WORDS, ...OPENING_HEARD, 'ابدا', 'ابدء', 'اسمعك', 'استمع', 'اليك', 'تفضل']);
+// a welcome («أهلاً بك. أنا هنا في مجلسنا…») is said once a session: 12-07 00:20 said it twice, the second to his «أهلاً بك»
+const WELCOME = /^(اهلا|مرحبا|حياك|حياكم)( |$)/;
+const GREET_HEARD = new Set(['اهلا', 'بك', 'وسهلا', 'مرحبا', 'السلام', 'سلام', 'عليكم', 'ورحمه', 'الله', 'وبركاته', 'تعالي', 'شيخنا', 'شيخ', 'يا', 'صباح', 'مساء', 'الخير', 'النور']);
 // His words said before their place was open (the talk screen, no last place: open_mushaf comes after his first stretch):
 // a stretch closed with nothing followed takes its words on the screen when its place is opened this soon after
 const FIRST_WORDS_MS = 20000;
@@ -840,6 +848,7 @@ export class RecitationSession {
   private cutWords = 0; // words followed of the stretch last cut
   private openedAt = 0; // when the last opening (isti'adha / basmala, or a part of it) was heard
   private lastInviteAt = 0; // when an invitation to start last played
+  private welcomedAt = 0; // when a welcome («أهلاً بك…») played: once a session
   private mutedWhy = '';
   // the last «أعد» taken back by a guard that read the stretch right (VOUCHED): when, and the tracker then
   private vouched: { at: number; m: ReturnType<PositionTracker['mark']>; of: Ayah[] } | null = null;
@@ -2531,6 +2540,10 @@ export class RecitationSession {
     if (redo && this.vouched && Date.now() - this.vouched.at < VOUCHED_MS && this.heardWords < 3 && this.vouched.of === this.tracker.ayat && this.tracker.ownSince(this.vouched.m)) return 'repeat';
     if (recent && !redo && norm === this.lastSaid.text && this.heardWords < 3) return 'repeat';
     if (!redo && isInvite(norm) && Date.now() - this.lastInviteAt < INVITE_MS) return 'invite again'; // (voice() notes the time)
+    // ...nor an answer to his isti'adha or basmala alone: no echo of it, no «بسم الله، أسمعك» (in salat too)
+    if (!redo && this.heardOnlyOpening() && norm.split(' ').filter(Boolean).every((w) => OPENING_REPLY.has(w))) return 'after his opening';
+    // ...nor the welcome again, to his greeting (or its echo) said once more
+    if (!redo && this.welcomedAt && WELCOME.test(norm) && normalizeTranscript(this.heardText).split(' ').filter(Boolean).every((w) => GREET_HEARD.has(w) || NODS.has(w))) return 'welcome again';
     // ...nor an invitation in answer to a mere «طيب» / «نعم» / «خلاص»: he asked for nothing and is about to go on
     // (11-09 22:52 and its replay: «تفضّل، أسمعك» over the first words of his recitation; user: no invitation unasked)
     if (!redo && isInvite(norm) && onlyNod(this.heardText)) return 'unasked invite';
@@ -2570,6 +2583,7 @@ export class RecitationSession {
     this.lastTeacherAt = Date.now();
     this.lastActiveAt = Date.now();
     if (!redo && isInvite(normalizeTranscript(cleanSpoken(this.teacher)))) this.lastInviteAt = Date.now();
+    if (!redo && WELCOME.test(normalizeTranscript(cleanSpoken(this.teacher)))) this.welcomedAt = Date.now();
     if (redo) this.redoPlayedAt = Date.now();
     if (redo && this.sayWord(redo)) {
       // the recorded word plays; the model's audio for this turn (the word, and anything after it) is dropped
@@ -2654,6 +2668,15 @@ export class RecitationSession {
   /** What he has said since the teacher last spoke is recitation: two words or more, no word of talk among them, and
    *  half of them or more followed in the mushaf. What the teacher says then is said over a recitation. (With nothing
    *  written since, nothing is known: his voice that Google wrote no word of may be a question.) */
+  /** What he said since the last generation is only the isti'adha and/or the basmala (whole or cut short), and they are
+   *  not the mushaf's next words (27:30; al-Fatiha's first ayah in the counts that hold it). */
+  private heardOnlyOpening(): boolean {
+    const ws = normalizeTranscript(this.heardText).split(' ').filter(Boolean);
+    if (!ws.length || !ws.every((w) => OPENING_HEARD.has(w))) return false;
+    if (!ws.some((w) => w === 'اعوذ' || w === 'بسم' || w === 'باسم')) return false;
+    return !(ws.includes('بسم') && this.tracker.nextWords(2) === 'بسم الله');
+  }
+
   private overRecitation(): boolean {
     if (isTalk(plain(this.you || this.lastAsked))) return false;
     return this.heardWords >= 2 && (this.tracker.matched - this.heardFrom) * 2 >= this.heardWords;
