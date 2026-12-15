@@ -8,14 +8,15 @@ import { loadRiwaya, loadedQuran, setRiwaya, type SurahMeta } from './services/q
 import { generateTestExam, type TestQuestion } from './services/testGenerator';
 import { earTokenWithOwnKey, listenTokenWithOwnKey, loadGeminiKey, saveGeminiKey, tokenWithOwnKey } from './services/geminiKey';
 import { KeySheet } from './KeySheet';
-import { BookOpen } from 'lucide-react';
+import { BookOpen, Settings } from 'lucide-react';
 import type { Mode } from './live/prompt';
 import { isRedo, rewritten, withoutMistake } from './utils/writing';
 import { deviceLine, envLine, unsupported, worthSaving } from './utils/device';
 import { SessionSender } from './utils/saving';
 import { pastSessionsText, readRuns, redoCount, todayText, type HistoryOpts } from './utils/history';
 import { MushafScreen, type PageControls, type PageSet } from './mushaf/MushafScreen';
-import { REPEAT_KEY, TONE_KEY, ZOOM_KEY } from './mushaf/prefs';
+import { REPEAT_KEY, TONE_KEY, ZOOM_KEY, repeatOf, toneOf } from './mushaf/prefs';
+import { SettingsSheet } from './mushaf/SettingsSheet';
 import { Commands } from './mushaf/Commands';
 import { IdleAudio, menuTranslationAudio } from './mushaf/idleAudio';
 import { BUILD, reloadIfStale } from './update';
@@ -252,6 +253,7 @@ export const App: React.FC = () => {
   const [notice, setNotice] = useState<{ id: number; text: string } | null>(null); // a word for the page's toast
   const [pageSet, setPageSet] = useState<PageSet | null>(null); // a page setting changed by voice (set_option tone/zoom/repeat)
   const [showSay, setShowSay] = useState(false); // «ماذا أستطيع أن أقول؟» on the conversation screen
+  const [showSettings, setShowSettings] = useState(false); // the settings sheet from the conversation screen's gear
   const freshTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [playWord, setPlayWord] = useState<string | null>(null);
   const [teacherNow, setTeacherNow] = useState<{ id: number; text: string } | null>(null);
@@ -753,6 +755,22 @@ export const App: React.FC = () => {
     }
   }
 
+  /** A page setting (tone / zoom / repeat) from the voice or the conversation screen's settings: kept on this phone as
+   *  the page's own sheet keeps it; the page, when it is on the screen, takes it at once (MushafScreen pageSet). */
+  function setPagePref(name: PageSet['name'], value: string) {
+    if (name === 'tone') store.set(TONE_KEY, value === 'night' ? null : value);
+    else if (name === 'zoom') store.set(ZOOM_KEY, value === 'on' ? '1' : null);
+    else store.set(REPEAT_KEY, Number(value) > 1 ? value : null);
+    setPageSet({ name, value, id: Date.now() });
+  }
+
+  /** «كتابة الحوار» in the settings (it was the talk bar's «الحوار» button until the owner's lean of 2026-12-16):
+   *  saved under the same key, so nobody's choice changed. Display only: a running session is not touched. */
+  const chooseTalkWriting = (on: boolean) => {
+    store.set(QURAN_ONLY_KEY, on ? 'off' : 'on');
+    setQuranOnly(!on);
+  };
+
   const stopPlaying = () => (session.current ? session.current.stopMushaf(true) : idle.current?.stop());
   const pageControls: PageControls = {
     options: opts,
@@ -762,6 +780,8 @@ export const App: React.FC = () => {
       store.set(EAR_KEY, on ? null : 'off'); // read when a session starts
       setEarOn(on);
     },
+    talkWriting: !quranOnly,
+    onTalkWriting: chooseTalkWriting,
     onListen: listenFrom,
     onReadFrom: (x, p) => {
       clearTimeout(openTimer.current); // the page he turned to a moment ago is not where he reads from
@@ -857,13 +877,7 @@ export const App: React.FC = () => {
       const setOption = (name: OptionName, value: string, save: boolean) => {
         // the page's own settings (by voice since V1 #7): kept on this phone as the settings sheet keeps them; the page,
         // when it is on the screen, takes them at once (MushafScreen pageSet)
-        if (name === 'tone' || name === 'zoom' || name === 'repeat') {
-          if (name === 'tone') store.set(TONE_KEY, value === 'night' ? null : value);
-          else if (name === 'zoom') store.set(ZOOM_KEY, value === 'on' ? '1' : null);
-          else store.set(REPEAT_KEY, Number(value) > 1 ? value : null);
-          setPageSet({ name, value, id: Date.now() });
-          return;
-        }
+        if (name === 'tone' || name === 'zoom' || name === 'repeat') return setPagePref(name, value);
         if (name === 'ear') {
           store.set(EAR_KEY, value === 'on' ? null : 'off'); // read when a session starts
           setEarOn(value === 'on');
@@ -902,7 +916,10 @@ export const App: React.FC = () => {
           onPrayer: (on) => {
             setPraying(on);
             setVeil(true);
-            if (on) closeTranslation(); // nothing of the translations stays open under the veil (review M1)
+            if (on) {
+              closeTranslation(); // nothing of the translations stays open under the veil (review M1)
+              setShowSettings(false); // nor the settings (a modal sheet is drawn over the veil)
+            }
           },
           onMushafAudio,
           onEvent,
@@ -1100,6 +1117,11 @@ export const App: React.FC = () => {
       <header className="top">
         <h1 className="brand">المُسَمِّع</h1>
         <span className="top-tools">
+          {/* the settings, as on the page («المزيد» → «الإعدادات»): «كتابة الحوار» lives there since the owner's lean of
+              2026-12-16 (a-writing: out of the bar, out of reach of a stray thumb) */}
+          <button className="mode-btn" onClick={() => setShowSettings(true)} aria-label="الإعدادات" title="الإعدادات">
+            <Settings size={20} />
+          </button>
           <button className="mode-btn" onClick={() => switchScreen(true, 'button')} aria-label="وضع المصحف: صفحة المصحف بدل الكلام" title="المصحف">
             <BookOpen size={20} />
           </button>
@@ -1186,8 +1208,8 @@ export const App: React.FC = () => {
             أ−
           </button>
           <button className="small" onClick={() => setHideText((h) => !h)}>{twoWay(hideText, 'إظهار الكتابة', 'إخفاء الكتابة')}</button>
-          {/* always there (disabled while the writing is hidden): the bar keeps its places (12-05 03:31 recording) */}
-          <button className="small" disabled={hideText} onClick={() => setQuranOnly((q) => (store.set(QURAN_ONLY_KEY, q ? 'off' : 'on'), !q))}>{twoWay(quranOnly, 'الحوار', 'القرآن وحده')}</button>
+          {/* («الحوار / القرآن وحده» left the bar for the settings' «كتابة الحوار», the header's gear: owner's lean
+              2026-12-16, a-writing; the bar keeps fixed places, 12-05 03:31 recording) */}
           <button className="small" onClick={() => setTextSize((x) => TEXT_SIZES[Math.min(TEXT_SIZES.length - 1, TEXT_SIZES.indexOf(x) + 1)])} aria-label="تكبير الخط" disabled={textSize === TEXT_SIZES[TEXT_SIZES.length - 1]}>
             أ+
           </button>
@@ -1202,6 +1224,27 @@ export const App: React.FC = () => {
       )}
 
       {showHistory && <History items={history} onClose={() => setShowHistory(false)} />}
+      {showSettings && (
+        <SettingsSheet
+          talk
+          talkWriting={!quranOnly}
+          onTalkWriting={chooseTalkWriting}
+          options={opts}
+          onOption={changeOption}
+          ear={earOn}
+          onEar={pageControls.onEar}
+          repeat={repeatOf(store.get(REPEAT_KEY))}
+          onRepeat={(n) => setPagePref('repeat', String(n))}
+          zoom={store.get(ZOOM_KEY) === '1'}
+          onZoom={(on) => setPagePref('zoom', on ? 'on' : 'off')}
+          tone={toneOf(store.get(TONE_KEY))}
+          onTone={(t) => setPagePref('tone', t)}
+          hidden={hidden}
+          onHidden={setHidden}
+          active={active}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
       {showSay && <Commands mode={undefined} active={active && !praying} onSay={(text) => session.current?.say(text) ?? false} onClose={() => setShowSay(false)} />}
       {showKey && (
         <KeySheet

@@ -42,6 +42,9 @@ export interface PageControls {
   /** the second ear (live/ear.ts) */
   ear: boolean;
   onEar: (on: boolean) => void;
+  /** the settings' «كتابة الحوار» (off: «القرآن وحده»): the dim words on the hidden page follow it */
+  talkWriting: boolean;
+  onTalkWriting: (on: boolean) => void;
   /** «استمع» (one ayah) / «من هنا» (on to the surah's end), `times` times; resolves to '' or why it does not play */
   onListen: (ayah: CompactAyah, onward: boolean, times: number) => Promise<string>;
   /** «أقرأ من هنا»: the teacher's place with a session, where the next one starts without; false: the place is not
@@ -449,6 +452,8 @@ export const MushafScreen: React.FC<Props> = (p) => {
           onZoom={setZoom}
           tone={tone}
           onTone={setTone}
+          talkWriting={controls.talkWriting}
+          onTalkWriting={controls.onTalkWriting}
           active={p.active}
           onClose={closeSheet}
         />
