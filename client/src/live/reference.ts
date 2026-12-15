@@ -274,6 +274,18 @@ const WHAT = /^(?:\u0628\u0650|\u0644\u0650|\u0641\u0650[\u0649\u064A\u06CC\u06D
 const SMALL_LETTER = /[\u06E7\u06E8]/;
 const saidSmall = (printed: string) => printed.replace(/\u06E7/g, 'ي').replace(/\u06E8/g, 'ن');
 
+/** A tanween merged into the «و» or «ي» that begins the next word (idgham with ghunna: «وَوَالِدٖ وَمَا» is said
+ *  «ووالدِوّما»): the transcript gives the word a «ي» (an open kasra tanween, U+0656 in these mushafs) or a «و» (an open
+ *  damma tanween, U+065E). 12-07 01:07 (90:3): Google wrote «ووالدي وما ولد», a «أعِد» was played on the ayah read right
+ *  (the Quran whisper wrote «وَوَالِدٍ وَمَا») and the ayah was not written (archive/campaign-2026-12-15/I1.md #22).
+ *  853 words of Warsh. `w`: the word as `c` has it. */
+export function idghamForm(printed: string, next: string | undefined, w: string): string | undefined {
+  if (!next || !/^[^\u0621-\u064A]*[\u0648\u064A]/.test(next)) return undefined;
+  if (/[\u0656\u064D][\u06D6-\u06ED]*$/.test(printed)) return w + 'ي';
+  if (/[\u065E\u064C][\u06D6-\u06ED]*$/.test(printed)) return w + 'و';
+  return undefined;
+}
+
 export function spokenForm(printed: string): string | undefined {
   if (WHAT.test(printed)) return normalizeTranscript(printed) + 'ا';
   // the small ya that is a letter said («يُحْيِۦ» → «يحيي», «ءَات۪يٰنِۦَ» → «آتاني», the ya'at Warsh adds: «اَ۬لدَّاعِۦٓ», «دَعَانِۦ»: 72
@@ -1189,7 +1201,8 @@ export class PositionTracker {
       ws.forEach((w0, k) => {
         let w = w0;
         const t = printed.length === ws.length ? printed[k] : undefined;
-        const v = t ? spokenForm(t) : undefined;
+        // (else a tanween merged into the next word's «و»/«ي»: idghamForm)
+        const v = t ? spokenForm(t) ?? idghamForm(t, printed[k + 1], w0) : undefined;
         const h = hafs.get(k);
         // (the word with its small ya or nun as the letter it is: what the transcript writes; see SMALL_LETTER)
         if (t && SMALL_LETTER.test(t)) w = normalizeTranscript(saidSmall(t)).split(' ').join('') || w;
