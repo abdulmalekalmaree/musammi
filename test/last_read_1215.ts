@@ -37,7 +37,9 @@ check('saved with no run, mid-ayah (w 3): that ayah', unreadPlay('شغّل ما 
 check('saved with no run, w 0: the ayah before', unreadPlay('شغّل ما قرأت', null, { s: 67, a: 5, w: 0 }, ayahCount)?.from === 4);
 const lq = { s: 31, from: 1, to: 3 };
 check('12-14 23:21 «أكمل أكمل أكمل التلاوة» after 31:1–3 played: 31:4–6', JSON.stringify(unreadPlay('أكمل أكمل أكمل التلاوة.', lq, null, ayahCount)) === JSON.stringify({ s: 31, from: 4, to: 6, why: 'played' }), unreadPlay('أكمل أكمل أكمل التلاوة.', lq, null, ayahCount));
-check('«واصل آية آية» after 31:1–3: 31:4 alone', unreadPlay('واصل آية آية', lq, null, ayahCount)?.to === 4, unreadPlay('واصل آية آية', lq, null, ayahCount));
+// («آية آية» said of a playback is «one after the other», not a one-ayah step: S3 point 5, eead010; a step of one ayah
+// only with a talqin word)
+check('«واصل آية آية» after 31:1–3: 31:4–6 (no one-ayah cut)', unreadPlay('واصل آية آية', lq, null, ayahCount)?.to === 6, unreadPlay('واصل آية آية', lq, null, ayahCount));
 check('…a playback of this session comes before a saved place', unreadPlay('أكمل', lq, at4022, ayahCount)?.why === 'played');
 check('«شغّل ما قرأت» after a playback, no saved place: nothing (he read nothing)', unreadPlay('شغّل ما قرأت', lq, null, ayahCount) === null);
 check('«التالية» after the surah\'s last ayah played: nothing', unreadPlay('التالية', { s: 31, from: 31, to: ayahCount(31) }, null, ayahCount) === null);
