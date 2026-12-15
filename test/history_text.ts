@@ -83,6 +83,11 @@ for (const q of ['ماذا قرأت في هذه الحصة؟ ', 'ماذا قرأ
   check(`«${q.trim()}» is a session_review ask`, events.some((e) => e.startsWith('asks session_review')), events.filter((e) => e.startsWith('asks')));
   s.dataAsk = null;
 }
+// …but «ماذا قرأت؟» alone after a «أعِد» asks what he said wrong (11-09 22:52): not a session review
+events.length = 0;
+s.handle({ serverContent: { inputTranscription: { text: 'ماذا قرأت؟ ' } } });
+s.finishYou();
+check('«ماذا قرأت؟» alone is no session_review ask', !events.some((e) => e.startsWith('asks session_review')), events.filter((e) => e.startsWith('asks')));
 // App.tsx: the phone's copy keeps the runs, and the session is given today's earlier ones
 const app = readFileSync('client/src/App.tsx', 'utf8');
 check('App.tsx: the kept copy has read: readRuns(kept), and today: todayText(...) is passed', /read: readRuns\(kept\), redos: redoCount\(kept\)/.test(app) && /today: \(\) => todayText\(/.test(app), '');

@@ -98,6 +98,9 @@ r = run([{ heard: [ISTI], said: 'بسم الله، أسمعك.' }]);
 check('11-26 23:30: «بسم الله، أسمعك» to his isti\'adha is not played', r.teacher.length === 0 && r.muted.join() === 'after his opening', r);
 r = run([{ heard: [ISTI, 'بسم الله الرحمن الرحيم '], said: 'بسم الله، ابدأ.' }]);
 check('«بسم الله، ابدأ» to both is not played', r.teacher.length === 0 && r.muted.join() === 'after his opening', r);
+// (r2-f5/s1241 replayed: the muted invitation tried again 14 s later is «invite again», as when the first had played)
+r = run([{ heard: [ISTI], said: 'بسم الله، أسمعك.' }, { heard: ['قصة كذا. '], said: 'تفضل، أسمعك.', gap: 14000 }]);
+check('an invitation muted after his opening counts for «invite again»', r.teacher.length === 0 && r.muted.join() === 'after his opening,invite again', r);
 r = run([{ heard: [ISTI + w.slice(0, 4).join(' ') + ' '], said: 'أعِد.' }]);
 check('a «أعِد» on his recitation after the isti\'adha still plays', r.teacher.length === 1 && r.muted.length === 0, r);
 r = run([{ heard: [ISTI], said: 'ما السورة التي تريد أن تقرأها؟' }]);
