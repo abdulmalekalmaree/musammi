@@ -24,3 +24,7 @@ export function refreshEntryCopies(
     entryUrls(pathname, search).map((u) => get(u, { cache: 'reload', credentials: 'same-origin' }).catch(() => undefined)),
   ).then(() => undefined);
 }
+
+/** A load Chrome may have served from its cache without asking the server: Back/Forward, or a discarded app restored.
+ *  The page checks its build at once then (update.ts reloadIfStale), not only when shown again (S1 §5, I1). */
+export const cachedLoad = (pageLoad: string): boolean => pageLoad.startsWith('back_forward') || pageLoad.includes('discarded');

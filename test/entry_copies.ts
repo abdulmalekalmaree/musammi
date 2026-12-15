@@ -10,7 +10,7 @@
 //  3. App.tsx runs it after load (off the session's start).
 // Build: client/node_modules/.bin/esbuild test/entry_copies.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/ec.mjs
 import { readFileSync } from 'node:fs';
-import { entryUrls, refreshEntryCopies } from '../client/src/utils/entryCopies';
+import { cachedLoad, entryUrls, refreshEntryCopies } from '../client/src/utils/entryCopies';
 
 let fails = 0;
 const check = (name: string, ok: boolean, info = '') => {
@@ -46,6 +46,11 @@ check('refresh: offline throws nothing', !threw);
 // 3. wired in App.tsx, after load
 const app = readFileSync('client/src/App.tsx', 'utf8');
 check('App.tsx: refreshEntryCopies on a timer after load', /setTimeout\(\(\) => void refreshEntryCopies\(location\.pathname, location\.search\), \d{4}\)/.test(app));
+
+// 4. a load served from the cache checks its build at once; a page restored from the back-forward cache too (S1 §5)
+check('cachedLoad: back_forward, reload+discarded yes; navigate, reload, reload+update no',
+  cachedLoad('back_forward') && cachedLoad('reload+discarded') && cachedLoad('navigate+discarded') && !cachedLoad('navigate') && !cachedLoad('reload') && !cachedLoad('reload+update'), '');
+check('App.tsx: stale check at a cached load and on pageshow persisted', /if \(cachedLoad\(PAGE_LOAD\)\) check\(\);/.test(app) && /addEventListener\('pageshow', onShow\)/.test(app) && /if \(!e\.persisted\) return;/.test(app));
 
 console.log(fails ? `${fails} FAILED` : 'all OK');
 process.exit(fails ? 1 : 0);
