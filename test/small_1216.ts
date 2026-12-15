@@ -132,5 +132,23 @@ function run(s0: number, a0: number, read: number, turns: Turn[], { from = s0 + 
   check('3 «اقرأ ربع الحزب كله من السورة»: a part, not the surah', !asked('اقرا ربع الحزب من السوره كلها').whole);
 }
 
+// ── 6. The mushaf's words at his place, said by the model with their «و» left out (S2/FG 12-08 10:13:51 490 s, mushaf
+// page: he read 33:48 to «وتوكل على الله» and the teacher said «كفى بالله وكيلا.», played over him; 33:48 ends «وَكَف۪ىٰ
+// بِاللَّهِ وَكِيلاٗۖ»). The unasked-fath guard (whyMute → isQuoting → tracker.asPrinted) matched the reply word for word,
+// and «كفى» is not «وكفى». A reply that is the mushaf's words with the first one's «و»/«ف» dropped is a quote too.
+{
+  const HE = { heard: ['وتوكل على الله '] };
+  let r = run(33, 48, 6, [{ ...HE, said: 'كفى بالله وكيلا.' }]);
+  check('6 10:13:51 490 s: «كفى بالله وكيلا.» after «…وتوكل على الله»: muted (unasked fath)', r.muted.join() === 'unasked fath' && !r.played.length, r);
+  r = run(33, 48, 6, [{ ...HE, said: ['كفى', ' بالله', ' وكيلا.'] }]);
+  check('6 …streamed word by word: the same, nothing of it played', r.muted.join() === 'unasked fath' && !r.played.length, r);
+  r = run(33, 48, 6, [{ ...HE, said: 'وكفى بالله وكيلا.' }]);
+  check('6 «وكفى بالله وكيلا.» (with its «و»): muted as before', r.muted.join() === 'unasked fath', r);
+  r = run(33, 48, 6, [{ ...HE, said: 'أحسنت، بارك الله فيك.' }]);
+  check('6 a reply that quotes nothing: as before (not muted as a fath)', !r.muted.includes('unasked fath'), r);
+  r = run(33, 48, 6, [{ heard: ['وتوكل على الله ويقولون كذا '], said: 'أعِد.' }]);
+  check('6 a «أعِد» after a slip: still played (the quote rule is not on «أعِد»)', r.played.includes('word:aad'), r);
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

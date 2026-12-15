@@ -657,6 +657,9 @@ const PRAISE_AFTER_REDO_MS = 30_000; // on the page: «أحسنت» this soon af
 // an unclosed «<! السكوت» (requests test 11-09: written and spoken on the lesson's turns), and a stage direction in round
 // or square brackets at the head of the reply, closed or not yet («(سكتُّ لإتمام قراءتك)» played before its «أعِد», L1
 // 12-15 r49). (Brackets inside a reply stay: «في قوله تعالى (من الصادقين)…», 2 of 1359 teacher lines in his sessions.)
+// The mushaf's words quoted with the first one's «و»/«ف» left out are a quote too (12-08 10:13:51 490 s: «كفى بالله وكيلا.»
+// for 33:48's «وَكَف۪ىٰ بِاللَّهِ وَكِيلاٗۖ», played over him on the page as an unasked fath; FG/S2 9)
+const CONJ = ['و', 'ف'];
 const STAGE_HEAD = /^\s*(?:[(\[][^)\]]*(?:[)\]]|$)\s*)+/;
 // Said over the teacher's answer without asking it to stop.
 const BACKCHANNEL = new Set(['طيب', 'نعم', 'اي', 'ايوه', 'اه', 'ها', 'جميل', 'صحيح']);
@@ -2877,7 +2880,7 @@ export class RecitationSession {
   private mayQuote(norm: string, upTo = 3): boolean {
     if (!(this.recitingNow() || this.lesson?.waiting || this.pageNoFath()) || this.fathPending || this.afterTool || this.exam || this.praying) return false;
     const ws = norm.split(' ').filter((w) => w.length >= 2);
-    return ws.length > 0 && ws.length < upTo && ws.every((w) => this.tracker.isNear(w));
+    return ws.length > 0 && ws.length < upTo && ws.every((w, i) => this.tracker.isNear(w) || (i === 0 && CONJ.some((c) => this.tracker.isNear(c + w))));
   }
 
   /** On the mushaf page: praise said while he recites on, with nothing to praise him for. 2026-11-19 21:08: «أحسنت، بارك
@@ -2994,7 +2997,7 @@ export class RecitationSession {
 
   /** Three or more words that read in order at a place near the reciter's. */
   private isQuoting(norm: string): boolean {
-    return norm.split(' ').filter((w) => w.length >= 2).length >= 3 && this.tracker.asPrinted(norm) !== undefined;
+    return norm.split(' ').filter((w) => w.length >= 2).length >= 3 && ['', ...CONJ].some((c) => this.tracker.asPrinted(c + norm) !== undefined);
   }
 
   /** Every word of the last stretch matched the mushaf and it stopped inside an ayah: a «أعد» there is a false
