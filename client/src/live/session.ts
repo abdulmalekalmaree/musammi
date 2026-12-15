@@ -3246,8 +3246,16 @@ export class RecitationSession {
     // ...or talk in another language: not one Arabic letter in its reading of the stretches judged (12-06 21:24, 79 s:
     // «intéressant. Si je peux me permettre de dire…», French to a companion, «not read: «وَإِذْ»», and «أعِد» played on
     // the first hearing's lone «قدير»; S1 #10)
-    if (!o.right && !/\p{Script=Arabic}/u.test(o.heard) && (o.heard.match(/\p{L}{2,}/gu) ?? []).length >= 3) return 'talk (second ear: another language)';
+    // (…and only when the first hearing followed hardly anything there: a stretch it followed as recitation, written in
+    // Latin letters by the second ear, keeps its «أعِد», RV 12-15 #3)
+    if (!o.right && !/\p{Script=Arabic}/u.test(o.heard) && (o.heard.match(/\p{L}{2,}/gu) ?? []).length >= 3 && this.followedFew()) return 'talk (second ear: another language)';
     return o.right ? `second ear: ${o.why}` : '';
+  }
+
+  /** The first hearing followed one word at most in the stretches judged (since guardFrom). */
+  private followedFew(): boolean {
+    const g = this.guardFrom();
+    return !g || this.tracker.matched - (g.matched ?? 0) <= 1;
   }
 
   /** The turn a «أعِد» was waiting in is gone (the connection dropped, a forced handover): so is the wait. */
