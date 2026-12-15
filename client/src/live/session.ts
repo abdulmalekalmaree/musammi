@@ -372,7 +372,12 @@ const JUDGED_MAX_S = 30;
 const GAP_SHOWN = 4; // words left out at a stretch's start, after the last one followed, still written (in doubt)
 // «شغّل ما قلت» / «أسمعني ما قلت» / «ماذا سمعت؟» — not «ماذا قلت» (also «what did you say») nor «أسمعني» alone (a playback request)
 // «شغّل تلاوتي / صوتي / قراءتي» too: 15:52 333 s got play_recitation (the recorded reciter) instead of his voice
-const PLAY_ME = /(^| )((شغل|اسمعني|سمعني|اعد) (ما|الذي) (قلت|قرات|تلوت)|(شغل|اسمعني|سمعني|اعد) (تلاوتي|صوتي|قراءتي|قراتي)|(ماذا|ما الذي|ما) سمعت|اسمعني صوتي)( |$)/;
+// Any wording of it (owner 12-07 01:08 08:24: «شغل ما قلت… أسمعني تلاوتي أو أي شيء من هذا القبيل، يعني ينبغي أن يفهمه،
+// وليس كود هكذا»): «شغّل لي ما قلته», «شغّل الذي قرأته», «سمّعني اللي قريت», «أسمعني كلامي», «شنو سمعت مني؟». Not «اقرأ /
+// اتلُ / هات / قرا ما قرأت» (the recorded reciter's ayat he read: play_recitation last_read), nor a verb alone.
+const PLAY_ME_VERB = '(?:و|ف)?(?:شغل|شغلي|شغليه|شغلها|اسمعني|سمعني|اسمعيني|سمعيني|اعد|عاود|عاودلي|عيد)(?: (?:لي|ليا|علي|عليا))?';
+const PLAY_ME_SAID = '(?:قلت|قلته|قلتها|قلتو|قرات|قراته|قراتها|قريت|قريته|قريتها|تلوت|تلوته|تلوتها|تليت|تليته|نطقت|نطقته|سمعته مني|سمعت مني)';
+const PLAY_ME = new RegExp(`(^| )(${PLAY_ME_VERB} (?:ما|الذي|اللي|لي|داك لي|هداك لي|ذلك الذي|هذا الذي) ${PLAY_ME_SAID}|${PLAY_ME_VERB} (?:تلاوتي|صوتي|قراءتي|قراتي|قرايتي|كلامي|تسجيلي|تسجيل صوتي|تسجيل تلاوتي|التسجيل ديالي|قرايتي ديالي)|(?:ماذا|ما الذي|ما|اش|شنو|اشنو) سمعت(?: مني)?|اسمعني صوتي)( |$)`);
 // «لماذا قلت أعد؟» / «ما الخطأ؟» / «أين الخطأ؟»: the model gets the facts of the last «أعد», not its memory (it invented
 // «تجاوزت مما خلقنا» on 2026-11-06 22:30 and a repeated phrase on 11-03)
 const WHY_REDO = /(^| )((لماذا|ليش|علاش|لم|لمذا) ?(قلت |قلتي )?(اعد|اعيد|عيد)|(ما|ماذا|ما هو|ما الذي|اش|شنو|اين|وين|فين) ?(هو )?(الخطا|خطئي|خطاي|الغلط|غلطي)|(ما|ماذا|ما الذي|اش|شنو) (قرات|قراته|قلت|قلته) (خطا|غلط|غالط|غلطا)|(اين|وين|فين|في ماذا|فيما|فاش) (اخطات|غلطت)|هل (اخطات|غلطت|من خطا)|ما(ذا)? اعيد|لم اخطئ|ما اخطات|لم اخطا)( |$)/;
@@ -4993,6 +4998,11 @@ export class RecitationSession {
           // every one cutting the recording before it.
           this.ev.onEvent('tool play_recitation while a recording plays: not run');
           response = { result: 'لم يُنفَّذ: التلاوة ما زالت تُتلى، ولا يصلك من القارئ شيء حتى تنتهي. اسكت، ولا تستدعِ play_recitation مرة أخرى حتى يطلب بعد انتهائها.' };
+        } else if (c.name === 'play_recitation' && this.myVoice) {
+          // his own recording plays («شغّل ما قلت», PLAY_ME): the same words read as a request for the recorded reciter
+          // («شغّل ما قرأت») must not cut it (stopMushaf stops his voice too)
+          this.ev.onEvent('tool play_recitation while his own recording plays: not run');
+          response = { result: 'لم يُنفَّذ: طلب القارئ سماع صوته هو، والتطبيق يُسمعه الآن تسجيل ما قرأ. اسكت، ولا تستدعِ play_recitation إلا إذا طلب القارئ المسجّل بعد ذلك.' };
         } else if (c.name === 'play_recitation' && !(this.playThin = false) && !(await this.askedToPlay())) {
           if (!this.playThin) this.ev.onEvent(`play_recitation not asked for: not run («${this.playWords().slice(-60)}»)`);
           this.lastCall = { key: '', at: 0 }; // (not run: the same call when he then asks is no repeat «on nothing»)
