@@ -342,6 +342,19 @@ const STALL_RECONNECT_MS = 15000;
 // stretches with no generation end are common in the saved sessions: 39 of over a minute), and a reconnect every
 // 15 s would end the session at the fifth as «dropping again and again». The «unheard» ring is what tells him then.
 const DEAD_MIC = 0.05, DEAD_MS = 15_000, DEAD_CUTS = 3, DEAD_TRIES = 2;
+// A teacher that hears him and never answers (12-08 10:23, S2 bug B): for 31 minutes (1685 → 3553 s) his words were
+// written and followed, 445 stretches were cut, and no generation ended at all, through three handovers and a reconnect
+// that resumed the same context; every slip went without «أعِد». The deaf check above cannot see it: words come back.
+// Before it the answers had crept from ~1 s to ~2 s after the cut, where the 1.5 s wait after Google's ACTIVITY_END
+// reopens the turn (an answer not begun by then is dropped without a word: no «interrupted», no turn end). A new context
+// had brought them back to ~1 s at 621 s of the same session. So: MUTE_CUTS stretches with his words written and no
+// generation ended, over MUTE_MS at the least → the next quiet moment hands over into a new context, told the place
+// and its text (contextNote), as a mode switch does; MUTE_TRIES of them at most while nothing answers. Nothing changes
+// while answers come. The model leaves many turns with no answer at all on right recitation (60 % in a live probe of
+// that session's audio, FI 12-15), so runs of 12-14 stretches over 60-80 s with no generation are common in the 260
+// logged live runs; two minutes and 20 stretches is past all of them but two (29 stretches in 158 s, and 44 in 182 s
+// of Shu'ba read to the Warsh teacher, which never said «أعِد»: mute too).
+const MUTE_CUTS = 20, MUTE_MS = 120_000, MUTE_TRIES = 2;
 const FIRST_TALK_MS = 6000;
 const UNHEARD_CUTS = 4; // stretches cut and sent with no word back since: the mic is not reaching Google
 // His speech that Google wrote nothing of (a question, 2026-11-03 «لماذا أعيد؟», «هل من خطأ؟»): this much voice since
@@ -1024,6 +1037,13 @@ export class RecitationSession {
   // question waiting for its data, the last refused tool, the last call run (a repeat on nothing is not run again).
   private refMissing = false; // this context has no mushaf text of the session's riwaya (a new context after a drop, a switch)
   private promptStale = '';
+  private freshWhy = ''; // a new context is wanted for this reason at the next handover (the mute teacher: MUTE_CUTS)
+  // the mute teacher (MUTE_CUTS): stretches cut with his words written since a generation last ended, when the first of
+  // them was cut, the words heard as counted at the last cut, and the new contexts made for it since an answer
+  private muteCuts = 0;
+  private muteSince = 0;
+  private muteHeard = 0;
+  private muteFresh = 0;
   private everUp = false;
   private genAt = 0; // when the generation now streaming began
   private dataAsk: { tool: DataTool; at: number; called: boolean; s?: number } | null = null;
@@ -1785,6 +1805,9 @@ export class RecitationSession {
     if (this.promptStale && this.resumeHandle) {
       this.ev.onEvent(`new context: ${this.promptStale} (a resumed session keeps its first prompt and tools)`);
       this.resumeHandle = null;
+    } else if (this.freshWhy && this.resumeHandle) {
+      this.ev.onEvent(`new context: ${this.freshWhy}`);
+      this.resumeHandle = null;
     }
     const fresh = !this.resumeHandle;
     try {
@@ -1823,6 +1846,9 @@ export class RecitationSession {
               if (fresh) {
                 if (!first) this.refMissing = true; // a new context has no mushaf text until a note or open_mushaf gives it
                 this.promptStale = '';
+                this.freshWhy = '';
+                this.muteCuts = 0; // (the mute teacher's count starts again with the new context)
+                this.muteSince = 0;
                 this.lastCall = { key: '', at: 0 };
               }
               this.ev.onState('listening');
@@ -1875,6 +1901,28 @@ export class RecitationSession {
     } finally {
       this.reconnecting = false;
     }
+  }
+
+  /** At a cut: the teacher that hears him and never answers (MUTE_CUTS). A stretch counts when words came back since the
+   *  cut before (the words of a stretch come just after its cut: one stretch late, which changes nothing to a count of
+   *  twelve). Not in salat (the prayer's own rules for silence). When it is due, the next reopen hands over (handoverDue
+   *  at once) into a new context: the place and its text go with it, as after a mode switch. */
+  private muteCheck(now: number) {
+    const words = this.heard > this.muteHeard;
+    this.muteHeard = this.heard;
+    if (!words || this.praying) return;
+    if (!this.muteSince) this.muteSince = now;
+    if (++this.muteCuts < MUTE_CUTS || now - this.muteSince < MUTE_MS || this.freshWhy || this.promptStale) return;
+    if (this.muteFresh >= MUTE_TRIES) {
+      if (this.muteFresh++ === MUTE_TRIES) this.ev.onEvent(`no generation in ${MUTE_TRIES} new contexts: not the context, no more of them`);
+      return;
+    }
+    this.muteFresh++;
+    this.freshWhy = `no generation for ${this.muteCuts} stretches of his words in ${Math.round((now - this.muteSince) / 1000)}s`;
+    this.ev.onEvent(this.freshWhy + ': a new context at the next quiet moment');
+    this.muteCuts = 0;
+    this.muteSince = now;
+    if (this.connectedAt) this.connectedAt = Math.min(this.connectedAt, now - HANDOVER_ANY_MS); // handoverDue at the next reopen
   }
 
   /** Time to hand over (see the header): the connection is old enough, the model has answered (or it is late
@@ -2469,6 +2517,7 @@ export class RecitationSession {
       this.cutMatched = false;
       this.cutWords = 0;
       this.cutCount++;
+      this.muteCheck(now);
       if (++this.cutsUnheard === UNHEARD_CUTS) this.ev.onEvent(`unheard: ${UNHEARD_CUTS} cuts, no word back (mic max=${this.micMax.toFixed(3)})`);
       // a connection that answers nothing at all, with his voice clearly there: dead on Google's side (2026-11-08 00:31:
       // five stretches, 50 s, no transcript, no generation, no close; the next session heard him at once)
@@ -3929,6 +3978,10 @@ export class RecitationSession {
       this.ev.onEvent(`gen heard=${this.heard} said=${said.length}${this.afterTool ? ' afterTool' : ''}`);
       const heardNow = this.heardText, recitedNow = this.tracker.matched - this.heardFrom, toolAsked = this.afterTool;
       this.heard = 0;
+      // the teacher answers (MUTE_CUTS); the tries start again only on an answer to his words (a new context answers
+      // its own place note first, and may go mute again)
+      this.muteHeard = this.muteCuts = this.muteSince = 0;
+      if (heardNow.trim()) this.muteFresh = 0;
       this.heardText = '';
       const redo = this.redoWord(normalizeTranscript(said));
       // he spoke and Google wrote nothing: the screen and the saved session show that something was said
