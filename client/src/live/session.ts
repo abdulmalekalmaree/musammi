@@ -484,6 +484,7 @@ type Word = keyof typeof WORDS;
 // teacher's reply, so a «أعِد» is judged on them at once. Only when the last stretch's words are not in yet does the
 // «أعِد» wait, this long at most, then it plays as the teacher said.
 const EAR_WAIT_MS = 500;
+const NOWHERE = 'nothing to point to'; // (pointsNowhere: a «أعِد» on no word of the mushaf unread or misread)
 const EAR_BEFORE_MS = 30_000; // how far before the stretches the second ear heard a word left out still counts against its reading
 const EAR_YIELD_BYTES = 45_000; // ~1 s of audio waiting in the teacher's socket: the ear's copy is not sent
 const REDO_REPLAY_MS = 120_000; // «شغّل ما قلت» after talk about a «أعد»: the recitation it was about, this long after
@@ -2479,7 +2480,7 @@ export class RecitationSession {
       return this.talkedLast ? 'talk' : this.sameBreath();
     }
     if (redo)
-      return this.breathNotSlip() ? 'breath' : this.followedNotSlip() ? 'followed' : this.guardFrom() && this.tracker.shortRight(this.guardFrom()!) ? 'short' : this.talkedLast ? 'talk' : this.rereadRight() || this.sameBreath() || this.earMute();
+      return this.breathNotSlip() ? 'breath' : this.followedNotSlip() ? 'followed' : this.guardFrom() && this.tracker.shortRight(this.guardFrom()!) ? 'short' : this.talkedLast ? 'talk' : this.rereadRight() || this.sameBreath() || this.earMute() || (this.pointsNowhere(true) ? NOWHERE : '');
     // mushaf words at his place, unasked, while he recites: a fath he did not ask for (user 2026-11-06)
     // a lesson's step he is repeating: nothing but «أعد» while he recites (it said «أحسن» and recited «أحسنُ عملاً وهو العزيز
     // الغفور» over him; the quoting check below needs 3 words, and the first streamed word decides)
@@ -2863,7 +2864,7 @@ export class RecitationSession {
     this.earWait = null;
     const redo = this.redoWord(normalizeTranscript(cleanSpoken(this.teacher)));
     if (redo && this.earOpinion() === 'wait') this.ev.onEvent('second ear: no words in time');
-    const why = redo ? this.earMute() : '';
+    const why = redo ? this.earMute() || (this.pointsNowhere(false) ? NOWHERE : '') : '';
     // what the second ear added to the time a «أعِد» takes (feedback speed is the user's first priority): kept with the session
     this.ev.onEvent(`second ear: «أعِد» waited ${Date.now() - w.at} ms, ${why ? 'dropped' : 'played'}`);
     if (why) {
@@ -2874,12 +2875,10 @@ export class RecitationSession {
     for (const m of w.ended) this.handle(m);
   }
 
-  /** A «أعد» was played: the word he must go back to is where the stretches it judges left the text (tracker.since),
-   *  over the run of stretches up to now that did not read right, 30 s back at most. A fath he asks for starts there
-   *  (11-09 23:02: «ما يافكون» after «قالوا يا موسى إما أن تلقي…» said for 26:42; 23:10: «كذلك» after «وزروع ونخل كريم»
-   *  said for 26:58), and so does the next session. Returns what the why-answer needs: the words heard in those
-   *  stretches, the mushaf's from where they began, and the first words not followed. */
-  private backTo(): { heard: string; printed: string; where: string; missed: string; at: number } | null {
+  /** The run of stretches a «أعد» now would judge (backTo): back from the last one over those that did not read right,
+   *  30 s at most; `r`: the tracker's reading of them, `was`: the word that was due if they took him back to an ayah
+   *  behind (-1: none). Reads only: backTo moves his place after. null: no stretch cut in this range. */
+  private redoRun() {
     const t = this.tracker;
     const mine = this.cuts.filter((c) => c.of === t.ayat);
     let k = mine.length - 1;
@@ -2889,10 +2888,41 @@ export class RecitationSession {
       if ((i < mine.length - 1 && !r.broke) || Date.now() - mine[i].at > 30_000) break;
       k = i;
     }
-    const r = t.since(mine[k].m);
     // the stretch it judges took the tracker back to an ayah behind him that opens like the words due: the «أعد» says
     // that was no return but the slip. His place is the word that was due (tracker.undoBack)
-    const was = t.wentBackSince(mine[k].m);
+    return { mine, k, r: t.since(mine[k].m), was: t.wentBackSince(mine[k].m) };
+  }
+
+  /** Out of salat: a «أعِد» now would point to nothing. Google wrote no word of the stretches it judges (redoRun: the
+   *  last one, and those before it that did not read right), nothing in them was passed over, said wrong or taken back
+   *  to an ayah behind, and the second ear, when it read them, did not find them wrong. «أعد» is said only on a real
+   *  word unread or misread (owner), never on silence or nothing: 11-27 20:57, 44 s, «أعِد» on «» («nothing of the
+   *  mushaf left unread») after his «افتح» was answered by the fath (no generation: his «مم، افتح» stayed «heard», so
+   *  «nothing heard» did not hold) and four stretches Google wrote no word of, then a reconnect (events-review 11-28,
+   *  bug 5). Only stretches with no word written: one with words the tracker finds nothing wrong in may still hold a slip
+   *  it cannot see (a head word placed by the locator, «فأنجيناه» for «فنجيناه», a word dropped at a cut; the guards
+   *  before this one and the second ear judge those). `waitEar`: the second ear's reading on its way is waited for
+   *  (whyMute: the «أعِد» waits for it anyway, earWait), or no longer (earDecide). Not in salat, a lesson or an exam,
+   *  which judge their own way, nor with no stretch cut in this range (nothing known). */
+  private pointsNowhere(waitEar: boolean): boolean {
+    if (this.praying || this.exam || this.lesson) return false;
+    const run = this.redoRun();
+    if (!run || run.r.brk >= 0 || run.was >= 0 || run.mine.slice(run.k).some((c) => c.said.trim())) return false;
+    const o = this.earOpinion();
+    if (o === 'wait') return !waitEar;
+    return !o || o.right;
+  }
+
+  /** A «أعد» was played: the word he must go back to is where the stretches it judges left the text (tracker.since),
+   *  over the run of stretches up to now that did not read right, 30 s back at most. A fath he asks for starts there
+   *  (11-09 23:02: «ما يافكون» after «قالوا يا موسى إما أن تلقي…» said for 26:42; 23:10: «كذلك» after «وزروع ونخل كريم»
+   *  said for 26:58), and so does the next session. Returns what the why-answer needs: the words heard in those
+   *  stretches, the mushaf's from where they began, and the first words not followed. */
+  private backTo(): { heard: string; printed: string; where: string; missed: string; at: number } | null {
+    const t = this.tracker;
+    const run = this.redoRun();
+    if (!run) return null;
+    const { mine, k, r, was } = run;
     const brk = was >= 0 ? t.undoBack() : r.brk;
     if (was >= 0) this.ev.onEvent(`went back on a slip: his place stays ${this.where(t.ayahAt(brk))}`);
     else if (brk >= 0) t.slipAt(brk);
