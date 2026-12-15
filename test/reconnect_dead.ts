@@ -737,6 +737,29 @@ await run('9c. the deaf check (the app closed the socket itself): one more try w
     m.events(/^reconnect|^resumption/));
 });
 
+// 12-12 13:43: «reconnect try 5 failed: You exceeded your current quota» ended the session «the day's quota is spent»;
+// his next session, 32 s later, ran 15 min. The R7 probe (12-15): the 6th setup in 16 s refused so, one 20 s later fine.
+await run('9d. a reconnect\'s try refused for the quota: tried again after 10 s, ended with the quota line only when the tries run out', async () => {
+  let m = make();
+  await begin(m);
+  net.refuse = 'You exceeded your current quota, please check your plan and billing details.';
+  last().drop(1006);
+  await mic(m.s, 15_000);
+  net.refuse = '';
+  await mic(m.s, 12_000);
+  check('a passing quota refusal: reconnected with the handle, not ended', up(m.s) && !m.s.stopped && m.events(/^reconnected \(with resume handle\)/).length === 1 && !m.events(/^resumption refused/).length,
+    m.events(/^reconnect|^resumption/));
+  m = make();
+  await begin(m);
+  net.refuse = 'You exceeded your current quota, please check your plan and billing details.';
+  const at = now;
+  last().drop(1006);
+  await mic(m.s, 80_000);
+  const gave = m.events(/^reconnect: gave up/);
+  check('quota to the end: ended after the minute\'s tries, told with the quota line', m.s.stopped === true && gave.length === 1 && /\(quota\)/.test(gave[0]) && parseFloat(gave[0]) - sec(at - T0) >= 60 && m.states.some((x) => /^closed: .*الحصة/.test(x)) && tokens.length - 1 <= 8,
+    { gave, tries: tokens.length - 1 });
+});
+
 await run('10. the first connection on a network that fails it', async () => {
   let m = make();
   net.down = true;

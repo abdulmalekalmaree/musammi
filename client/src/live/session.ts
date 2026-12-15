@@ -154,6 +154,7 @@ const WS_BASE = 'wss://generativelanguage.googleapis.com/ws/google.ai.generative
 const ARABIC = /[ء-ي]/;
 const QUOTA = /quota|RESOURCE_EXHAUSTED|rate.?limit|exceeded/i;
 const QUOTA_MSG = 'انتهت الحصة المجانية من Gemini لهذا اليوم. تتجدّد غداً إن شاء الله.';
+const QUOTA_RETRY_MS = 10_000; // a reconnect's try refused for the quota: the next one after this (see reconnectLoop)
 const IDLE_MS = 3 * 60 * 1000; // no recitation and no reply from the teacher for this long → end (saves the quota)
 const PRAYER_IDLE_MS = 20 * 60 * 1000; // sujud, tashahhud and du'a are long silences
 const LAPSE_MS = 3500; // in salat: silence inside an ayah this long → the fath (outside salat only when asked, user 2026-11-06)
@@ -1819,6 +1820,7 @@ export class RecitationSession {
       let refused = 0;
       let stillRefused = 0; // tries refused as «already connected» (STILL_TRIES_CLEAN)
       let soon = false; // the handle was just dropped for «already connected»: the new context needs no wait
+      let quota = false; // the last try was refused for the quota (a limit on tries in a short time, or the day's)
       let slow = false; // hidden and the quick tries spent
       let i = 0;
       // the page came back: what failed while it was hidden (a phone's hidden page has no network) says nothing of now
@@ -1882,13 +1884,18 @@ export class RecitationSession {
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           this.ev.onEvent(`reconnect try ${i} failed${hid ? ' (page hidden)' : ''}: ${msg}`);
-          if (QUOTA.test(msg) || msg === QUOTA_MSG) return end(QUOTA_MSG, '(quota)');
+          // «You exceeded your current quota» on a try is also Google's limit on connections opened in a short time,
+          // gone ~20 s later: the one quota end in the saved sessions (12-12 13:43, after four tries in 34 s) told him the
+          // day's quota was spent, and his next session 32 s later ran 15 min; the R7 probe got it on the 6th setup in
+          // 16 s, and a setup went through again 20 s later. So it is tried again, after a longer wait, and said only
+          // if the tries run out on it.
+          quota = QUOTA.test(msg) || msg === QUOTA_MSG;
           // The token came but the resumed setup did not: the handle may be gone (expired, or lost with the server's
           // session). Twice (or said so): go on in a new context; afterReconnect() tells the model where we are.
           // «already connected»: the old connection is not yet released on Google's side, and may not be for a minute or
           // more: the handle is dropped soon (STILL_TRIES_CLEAN), and the new context tried at once
           const still = STILL_CONNECTED.test(msg) && ++stillRefused < (CLOSED_HERE.test(why) ? STILL_TRIES_CLEAN : 1);
-          if (handle && (err as { refused?: boolean }).refused && !still && (STILL_CONNECTED.test(msg) || ++refused >= 2 || RESUME_GONE.test(msg))) {
+          if (handle && (err as { refused?: boolean }).refused && !still && !quota && (STILL_CONNECTED.test(msg) || ++refused >= 2 || RESUME_GONE.test(msg))) {
             this.resumeHandle = null;
             this.ev.onEvent(`resumption refused: new context${STILL_CONNECTED.test(msg) ? ' (the old connection still held)' : ''}`);
             if (STILL_CONNECTED.test(msg)) soon = true;
@@ -1904,13 +1911,14 @@ export class RecitationSession {
         const now = Date.now();
         const hidden = pageHidden();
         const how = `after ${Math.round((now - began) / 1000)}s, ${tries} tries${hidden ? ', the page hidden' : ''}`;
-        if (now - t0 >= (hidden ? HIDDEN_MAX_MS : RECONNECT_MS)) return end(LOST_MSG(now - began), how);
+        if (now - t0 >= (hidden ? HIDDEN_MAX_MS : RECONNECT_MS)) return quota ? end(QUOTA_MSG, `(quota) ${how}`) : end(LOST_MSG(now - began), how);
         if (hidden && !slow && now - t0 >= RECONNECT_MS) {
           slow = true;
           this.ev.onEvent(`reconnect: the page is hidden, one try every ${HIDDEN_RETRY_MS / 1000}s until it is shown`);
         }
         wait = soon ? 250 : slow && hidden ? HIDDEN_RETRY_MS : Math.min(8000, 1000 * 2 ** (i - 1));
-        soon = false;
+        if (quota) wait = Math.max(wait, QUOTA_RETRY_MS);
+        soon = quota = false;
         if (hidden) wait = Math.max(500, Math.min(wait, t0 + HIDDEN_MAX_MS - now)); // the last one falls on the limit
       }
     } finally {
