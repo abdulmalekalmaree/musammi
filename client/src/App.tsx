@@ -14,7 +14,8 @@ import { isRedo, rewritten, withoutMistake } from './utils/writing';
 import { deviceLine, envLine, unsupported, worthSaving } from './utils/device';
 import { SessionSender } from './utils/saving';
 import { pastSessionsText, readRuns, redoCount, todayText, type HistoryOpts } from './utils/history';
-import { MushafScreen, type PageControls } from './mushaf/MushafScreen';
+import { MushafScreen, type PageControls, type PageSet } from './mushaf/MushafScreen';
+import { REPEAT_KEY, TONE_KEY, ZOOM_KEY } from './mushaf/prefs';
 import { Commands } from './mushaf/Commands';
 import { IdleAudio, menuTranslationAudio } from './mushaf/idleAudio';
 import { BUILD, reloadIfStale } from './update';
@@ -249,6 +250,7 @@ export const App: React.FC = () => {
   const [startFrom, setStartFrom] = useState<{ ayah: CompactAyah; page: number } | null>(null);
   const idle = useRef<IdleAudio | null>(null); // what the page plays with no session: a recitation, a recorded translation
   const [notice, setNotice] = useState<{ id: number; text: string } | null>(null); // a word for the page's toast
+  const [pageSet, setPageSet] = useState<PageSet | null>(null); // a page setting changed by voice (set_option tone/zoom/repeat)
   const [showSay, setShowSay] = useState(false); // «ماذا أستطيع أن أقول؟» on the conversation screen
   const freshTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [playWord, setPlayWord] = useState<string | null>(null);
@@ -790,6 +792,7 @@ export const App: React.FC = () => {
       });
     },
     notice,
+    pageSet,
   };
 
   /** The screen: the mushaf page or the conversation (set_option screen, or the buttons). The session is told: its
@@ -852,6 +855,20 @@ export const App: React.FC = () => {
       const resume = chosen ? undefined : !mushafMode || (backId && pageOf?.get(wordKey(backId, 0)) === page) ? back : undefined;
       // a setting changed by voice: the screen follows, and a saved one is kept for the next sessions
       const setOption = (name: OptionName, value: string, save: boolean) => {
+        // the page's own settings (by voice since V1 #7): kept on this phone as the settings sheet keeps them; the page,
+        // when it is on the screen, takes them at once (MushafScreen pageSet)
+        if (name === 'tone' || name === 'zoom' || name === 'repeat') {
+          if (name === 'tone') store.set(TONE_KEY, value === 'night' ? null : value);
+          else if (name === 'zoom') store.set(ZOOM_KEY, value === 'on' ? '1' : null);
+          else store.set(REPEAT_KEY, Number(value) > 1 ? value : null);
+          setPageSet({ name, value, id: Date.now() });
+          return;
+        }
+        if (name === 'ear') {
+          store.set(EAR_KEY, value === 'on' ? null : 'off'); // read when a session starts
+          setEarOn(value === 'on');
+          return;
+        }
         if (name === 'text') (modeRef.current === 'mushaf' ? setHidden : setHideText)(value === 'hidden');
         if (name === 'screen') switchScreen(value === 'mushaf', 'voice');
         else if (name !== 'text') setOpts((o) => ({ ...o, [name]: value })); // the settings sheet shows what holds now

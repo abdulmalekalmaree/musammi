@@ -28,6 +28,18 @@ const LIVED_MS = 5000; // a connection that lasted this long was no failure
 const WORD = new RegExp(`(^|[^ء-ي])${STOP_WORD}(?=[^ء-ي]|$)`);
 const bare = (t: string) => t.replace(/[\u064B-\u0652\u0670]/g, '');
 export const saysStop = (text: string) => WORD.test(bare(text));
+// The final holds the word and nothing else («حسبك», «حسبك.», «حسبك حسبك.»): what he says to stop it. A hit on the
+// recitation itself comes inside its words («عليك البلاغ» → «حسبك البلاغ»).
+const onlyStop = (text: string) => {
+  const ws = bare(text).split(/[^ء-ي]+/).filter(Boolean);
+  return ws.length > 0 && ws.every((w) => w === STOP_WORD);
+};
+// Said again because it did not stop (owner 12-08 12:15: «احسب احسب احسب… ثلاث مرات ولم يحسبها»; session 12-17-23:
+// «حسبك حسبك.» ×1.19 at 89 s, «حسبك» ×0.53 at 92 s, both refused by LOUDER and the wrong ayah played on): the word
+// alone twice in one final, or alone in a final this soon after one refused, stops the recording at any level. The
+// echo canceller lowers his voice under a loud recording on the phone (the 6 refused in his sessions, 11-08 → 12-14,
+// were all the word alone, at ×0.00–1.28); a false hit of the recitation would have to come alone twice in a row.
+const AGAIN_MS = 10_000;
 
 /** How loud a mic frame is, for feed(). */
 export function frameLevel(pcm: Int16Array): number {
@@ -54,6 +66,7 @@ export class StopListener {
   private tail: string[] = []; // the last frames sent
   private levels: number[] = []; // of the last frames
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private refusedAt = 0; // a final that was the word alone, refused as no louder than the recording
 
   constructor(
     private getToken: () => Promise<{ token: string; model: string }>,
@@ -150,6 +163,14 @@ export class StopListener {
       if (saysStop(final)) {
         const over = this.overRecording();
         if (over >= LOUDER) return this.heard();
+        const alone = onlyStop(final);
+        const twice = alone && (bare(final).match(new RegExp(STOP_WORD, 'g'))?.length ?? 0) >= 2;
+        const again = alone && this.refusedAt > 0 && Date.now() - this.refusedAt < AGAIN_MS;
+        if (twice || again) {
+          this.note(`stop word said ${twice ? 'twice' : 'again'}: «${final}» ×${over.toFixed(2)}, heard`);
+          return this.heard();
+        }
+        if (alone) this.refusedAt = Date.now();
         this.note(`stop word not louder than the recording: «${final}» ×${over.toFixed(2)}`);
       }
       if (this.open) return;

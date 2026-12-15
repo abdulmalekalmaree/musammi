@@ -92,14 +92,19 @@ export function asked(said: string): Asked {
   else if (/(^| )(مرتين|مرتان|جوج مرات)( |$)/.test(t)) out.times = 2;
   // steps: the same count said twice («ثلاث آيات ثلاث آيات», «ثلاثا ثلاثا»), or «في كل مرة»
   const twice = t.match(new RegExp(`(?:^| )(${NUM})(?:ا)? (?:${AYAT} )?\\1(?:ا)?(?= |$)`));
-  if (/(^| )ايه (ب)?ايه( |$)/.test(t)) out.chunk = 1;
-  else if (twice && value(twice[1])) out.chunk = value(twice[1]);
+  out.talqin = /(^| )(حفظني|احفظني|حفظلي|تحفظني|تحفظاني|تحفظوني|حفظوني|لقني|لقنني|نحفظ|احفظ|اتبعك|نتبعك)( |$)|(^| )(اريد|بغيت|نبغي|ابغي) (ان )?(احفظ|نحفظ)/.test(t) || undefined;
+  // «آية آية» is a lesson's step of one ayah with a talqin word («حفّظني آية آية»); said of a playback it means one
+  // after the other, all of them (12-14 23:21 at 164 s: «واذهب مع السورة كلها آية آية إلى الأخير», the model asked
+  // 1–34, the app cut it to 1–1; S3 point 5)
+  const all = /(^| )(كلها|كاملها|كامله|جميع|جميعها|التوالي|الاخير|اخرها|الاخر|اخر السوره|النهايه|نهايتها)( |$)/.test(t);
+  if (/(^| )ايه (ب)?ايه( |$)/.test(t)) {
+    if (out.talqin && !all) out.chunk = 1;
+  } else if (twice && value(twice[1])) out.chunk = value(twice[1]);
   else if (out.ayat && /(في |ف)?كل (مره|خطره|مقطع|تشغيل|نوبه)/.test(t)) out.chunk = out.ayat;
   if (out.chunk && !out.ayat) out.ayat = out.chunk;
-  out.talqin = /(^| )(حفظني|احفظني|حفظلي|تحفظني|تحفظاني|تحفظوني|حفظوني|لقني|لقنني|نحفظ|احفظ|اتبعك|نتبعك)( |$)|(^| )(اريد|بغيت|نبغي|ابغي) (ان )?(احفظ|نحفظ)/.test(t) || undefined;
   // «وليس التي بعدها», «لا، ليست التالية»: said to refuse the next one, not to ask for it (11-09 23:09: after Taha 72
   // played for «التي تشبهها», «…وليس التي بعدها» got 73). Not a bare «لا»: «لا، التي بعدها» asks for it.
-  const NEXT = '(التاليه|التالي|الموالية|الموالي|المواليه|الموالييه|بعدها|زيد|زد)';
+  const NEXT = '(التاليه|التالي|التاليتين|التاليات|الموالية|الموالي|المواليه|الموالييه|المواليتين|المواليات|بعدها|زيد|زد)';
   const refused = new RegExp(`(^| )(و|ف)?(ليس|ليست|ماشي|مش|غير) ((ال)?(تي|لي|اللي|التي) )?(من )?${NEXT}( |$)`).test(t);
   if (!refused && new RegExp(`(^| )${NEXT}( |$)`).test(t)) out.next = true;
   if (/(^| )(قبلها|السابقه|السابق|اللي قبل|التي قبل)( |$)/.test(t) && !out.next) out.prev = true;
@@ -176,6 +181,25 @@ export function askedToPlay(said: string): boolean {
   return false;
 }
 
+/** «شغّل الآية التي فيها «إنما يخشى»», «الآيات اللي فيها…», «من بدايتها», «من بداية الآية» (owner 12-08 12:15, 02:43-04:00:
+ *  «لا لا، ليس هذه… من بدايتها، من بدايتها… من بداية الآية»): he asks for an ayah by words inside it, to be played from
+ *  its head. `phrase`: the words after «فيها» as he said them (the model's from_words when it passed none: 12-17-23 at
+ *  77 s it called from_ayah 28 in the surah open, 39:28, the words are 35:28's); `head`: play from the ayah's first word.
+ *  null: neither. */
+export function ayahWith(said: string): { phrase?: string; head: true } | null {
+  const t = prepare(said);
+  const HEAD = '(?:من )?(?:بدايتها|اولها|بدايه الايه|اول الايه|راس الايه|بدايه الايات|اول الايات)';
+  const m = t.match(new RegExp(`(?:^| )(?:(?:ال)?(?:ايه|ايات) )?(?:التي|اللي|الذي|اللتي|لي) (?:فيها|فيه|فيهم) (.+)$`));
+  if (m) {
+    // (not the surah named after them: «… في سورة فاطر»; the model passes that surah)
+    const phrase = m[1].replace(/ (في|من) (ال)?سوره .*$/, '').replace(new RegExp(`( ${HEAD}| من فضلك| عافاك| لو سمحت| يا شيخ)+$`), '').trim();
+    return phrase.length >= 3 ? { phrase, head: true } : { head: true };
+  }
+  // «من بدايتها» of an ayah, not of a surah or a page («اقرأ سورة يس من بدايتها», «الصفحة من أولها»)
+  if (new RegExp(`(?:^| )(?:من )(?:بدايتها|اولها|بدايه الايه|اول الايه|راس الايه)(?= |$)`).test(t) && !/(^| )(ال)?(سوره|صفحه|حزب|ثمن|ربع|جزء)( |$)/.test(t)) return { head: true };
+  return null;
+}
+
 // a request verb alone, as a transcription can make one up from a word of recitation (e-kou-067-wrongw, W17's live run
 // c.1 at 26 s: «طباقا» written «اقرأ», 42 s of the recorded mushaf played over him); with the pronoun too
 const PLAY_VERB = /^(و|ف)?(اقرا|اقراها|اقراه|قرا|اتل|اتلو|رتل|شغل|شغلها|شغله|تشغيل|زيد|زد|زيدني|اكمل|كمل|كملها|واصل|تابع|هات|هاتها|اسمع|اسمعني|سمعني|اسمعها|سمعها|عاود|عاودها|كرر|كررها|تاني)$/;
@@ -217,11 +241,12 @@ export interface Played {
 
 /**
  * The ayat he asked for, whatever the model filled in: «N آيات» are N ayat of the riwaya's count from the first one
- * (the basmala is none), «التالية» goes on after the last played with the same count, a lesson's step is its size;
+ * (the basmala is none), «التالية» goes on after the last played with the same count (nothing played yet: `here`,
+ * the ayah after his place, when the model named one farther than a step from it), a lesson's step is its size;
  * «N مرات» is how many times. A phrase («من قوله…») or what he read last are left as they are. `fixed` says what
  * was changed, for the session's events.
  */
-export function askedRange(args: PlaceArgs, want: Asked, last: Played | null, ayahCount: (s: number) => number, surahNow?: number): { args: PlaceArgs; times: number; fixed: string[] } {
+export function askedRange(args: PlaceArgs, want: Asked, last: Played | null, ayahCount: (s: number) => number, surahNow?: number, here?: { s: number; a: number }): { args: PlaceArgs; times: number; fixed: string[] } {
   const out: PlaceArgs = { ...args };
   const fixed: string[] = [];
   const times = Math.min(10, Math.max(1, Math.round(Number(args.times) || want.times || 1)));
@@ -235,6 +260,13 @@ export function askedRange(args: PlaceArgs, want: Asked, last: Played | null, ay
     n = want.chunk ?? want.ayat ?? last.to - last.from + 1;
     from = last.to + 1;
     out.surah = last.s;
+  } else if (want.next && !last && here && (!Number(args.surah) || Number(args.surah) === here.s) && !(from && Math.abs(from - here.a) <= 1)) {
+    // nothing played yet: the ayah after his place (`here`), not a far one the model picked (12-10 16:18 at 225 s:
+    // «اقرأ الآية التالية.» played 40:46 while he was near 40:35; V1 #24). The model's pick next to it stays (whether
+    // «the next» is the one he is in or the one after it is his to say: s1241f, at the head of 26:70, got 71)
+    n = want.chunk ?? want.ayat ?? 1;
+    from = here.a;
+    out.surah = here.s;
   } else if (want.prev && last && last.from > 1 && (!Number(args.surah) || Number(args.surah) === last.s)) {
     n = want.chunk ?? want.ayat ?? last.to - last.from + 1;
     from = Math.max(1, last.from - n);

@@ -161,5 +161,29 @@ await (async () => {
   s.redoAudio = null;
   check('no recitation on the tape: nothing played', s.playMyVoice('test') === 0, '');
 })();
+// 4. Owner 12-07 01:08 08:24: «شغل ما قلت… أسمعني تلاوتي أو أي شيء من هذا القبيل، يعني ينبغي أن يفهمه، وليس كود هكذا».
+// Any wording of it plays his voice; a request for the recorded reciter, a verb alone, or «what did you say» does not.
+await (async () => {
+  const yes = ['شغل ما قلت', 'شغّل ما قلتُه', 'شغل لي ما قلت', 'شغّل لي ما قرأتُه', 'شغل الذي تلوته', 'سمّعني اللي قريت', 'أسمعني تلاوتي',
+    'أسمعني قراءتي من فضلك', 'شغّل لي صوتي', 'أسمعني كلامي', 'عاود لي ما قلت', 'شنو سمعت مني؟', 'ماذا سمعت؟', 'شغّل تسجيلي'];
+  const no = ['أسمعني', 'شغّل', 'اقرأ لي ما قرأت', 'قرا ليا اللي قريت', 'ماذا قلت', 'شغل سورة الملك', 'ما قلت لهم إلا ما أمرتني به'];
+  for (const [said, want] of [...yes.map((x) => [x, true] as const), ...no.map((x) => [x, false] as const)]) {
+    const { s, labels, voice, pause, reply } = session();
+    voice(0.3, 20); pause(5);
+    reply('أعِد.');
+    s.handle({ serverContent: { inputTranscription: { text: said + ' ' } } });
+    const played = labels.at(-1) === 'ما قلتَ';
+    check(`«${said}»: ${want ? 'his voice played' : 'not his voice'}`, played === want, labels);
+    s.stopMyVoice();
+  }
+  // his voice plays and the model, reading «شغّل ما قرأت» as a request for the reciter, calls play_recitation: not run
+  const { s, events, labels, voice, pause, reply, tool } = session();
+  voice(0.3, 20); pause(5);
+  reply('أعِد.');
+  s.handle({ serverContent: { inputTranscription: { text: 'شغل لي ما قرأته ' } } });
+  const r = await tool('play_recitation');
+  check('play_recitation while his own recording plays: not run, his voice goes on', labels.at(-1) === 'ما قلتَ' && s.myVoice && /صوته هو/.test(r?.result ?? '') && events.some((e) => /while his own recording plays/.test(e)), { r: String(r?.result).slice(0, 40) });
+  s.stopMyVoice();
+})();
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);
