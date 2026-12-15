@@ -362,9 +362,19 @@ const openTa = (w: string) => {
   const t = w.slice(0, -1) + 'ت'; // (with a conjunction or a preposition before it: «وبنعمت», «لسنت»)
   return [0, 1, 2].some((n) => OPEN_TA.has(t.slice(n)) && /^[وفبل]*$/.test(t.slice(0, n))) ? t : w;
 };
-const simWord = (w: string, x: { w: string; h?: string; v?: string }) => {
+// (a word of the range is met again and again by the same heard word while a stretch is placed (placeStretch's fits
+// from each start): its value is kept with the word object, whose w, h and v never change once setRange made it. P4)
+const simWordMemo = new WeakMap<object, Map<string, number>>();
+export const simWord = (w: string, x: { w: string; h?: string; v?: string }) => {
+  let memo = simWordMemo.get(x);
+  const known = memo?.get(w);
+  if (known !== undefined) return known;
   const f = seatFold(w), o = openTa(w);
-  return Math.max(sim(w, x.w), x.h ? sim(w, x.h) : 0, x.v ? sim(w, x.v) : 0, f !== w ? sim(f, seatFold(x.w)) : 0, o !== w && o === x.w ? 1 : 0);
+  const v = Math.max(sim(w, x.w), x.h ? sim(w, x.h) : 0, x.v ? sim(w, x.v) : 0, f !== w ? sim(f, seatFold(x.w)) : 0, o !== w && o === x.w ? 1 : 0);
+  if (!memo) simWordMemo.set(x, (memo = new Map()));
+  else if (memo.size >= 128) memo.clear();
+  memo.set(w, v);
+  return v;
 };
 
 const SEATS = new Set('اءأإآئؤ'); // the hamza, its seats, the alif the transcription writes or drops («السموات»)
