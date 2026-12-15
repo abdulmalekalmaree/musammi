@@ -8,7 +8,20 @@ import { RecitationSession, cleanSpoken } from '../client/src/live/session';
 import { PositionTracker, rangeFrom } from '../client/src/live/reference';
 import { normalizeTranscript as n } from '../client/src/utils/arabic';
 import { asked, askedRange } from '../client/src/live/requests';
-(globalThis as any).WebSocket = { OPEN: 1 };
+import { saysStop, StopListener } from '../client/src/live/stopword';
+// (a socket for the stop-word listener, §4; the session reads only WebSocket.OPEN)
+class FakeSocket {
+  static OPEN = 1;
+  static last: FakeSocket | null = null;
+  readyState = 1;
+  onopen: any; onmessage: any; onerror: any; onclose: any;
+  binaryType = '';
+  constructor(public url: string) { FakeSocket.last = this; }
+  send() {}
+  close() { this.readyState = 3; }
+  say(m: unknown) { this.onmessage({ data: JSON.stringify(m) }); }
+}
+(globalThis as any).WebSocket = FakeSocket;
 const R = 'client/public/riwayat/warsh/';
 const quran: any[] = JSON.parse(readFileSync(R + 'quran.json', 'utf8'));
 const surahs: any[] = JSON.parse(readFileSync(R + 'surahs.json', 'utf8'));
@@ -148,6 +161,27 @@ function run(s0: number, a0: number, read: number, turns: Turn[], { from = s0 + 
   check('6 a reply that quotes nothing: as before (not muted as a fath)', !r.muted.includes('unasked fath'), r);
   r = run(33, 48, 6, [{ heard: ['وتوكل على الله ويقولون كذا '], said: 'أعِد.' }]);
   check('6 a «أعِد» after a slip: still played (the quote rule is not on «أعِد»)', r.played.includes('word:aad'), r);
+}
+
+// ── 4. «اسكت» during a playback stopped it in 1 of 2 live runs (L1 12-15). Probe (SMALL16, hifz-vm key1, the app's
+// StopListener and mintListenToken on L1's fj-iskut2 / fj-iskut audio): the first window's final was «اسکت» with the
+// Persian kaf U+06A9 in 10 of 10 runs; saysStop reads Arabic letters ء–ي only, so it never matched. The stop came only
+// when the next window's overlap held the word again, written «اسكت.» or «حسبك» (7 of 7 on fj-iskut2, ~2.6 s later; 1 of 3
+// on fj-iskut). The Persian and Urdu letter forms are folded first, as cleanSpoken does for «سکوت».
+{
+  for (const t of ['اسکت', 'اسکت.', 'یا شیخ اسکت', 'حسبک']) check(`4 the word in Persian letter forms: ${t}`, saysStop(t));
+  for (const t of ['اسکن', 'سکت', 'فاسکت']) check(`4 not the word: ${t}`, !saysStop(t));
+  let heard = 0;
+  const l = new StopListener(async () => ({ token: 't', model: 'm' }), () => heard++, () => {});
+  await new Promise((r) => setTimeout(r, 0));
+  for (let i = 0; i < 80; i++) l.feed('r', 0.05);
+  const ws = FakeSocket.last!;
+  ws.onopen();
+  ws.say({ setupComplete: {} });
+  l.feed('w', 0.05 * 1.8);
+  ws.say({ serverContent: { inputTranscription: { text: 'اسکت' } } });
+  check('4 the probe\'s first final «اسکت», louder than the recording: the playback stops', heard === 1, heard);
+  l.close();
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
