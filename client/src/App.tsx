@@ -859,7 +859,7 @@ export const App: React.FC = () => {
       };
       const ear = store.get(EAR_KEY) === 'off' ? undefined : new LiveEar(getEarToken, onEvent);
       s = new RecitationSession(
-        { getToken, getListenToken, mushaf, switchRiwaya, fromHafs, pastSessions: () => pastSessionsText(loadHistory().filter((p) => p.at !== startedAt.current), historyOpts(mushaf)), today: () => todayText(loadHistory().filter((p) => p.at !== startedAt.current), historyOpts(mushaf), Date.now()), tafsir, library, nextExamQuestion, resume, saved: lastPlace(Infinity), record, mode: modeRef.current, options: loadOptions(), setOption, ear },
+        { getToken, getListenToken, mushaf, switchRiwaya, fromHafs, pastSessions: () => pastSessionsText(loadHistory().filter((p) => p.at !== startedAt.current), historyOpts(mushaf), lastPlace(Infinity)), today: () => todayText(loadHistory().filter((p) => p.at !== startedAt.current), historyOpts(mushaf), Date.now()), tafsir, library, nextExamQuestion, resume, saved: lastPlace(Infinity), record, mode: modeRef.current, options: loadOptions(), setOption, ear },
         {
           onState: (st, detail) => {
             if (session.current !== s) return; // replaced by a newer start(), or already stopped
@@ -983,8 +983,10 @@ export const App: React.FC = () => {
       const run = running(); // taken now: a new start() replaces these
       setLines((prev) => (save(run, prev, true), prev));
     }
-    const place = session.current?.place();
-    if (session.current) store.set(PLACE_KEY, place ? JSON.stringify({ ...place, at: Date.now() }) : null); // an exam, or no place: nothing to go on from
+    // where he READ last (stopPlace): a session that only opened a page (a misheard phrase, a request) keeps the place
+    // kept before it; an exam leaves nothing to go on from (S3 point 4: 12-10 23:02, 12-13 13:44)
+    const place = session.current?.stopPlace();
+    if (session.current && place !== undefined) store.set(PLACE_KEY, place ? JSON.stringify({ ...place, at: Date.now() }) : null);
     session.current?.stop();
     session.current = null;
     startedAt.current = 0;

@@ -52,7 +52,7 @@ check('12-07 01:08: end of 90:15, the head of 90:16 after it', /يَتِيماٗ
 const st3 = stopText({ id: bal, w: 0 }, o);
 check('…mid-ayah: the words up to there and the rest of the ayah after', /«يَتِيماٗ»/.test(st3) && /في وسطها/.test(st3) && /بعده في الآية نفسها: «ذَا مَقْرَبَةٍ»/.test(st3), st3);
 const past = pastSessionsText([long], o);
-check('past_sessions: the last place and what was read come first', /^## .*\n- آخر موضع: وقف عند قوله تعالى/.test(past) && /- ما قرأ: سورة الأحزَاب/.test(past), past.slice(0, 200));
+check('past_sessions: the last place and what was read come first', /^## .*\n- آخر ما قرأ فيها: وقف عند قوله تعالى/.test(past) && /- ما قرأ: سورة الأحزَاب/.test(past), past.slice(0, 200));
 const stray: PastLine[] = [{ who: 'you', text: '…', words: [{ t: 'الله', ok: true, at: idOf(2, 255) * 1000 + 1 }] }];
 check('a lone stray word is no reading', readRuns(stray).length === 0 && !lastStop(stray), readRuns(stray));
 
