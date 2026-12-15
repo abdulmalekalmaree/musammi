@@ -65,19 +65,21 @@ f = askedRange({ surah: 20, from_ayah: 73 }, asked('وليس التي بعدها
 check('«وليس التي بعدها» does not play the next one', f.args.from_ayah === 73 && !f.fixed.length, f);
 // V1 #24 (12-10 16:18 at 225 s): «اقرأ الآية التالية.» with nothing played, he near 40:35: the model passed 40:46
 const c85 = () => 85;
-f = askedRange({ surah: 40, from_ayah: 46, to_ayah: 46 }, asked('اقرأ الآية التالية.'), null, c85, 40, { s: 40, a: 35 });
-check('«التالية», nothing played: the ayah after the one he read last (40:36), not the model\'s 46', f.args.surah === 40 && f.args.from_ayah === 36 && f.args.to_ayah === 36, f);
-f = askedRange({ surah: 40 }, asked('اقرأ الآيتين التاليتين'), null, c85, 40, { s: 40, a: 35 });
+f = askedRange({ surah: 40, from_ayah: 46, to_ayah: 46 }, asked('اقرأ الآية التالية.'), null, c85, 40, { s: 40, a: 36 });
+check('«التالية», nothing played: the ayah after his place (40:36), not the model\'s 46', f.args.surah === 40 && f.args.from_ayah === 36 && f.args.to_ayah === 36, f);
+f = askedRange({ surah: 26, from_ayah: 71, to_ayah: 71 }, asked('الآية التالية'), null, c85, 26, { s: 26, a: 70 });
+check('the model\'s pick a step from it stays (replay s1241f: 71 at the head of 26:70)', f.args.from_ayah === 71 && !f.fixed.length, f);
+f = askedRange({ surah: 40 }, asked('اقرأ الآيتين التاليتين'), null, c85, 40, { s: 40, a: 36 });
 check('«الآيتين التاليتين»: 36–37 (it played 1–2 before)', f.args.from_ayah === 36 && f.args.to_ayah === 37, f);
-f = askedRange({ surah: 40, from_ayah: 46 }, asked('اقرأ ثلاث آيات التالية'), null, c85, 40, { s: 40, a: 35 });
+f = askedRange({ surah: 40, from_ayah: 46 }, asked('اقرأ ثلاث آيات التالية'), null, c85, 40, { s: 40, a: 36 });
 check('«ثلاث آيات التالية»: 36–38', f.args.from_ayah === 36 && f.args.to_ayah === 38, f);
-f = askedRange({ surah: 40, from_ayah: 46 }, asked('اقرأ الآية التالية'), { s: 40, from: 45, to: 45 }, c85, 40, { s: 40, a: 35 });
+f = askedRange({ surah: 40, from_ayah: 46 }, asked('اقرأ الآية التالية'), { s: 40, from: 45, to: 45 }, c85, 40, { s: 40, a: 36 });
 check('after a playback «التالية» still goes on from it (46)', f.args.from_ayah === 46 && f.args.to_ayah === 46, f);
-f = askedRange({ surah: 18, from_ayah: 10 }, asked('اقرأ الآية التالية من سورة الكهف'), null, c85, 40, { s: 40, a: 35 });
+f = askedRange({ surah: 18, from_ayah: 10 }, asked('اقرأ الآية التالية من سورة الكهف'), null, c85, 40, { s: 40, a: 36 });
 check('another surah named: the model\'s place', f.args.surah === 18 && f.args.from_ayah === 10, f);
 f = askedRange({ surah: 40, from_ayah: 46 }, asked('اقرأ الآية التالية'), null, c85, 40);
 check('nothing read, nothing played: the model\'s place', f.args.from_ayah === 46, f);
-f = askedRange({ surah: 40 }, asked('التالية'), null, c85, 40, { s: 40, a: 85 });
+f = askedRange({ surah: 40 }, asked('التالية'), null, c85, 40, { s: 40, a: 86 });
 check('he read the last ayah: nothing after it, left as it was', f.args.from_ayah === undefined, f);
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);

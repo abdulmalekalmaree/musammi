@@ -176,7 +176,7 @@ await played();
 // ── #24 ──
 reset();
 S.current = { s: 40, a: 35 };
-S.lastRead = { s: 40, from: 30, to: 35 };
+S.lastRead = { s: 40, from: 30, to: 35 }; // (no place in the tracker here: the one after the last he read in)
 r = await call('play_recitation', { surah: 40, from_ayah: 46, to_ayah: 46 }, 'اقرأ الآية التالية.');
 check('12-10 16:18 225 s: «اقرأ الآية التالية.», nothing played, he read up to 40:35: 40:36, not the model\'s 46', /سورة غَافِر 36$/.test(last()), last());
 await played();

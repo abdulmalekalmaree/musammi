@@ -5164,7 +5164,10 @@ export class RecitationSession {
           // «حفظني ربع الحزب», «اقرأ الحزب 5», «الثمن التالي»: the mushaf's own division (user 2026-11-09), from his place
           const part = !run && !onPage.length && want.part && !String(args.from_words ?? '').trim() ? this.partAsked(want, args, ayahCount) : null;
           const partNote = part ? this.partNote(part, want) : '';
-          const here = this.lastRead ? { s: this.lastRead.s, a: this.lastRead.to } : undefined;
+          // the ayah after his place: the one he is in the middle of goes on to the next, at an ayah's head it is that one
+          // (the tracker); with no place followed, the one after the last he read in
+          const cur = this.tracker.current();
+          const here = cur ? { s: cur.s, a: cur.a + (this.tracker.midAyah() ? 1 : 0) } : this.lastRead ? { s: this.lastRead.s, a: this.lastRead.to + 1 } : undefined;
           const fit = askedRange(args, part ? { times: want.times } : want, this.lastPlayed, ayahCount, this.current?.s, here);
           if (fit.fixed.length) this.ev.onEvent(`asked «${said.trim().slice(0, 50)}»: ${fit.fixed.join(', ')}`);
           // an ayah number past the surah's end in this riwaya's count is Hafs's (Kufi) count, the model's memory: 12-14
