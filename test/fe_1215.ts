@@ -111,5 +111,19 @@ function session(at: [number, number, number?], withEar = false) {
   check('#10 control: an Arabic reading the ear finds wrong («يعلمون» for «ينصرون»): played', b.redo, { b, ev: y.events.filter((e) => e.startsWith('second ear')) });
 }
 
+// ── #11 the app's «أعِد» coming back as his line ────────────────────────────────────────────────────────────────────
+{
+  const x = session([89, 18, 0]);
+  await x.read(3, null, 'كلا بل لا تكرمون اليتيم ولا تحاضون');
+  const a = await x.reply('أعِد');
+  check('#11 setup: a played «أعِد»', a.redo, a);
+  await x.read(0.6, null, 'أعد.');
+  await x.read(2, null, 'ولا تحضون على طعام المسكين');
+  check('#11 «أعد.» heard a moment after the app\'s own: not written as his line', !x.lines.some((l) => /^أعد/.test(l.text)), x.lines);
+  now += 10_000;
+  await x.read(0.8, null, 'أعد');
+  check('#11 control: his own «أعد» 10 s later is written', x.lines.some((l) => /^أعد/.test(l.text)), x.lines.slice(-2));
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

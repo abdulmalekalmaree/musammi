@@ -398,6 +398,7 @@ const WHY_REDO = /(^| )((لماذا|ليش|علاش|لم|لمذا) ?(قلت |ق�
 // «ماذا قرأت؟» asked next was answered with the ayat read so far
 const WHY_BARE = /^(لا )*((و)?(لماذا|ليش|علاش|لمذا|لاش)( (قلت|قلتي|قلتها|قلت لي))?( [ء-ي]+)?|(ماذا|ما الذي|اش|شنو) (قرات|قراته|قلت|قلته)( انا)?)$/;
 const WHY_AFTER_MS = 45_000;
+const REDO_ECHO_MS = 6000; // his «أعد» this soon after the app's: its echo (redoEcho)
 // A skip the tracker reports is trusted only when he could not have read what was left out: a stretch the transcription
 // garbled looks like a skip (2026-11-05 17:51: 25:18 read whole, written as «تحتهم واباؤهم», then four «أعد» for a
 // skipped ayah that was not skipped). Time enough for the words, or heard words that matched nothing, make it a doubt.
@@ -2482,6 +2483,12 @@ export class RecitationSession {
   }
 
   /** Why this reply is not played (empty: it is). Checked on its first words, before any audio plays. */
+  /** His stretch is only «أعد», a moment after the app played its own: the correction word coming back through the
+   *  mic, not written as his line (12-07 00:36, 20 s: «أعد.» shown as his; rightly not played again, repeatHeard; S1 #11). */
+  private redoEcho(): boolean {
+    return Date.now() - this.redoPlayedAt < REDO_ECHO_MS && /^(اعد|اعد اعد)$/.test(plain(this.you).trim());
+  }
+
   private whyMute(norm: string, first: string, redo: Word | ''): string {
     this.tracker.strict = this.praying; // (what the guards below read off the trail: no tolerance in salat)
     // the model's own annotations, spoken: «🧠[ar]<already ar>وجعلنا الليل لباسا✨», «🧠[ِا۬لَارْضَ]...» (11-09 campaign: 17
@@ -3301,7 +3308,7 @@ export class RecitationSession {
       this.recitedLast = heard >= 2 && matched >= heard * 0.6;
       this.talkedLast = heard >= 1 && this.talkIn(this.you) && matched < heard * 0.5;
       const words = this.youLine(heard);
-      this.ev.onYou(this.you.trim(), true, this.youInMushaf(), words); // trimmed: App's already-shown check missed the untrimmed text, lines twice
+      if (!this.redoEcho()) this.ev.onYou(this.you.trim(), true, this.youInMushaf(), words); // trimmed: App's already-shown check missed the untrimmed text, lines twice
       if (words) this.ev.onVerdict?.(words.some((w) => !w.ok || w.d) || matched < heard * 0.8 ? 'doubt' : 'right');
       else if (heard) this.ev.onVerdict?.('talk');
       this.lastAsked = this.you;
@@ -3684,7 +3691,7 @@ export class RecitationSession {
           this.setPraying(false, '(ملاحظة آلية من التطبيق: سلّم المصلي وانتهت صلاته. اسكت ولا تقل شيئاً، واسمعه إن كلّمك.)');
         const followed = this.youWords();
         const words = followed.length ? [...this.openingWords(), ...followed] : followed;
-        this.ev.onYou(this.you.trim(), false, undefined, words);
+        if (!this.redoEcho()) this.ev.onYou(this.you.trim(), false, undefined, words);
         if (words.length) this.ev.onVerdict?.(words.some((w) => !w.ok || w.d) ? 'doubt' : 'right');
       } else if (/\p{L}{2,}/u.test(t)) {
         // (kept for an open_mushaf that answers it: otherTongue; the last of a long talk is enough)
