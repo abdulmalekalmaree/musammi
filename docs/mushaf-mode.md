@@ -35,7 +35,7 @@
 - **الفهرس**: السور بصفحاتها، والأجزاء والأحزاب، وعلاماتك، وخانة «اذهب إلى» لرقم صفحة أو لسورة وآية («الكهف 10»، «18:10»). والرابط `?p=50` يفتح الصفحة 50.
 - **اضغط علامة آخر الآية** فتُفتح قائمتها بجانبها: «استمع» (بعدد مرات «التكرار») و«من هنا» إلى آخر السورة، بصوت القارئ المسجّل، ولو قبل بدء الجلسة وبلا مفتاح؛ و«أقرأ من هنا»؛ و«المتشابهات» (الآيات التي تشبهها في ألفاظها، تنتقل إليها)؛ و«الترجمة» و«ترجمة مسموعة» (بلغة الترجمة التي اخترتَها، وإلا بلغة هاتفك، ولو قبل الجلسة: توقفها الدائرة؛ وتختفيان في الصلاة)؛ و«علامة»؛ و«نسخ» و«مشاركة»؛ وموضع الآية: صفحتها وجزؤها وحزبها وربعه وثمنه.
 - **«ماذا أقول؟»** أسفل الصفحة (وفي شاشة الكلام تحت الدائرة، مع «دليل البدء»): ما تطلبه من شيخك مجموعاتٍ بأمثلتها. في أثناء الجلسة يُرسَل المثال الذي تضغطه إلى شيخك مكتوباً.
-- **الإعدادات** في «المزيد»: لون الصفحة (ليلي، ورقي، أسود)، و«تكبير الصفحة» (تكبر وتُمرَّر بالإصبع وأسطرها الخمسة عشر كما هي)، وإخفاء الكتابة، والقارئ، ومرات «استمع»، وعدد الآيات في كل تشغيل، ومستوى صوت الشيخ، والسمع الثاني قبل «أعِد».
+- **الإعدادات** في «المزيد»: لون الصفحة (ليلي، ورقي، أسود)، و«تكبير الصفحة» (تكبر وتُمرَّر بالإصبع وأسطرها الخمسة عشر كما هي، وتتحرك وحدها إلى الكلمة التي تُكتب)، وإخفاء الكتابة، والقارئ، ومرات «استمع»، وعدد الآيات في كل تشغيل، ومستوى صوت الشيخ، والسمع الثاني قبل «أعِد».
 - **الكلمة التي لم يتابعها التطبيق** تُكتب في موضعها من الصفحة المخفية باهتةً، كما في شاشة الكلام، حتى تعيدها.
 
 </div>
@@ -224,7 +224,9 @@ goes; none has logic of its own for what the session already does.
   (`quiet.ts`, measured only).
 - **The larger page**: the font goes past what fits (`prefs.ts zoomedFont`) and the page scrolls inside its frame, its
   15 lines unbroken. A page held by its height (a wide window, a phone turned sideways) grows to the width and scrolls
-  down only; one held by its width (a phone upright) grows by a third and is also moved sideways.
+  down only; one held by its width (a phone upright) grows by a third and is also moved sideways. It follows the writing by
+  itself (owner 2026-12-07): the word being written (or played, or sent back to by «أعِد») out of sight or on the
+  frame's last line moves the frame (not the pager) to it (`MushafView.tsx`, `follow`).
 - **The page's tones**: night (the app's own), paper and black, as custom properties on the root while the page is
   the screen ([`controls.css`](../client/src/mushaf/controls.css)).
 - The sheets ([`Sheet.tsx`](../client/src/mushaf/Sheet.tsx)) are native modal dialogs: the browser keeps the focus
