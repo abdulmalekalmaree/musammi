@@ -2554,6 +2554,9 @@ export class RecitationSession {
     // بتلاوة فنفّذ بلا تحية ولا تفضّل ولا دعوة للبدء»; 12-05 03:54: «بسم الله، أسمعك» at 10 s over 4:166, after open_mushaf)
     // (…the place just opened on his own words, read there: the invitation can come a generation after them)
     if (!redo && isInvite(norm) && (this.overRecitation() || Date.now() - this.firstReadAt < ASKED_MS)) return 'unasked invite';
+    // (…or what he said is the head of the ayah just opened, though the model called it announced: 12-07 01:08:45 «قل أعوذ
+    // برب الفلق.» → open_mushaf 113:1 announced=true → «بسم الله، أسمعك.» played over him)
+    if (!redo && isInvite(norm) && this.saidOpenedHead()) return 'unasked invite';
     // a greeting answered to words that hold none, while he recites («سلام إليك» for «أنزل إليك»: «وعليكم السلام ورحمة الله»)
     // (a bare «سلام» said alone is one)
     if (!redo && GREETS_BACK.test(norm) && (this.reciting || this.overRecitation()) && !GREETED.test(normalizeTranscript(`${this.lastAsked} ${this.you} ${this.heardText}`)) && !/^(ال)?سلام$/.test(normalizeTranscript(this.heardText)))
@@ -2678,6 +2681,17 @@ export class RecitationSession {
     if (!ws.length || !ws.every((w) => OPENING_HEARD.has(w))) return false;
     if (!ws.some((w) => w === 'اعوذ' || w === 'بسم' || w === 'باسم')) return false;
     return !(ws.includes('بسم') && this.tracker.nextWords(2) === 'بسم الله');
+  }
+
+  /** What he said since the last generation begins with the first three words of the ayah the teacher has just opened. */
+  private saidOpenedHead(): boolean {
+    const at = this.current;
+    if (!at || !this.heardText) return false;
+    const x = this.deps.mushaf.quran.find((y) => y.s === at.s && y.a === at.a);
+    let said = notAyahWords(normalizeTranscript(this.heardText).split(' ').filter(Boolean));
+    if (said.slice(0, 4).join(' ') === 'بسم الله الرحمن الرحيم') said = said.slice(4);
+    const head = normalizeTranscript(x?.c ?? '').split(' ').filter(Boolean).slice(0, 3);
+    return head.length === 3 && said.length >= 3 && head.every((w, i) => said[i] === w);
   }
 
   private overRecitation(): boolean {
