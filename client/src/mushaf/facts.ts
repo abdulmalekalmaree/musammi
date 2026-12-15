@@ -11,7 +11,8 @@ export interface AyahFacts {
   surah: string;
   s: number;
   a: number;
-  page: number;
+  /** none outside Warsh: the page is the Madina Warsh mushaf's (the talk screen's menu in another riwaya) */
+  page?: number;
   juz: number;
   /** none when the riwaya's athman are not built */
   hizb?: number;
@@ -34,22 +35,23 @@ export function thumnOf(athman: Athman, s: number, a: number): number {
   return at;
 }
 
-export function ayahFacts(x: CompactAyah, surahs: SurahMeta[], athman: Athman, page?: number): AyahFacts {
+/** page: the page shown (else the data's); null: no page (another riwaya than Warsh). */
+export function ayahFacts(x: CompactAyah, surahs: SurahMeta[], athman: Athman, page?: number | null): AyahFacts {
   const i = thumnOf(athman, x.s, x.a);
   const e = i % 8;
   return {
     surah: surahs.find((y) => y.no === x.s)?.name_ar ?? String(x.s),
     s: x.s,
     a: x.a,
-    page: page ?? x.p,
+    ...(page !== null && { page: page ?? x.p }),
     juz: x.j,
     ...(i >= 0 && { hizb: (i >> 3) + 1, rub: (e >> 1) + 1, thumn: e + 1 }),
   };
 }
 
-/** «الصفحة 300 · الجزء 15 · الحزب 30 · الربع 2 · الثمن 4» */
+/** «الصفحة 300 · الجزء 15 · الحزب 30 · الربع 2 · الثمن 4» (outside Warsh «الجزء 15» alone) */
 export function factsLine(f: AyahFacts): string {
-  return [`الصفحة ${f.page}`, `الجزء ${f.juz}`, ...(f.hizb ? [`الحزب ${f.hizb}`, `الربع ${f.rub}`, `الثمن ${f.thumn}`] : [])].join(' · ');
+  return [...(f.page ? [`الصفحة ${f.page}`] : []), `الجزء ${f.juz}`, ...(f.hizb ? [`الحزب ${f.hizb}`, `الربع ${f.rub}`, `الثمن ${f.thumn}`] : [])].join(' · ');
 }
 
 export const ayahTitle = (f: AyahFacts) => `سورة ${f.surah} · الآية ${f.a}`;
@@ -64,10 +66,11 @@ export function pageLine(first: CompactAyah | undefined, surahs: SurahMeta[], at
 /** The ayah's words without the number that ends them in the KFGQPC text. */
 export const ayahText = (x: CompactAyah) => x.t.replace(/ /g, ' ').replace(/\s*[٠-٩0-9]+\s*$/, '').trim();
 
-/** For «نسخ» and «مشاركة»: the text, then where it is from and in which riwaya (its letters are Warsh's). */
-export function ayahCopy(x: CompactAyah, surahs: SurahMeta[]): string {
+/** For «نسخ» and «مشاركة»: the text, then where it is from and in which riwaya (the page's letters are Warsh's; the talk
+ *  screen's menu names its own riwaya). */
+export function ayahCopy(x: CompactAyah, surahs: SurahMeta[], riwaya = 'ورش عن نافع'): string {
   const name = surahs.find((y) => y.no === x.s)?.name_ar ?? String(x.s);
-  return `﴿${ayahText(x)}﴾ [سورة ${name}: ${x.a}] (رواية ورش عن نافع)`;
+  return `﴿${ayahText(x)}﴾ [سورة ${name}: ${x.a}] (رواية ${riwaya})`;
 }
 
 // ── going to a place (the index sheet) ──

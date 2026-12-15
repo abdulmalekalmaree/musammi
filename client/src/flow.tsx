@@ -3,6 +3,16 @@ import type { YouWord } from './live/session';
 import { flowItems, type FlowItem } from './flowItems';
 
 export function wordSpan(w: YouWord, key: string) {
+  // the ayah's number: a tap opens the ayah's menu, as the end sign does on the page (owner's lean 2026-12-16,
+  // d-ayah-menu); one delegated listener on the writing (App.tsx `.captions`), none per word
+  if (w.at !== undefined && w.at % 1000 === 999)
+    return (
+      <span key={key} className="bright">
+        <button type="button" className="ayah-num" data-ayah={Math.floor(w.at / 1000)} aria-label={`الآية ${w.t}: قائمتها`}>
+          {w.t}
+        </button>{' '}
+      </span>
+    );
   if (!w.d?.length) return <span key={key} className={w.ok ? 'bright' : 'dim'}>{w.t} </span>;
   const parts: React.ReactNode[] = [];
   let k = 0;
