@@ -81,5 +81,10 @@ check('a «أعِد» on it is not this guard’s', !r.muted.includes(OWN), r);
 r = run([{ heard: ['متى وفصل الخطاب؟ '], said: TAFSIR }]);
 check('the same words with nothing followed before (his place unknown, not followed): answered', !r.muted.includes(OWN), r);
 
+// RV 12-15 #4: a question that quotes the ayah with أين/وين/فين/كم is answered
+for (const q of ['أين فصل الخطاب؟ ', 'وين فصل الخطاب؟ ', 'فين فصل الخطاب؟ ', 'كم فصل الخطاب؟ ']) {
+  r = run([...before, { heard: [q], said: TAFSIR }]);
+  check(`RV#4 «${q.trim()}»: his question is answered`, r.teacher.length === 1 && !r.muted.includes(OWN), r);
+}
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

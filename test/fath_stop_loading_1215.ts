@@ -90,5 +90,43 @@ function loadingPlayer() {
   check('session: his tap stopped it («fath clip stopped by a tap»), the turn reopened, fathClip cleared', events.includes('fath clip stopped by a tap') && reopened === 1 && s.fathClip === false, { events, reopened, fathClip: s.fathClip });
   check('session: no clip sounded after his tap', sources.slice(n).every((x) => !x.started));
 }
+// ── RV 12-15 #2: a stop while the piece is still downloading on a slow network (the piece never lands here) ──
+{
+  const { player } = loadingPlayer();
+  const p = player.play(span, 1);
+  await tick();
+  player.stop();
+  check('RV#2: stopped while downloading, play() resolves at once (no wait for the download)', await settled(p));
+  check('RV#2: …and says it did not play', (await p) === false);
+  const { player: p2, land: land2 } = loadingPlayer();
+  const q = p2.play(span, 1);
+  await tick();
+  land2();
+  await tick();
+  sources.at(-1).onended();
+  check('RV#2: a clip that sounded says so', (await q) === true);
+}
+{
+  const g = globalThis as any;
+  const events: string[] = [];
+  const ev: any = new Proxy({}, { get: (_t, k) => (k === 'onEvent' ? (e: string) => events.push(e) : () => {}) });
+  const s: any = new RecitationSession({ mushaf: { key: 'warsh', quran: [], surahs: [], diffs: {}, toHafs: {} } } as any, ev);
+  const { player } = loadingPlayer(); // the download never ends while he waits
+  s.fath = player;
+  s.outCtx = ctx;
+  s.ws = { readyState: 1, bufferedAmount: 0, send() {}, close() {} };
+  s.ready = true;
+  s.closing = true;
+  s.fathSpan = async () => ({ ...span, s: 93, to: { ayah: 5, word: 2 } });
+  s.reopen = () => {};
+  const before = s.heardLast;
+  const done = s.playFath('طلب القارئ الفتح', 'كلمات');
+  await tick();
+  s.stopMushaf(true); // his tap, then he recites at once
+  check('RV#2 session: playFath ends at once though the download goes on', await settled(done));
+  check('RV#2 session: fathClip cleared at once (his mic frames are no longer dropped)', s.fathClip === false);
+  check('RV#2 session: no «heard last» fath and no fath end for a clip he never heard', s.heardLast === before && !s.fathEnd, { heardLast: s.heardLast?.kind, fathEnd: s.fathEnd });
+  void g;
+}
 console.log(fails ? `${fails} FAILED` : 'all OK');
 process.exit(fails ? 1 : 0);

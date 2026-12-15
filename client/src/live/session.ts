@@ -190,7 +190,8 @@ const TALK = /(^| )(هل|ماذا|لماذا|كيف|صحيح|طيب|يا شيخ|
 // He asks for the next words, as the second ear wrote it when the first transcript garbled the request («مثلنا ماذا
 // بعدها؟» written «مثلنا ما ذهبتا», 11-23 07:41 at 193 s: «أعِد» on it, J1's J15)
 // A question about words he quotes («ما فصل الخطاب؟», «ما معنى…», «فسّر…»): answered even when the words are followed
-const QUESTION_OF = /(^| )(ما|معني|معنا|تفسير|فسر|اشرح|يعني)( |$)/;
+// («أين فصل الخطاب؟», «وين…», «فين…», «كم…»: RV 12-15 #4)
+const QUESTION_OF = /(^| )(ما|معني|معنا|تفسير|فسر|اشرح|يعني|اين|وين|فين|كم)( |$)/;
 const ASKS_NEXT = /(^| )(ما بعدها|ماذا بعد(ها|ه)?)( |$)/;
 // A surah's opening letters as a transcript writes them, joined or by their names (surahEnded)
 const OPENING_SAID = /^(الم|المص|الر|المر|كهيعص|طه|طسم|طس|يس|حم|عسق|حمعسق|طا|طاء|ها|هاء|يا|ياء|حا|حاء|را|راء|سين|ميم|لام|الف|عين|صاد|قاف|نون|كاف)$/;
@@ -1063,8 +1064,14 @@ export class RecitationSession {
   private muteSince = 0;
   private muteHeard = 0;
   private muteFresh = 0;
+  // …the tracker where that run began and its trail at the cut before this one (the words whose answer was due by now),
+  // and the connection's own time before muteCheck backdated it (given back if he is answered before the handover)
+  private muteMark: { m: ReturnType<PositionTracker['mark']>; of: unknown } | null = null;
+  private mutePrevTrail = 0;
+  private muteAge: { was: number; set: number } | null = null;
   private everUp = false;
   private genAt = 0; // when the generation now streaming began
+  private nowhereDue: { o: ReturnType<RecitationSession['earOpinion']>; waitEar: boolean; gen: number } | null = null; // (redoEar → voice: noteNowhere)
   private dataAsk: { tool: DataTool; at: number; called: boolean; s?: number; a?: number } | null = null;
   private toolFailed: { name: string; error: string; at: number } | null = null;
   private lastCall = { key: '', at: 0 };
@@ -1883,8 +1890,10 @@ export class RecitationSession {
                 if (!first) this.refMissing = true; // a new context has no mushaf text until a note or open_mushaf gives it
                 this.promptStale = '';
                 this.freshWhy = '';
+                this.muteAge = null;
                 this.muteCuts = 0; // (the mute teacher's count starts again with the new context)
                 this.muteSince = 0;
+                this.muteMark = null;
                 this.lastCall = { key: '', at: 0 };
               }
               this.ev.onState('listening');
@@ -1941,24 +1950,63 @@ export class RecitationSession {
 
   /** At a cut: the teacher that hears him and never answers (MUTE_CUTS). A stretch counts when words came back since the
    *  cut before (the words of a stretch come just after its cut: one stretch late, which changes nothing to a count of
-   *  twelve). Not in salat (the prayer's own rules for silence). When it is due, the next reopen hands over (handoverDue
-   *  at once) into a new context: the place and its text go with it, as after a mode switch. */
+   *  twenty). Not in salat (the prayer's own rules for silence). And only once a stretch the tracker took for a likely
+   *  slip (muteSlip) went without an answer: on right recitation the model often answers nothing for minutes, rightly
+   *  (RV 12-15 #1). When it is due, the next reopen hands over (handoverDue at once) into a new context: the place and
+   *  its text go with it, as after a mode switch. */
   private muteCheck(now: number) {
     const words = this.heard > this.muteHeard;
     this.muteHeard = this.heard;
     if (!words || this.praying) return;
-    if (!this.muteSince) this.muteSince = now;
+    const t = this.tracker;
+    if (!this.muteSince || !this.muteMark || this.muteMark.of !== t.ayat) {
+      if (!this.muteSince) this.muteSince = now;
+      this.muteMark = { m: t.mark(), of: t.ayat };
+      this.mutePrevTrail = this.muteMark.m.trail;
+    }
+    const prev = this.mutePrevTrail;
+    this.mutePrevTrail = t.mark().trail;
     if (++this.muteCuts < MUTE_CUTS || now - this.muteSince < MUTE_MS || this.freshWhy || this.promptStale) return;
+    // (computed only past the count and the time: nothing on an ordinary cut)
+    if (this.gen || !this.muteSlip(prev)) return;
     if (this.muteFresh >= MUTE_TRIES) {
       if (this.muteFresh++ === MUTE_TRIES) this.ev.onEvent(`no generation in ${MUTE_TRIES} new contexts: not the context, no more of them`);
       return;
     }
     this.muteFresh++;
-    this.freshWhy = `no generation for ${this.muteCuts} stretches of his words in ${Math.round((now - this.muteSince) / 1000)}s`;
+    this.freshWhy = `no generation for ${this.muteCuts} stretches of his words in ${Math.round((now - this.muteSince) / 1000)}s, a likely slip unanswered`;
     this.ev.onEvent(this.freshWhy + ': a new context at the next quiet moment');
     this.muteCuts = 0;
     this.muteSince = now;
-    if (this.connectedAt) this.connectedAt = Math.min(this.connectedAt, now - HANDOVER_ANY_MS); // handoverDue at the next reopen
+    this.muteMark = { m: t.mark(), of: t.ayat };
+    this.mutePrevTrail = this.muteMark.m.trail;
+    if (this.connectedAt) {
+      const set = Math.min(this.connectedAt, now - HANDOVER_ANY_MS); // handoverDue at the next reopen
+      this.muteAge = { was: this.connectedAt, set };
+      this.connectedAt = set;
+    }
+  }
+
+  /** Since the mute run began, up to the words of the stretch cut before this one (its answer was due by now and none
+   *  came): a likely slip the tracker saw and he did not put right himself: two or more words of the mushaf side by side
+   *  passed over or said wrong, or two words each said in place of the mushaf's, not read again since; or a farsh word
+   *  in its Hafs form. A word passed over now and then is the transcription's usual kind (a word dropped at a cut) and
+   *  is not enough. On his saved sessions (FK 12-15, a line-level replay) this arms 12-08 10:23 ~3 min into its silence
+   *  (1870 s), and no longer arms 12-12 13:44 (4 min of Ghafir read right). */
+  private muteSlip(upTo: number): boolean {
+    const mk = this.muteMark;
+    if (!mk || mk.of !== this.tracker.ayat) return false;
+    const r = this.tracker.since(mk.m, upTo);
+    return r.run >= 2 || r.wrong >= 2 || this.tracker.hafs > (mk.m.hafs ?? 0);
+  }
+
+  /** The handover muteCheck asked for is not wanted after all: he was answered before it came (RV 12-15 #1a). */
+  private muteAnswered() {
+    if (!this.freshWhy || !this.muteAge) return;
+    this.freshWhy = '';
+    if (this.connectedAt === this.muteAge.set) this.connectedAt = this.muteAge.was; // (a reconnect meanwhile set its own)
+    this.muteAge = null;
+    this.ev.onEvent('answered: no new context after all');
   }
 
   /** Time to hand over (see the header): the connection is old enough, the model has answered (or it is late
@@ -2671,7 +2719,6 @@ export class RecitationSession {
     return words.some((w) => w.length > norm.length && w.startsWith(norm));
   }
 
-  /** Why this reply is not played (empty: it is). Checked on its first words, before any audio plays. */
   /** His stretch is only «أعد», a moment after the app played its own: the correction word coming back through the
    *  mic, not written as his line (12-07 00:36, 20 s: «أعد.» shown as his; rightly not played again, repeatHeard; S1 #11). */
   private redoEcho(): boolean {
@@ -2685,6 +2732,7 @@ export class RecitationSession {
     return WHY_REDO.test(his) || bare(this.you) || bare(this.lastAsked) || Date.now() - this.whyAt < ASKED_MS;
   }
 
+  /** Why this reply is not played (empty: it is). Checked on its first words, before any audio plays. */
   private whyMute(norm: string, first: string, redo: Word | ''): string {
     this.tracker.strict = this.praying; // (what the guards below read off the trail: no tolerance in salat)
     // the model's own annotations, spoken: «🧠[ar]<already ar>وجعلنا الليل لباسا✨», «🧠[ِا۬لَارْضَ]...» (11-09 campaign: 17
@@ -2808,18 +2856,20 @@ export class RecitationSession {
       this.pending.forEach((d) => this.play(d));
       this.pending = [];
     }
+    if (redo) this.noteNowhere();
   }
 
-  /** While he recites, a reply whose words so far (fewer than `upTo`) are all the mushaf's near his place could be a
-   *  fath he did not ask for. */
   /** The reply so far opens as a correction stated in words («لقد قلتَ…», «الصواب…»), and nothing asked it one: held
    *  until CORRECTS can tell (whyMute «correction unasked»), a dozen words at most. Never a «أعِد» (redo replies are
    *  not held here): the correction word is as fast as ever. */
   private mayCorrect(norm: string): boolean {
     if (this.lesson || this.exam || this.afterTool || this.toolPending || this.fathPending || Date.now() - this.toolAt < ASKED_MS || Date.now() - this.noteAt < ASKED_MS) return false;
-    return CORRECTS_HEAD.test(norm) && norm.split(' ').length < 12 && !CORRECTS.test(norm) && !this.askedWhy();
+    // («لقد» or «قد» alone, the first streamed piece of «لقد قلتَ…»: held for the next piece too, RV 12-15 #5)
+    return (CORRECTS_HEAD.test(norm) || /^(لقد|قد)$/.test(norm)) && norm.split(' ').length < 12 && !CORRECTS.test(norm) && !this.askedWhy();
   }
 
+  /** While he recites, a reply whose words so far (fewer than `upTo`) are all the mushaf's near his place could be a
+   *  fath he did not ask for. */
   private mayQuote(norm: string, upTo = 3): boolean {
     if (!(this.recitingNow() || this.lesson?.waiting || this.pageNoFath()) || this.fathPending || this.afterTool || this.exam || this.praying) return false;
     const ws = norm.split(' ').filter((w) => w.length >= 2);
@@ -2902,9 +2952,6 @@ export class RecitationSession {
     return heard >= 2 && this.tracker.matched - this.youMatched >= heard * 0.6;
   }
 
-  /** What he has said since the teacher last spoke is recitation: two words or more, no word of talk among them, and
-   *  half of them or more followed in the mushaf. What the teacher says then is said over a recitation. (With nothing
-   *  written since, nothing is known: his voice that Google wrote no word of may be a question.) */
   /** What he said since the last generation is only the isti'adha and/or the basmala (whole or cut short), and they are
    *  not the mushaf's next words (27:30; al-Fatiha's first ayah in the counts that hold it). */
   private heardOnlyOpening(): boolean {
@@ -2925,6 +2972,9 @@ export class RecitationSession {
     return head.length === 3 && said.length >= 3 && head.every((w, i) => said[i] === w);
   }
 
+  /** What he has said since the teacher last spoke is recitation: two words or more, no word of talk among them, and
+   *  half of them or more followed in the mushaf. What the teacher says then is said over a recitation. (With nothing
+   *  written since, nothing is known: his voice that Google wrote no word of may be a question.) */
   private overRecitation(): boolean {
     if (isTalk(plain(this.you || this.lastAsked))) return false;
     return this.heardWords >= 2 && (this.tracker.matched - this.heardFrom) * 2 >= this.heardWords;
@@ -3203,8 +3253,16 @@ export class RecitationSession {
     // ...or talk in another language: not one Arabic letter in its reading of the stretches judged (12-06 21:24, 79 s:
     // «intéressant. Si je peux me permettre de dire…», French to a companion, «not read: «وَإِذْ»», and «أعِد» played on
     // the first hearing's lone «قدير»; S1 #10)
-    if (!o.right && !/\p{Script=Arabic}/u.test(o.heard) && (o.heard.match(/\p{L}{2,}/gu) ?? []).length >= 3) return 'talk (second ear: another language)';
+    // (…and only when the first hearing followed hardly anything there: a stretch it followed as recitation, written in
+    // Latin letters by the second ear, keeps its «أعِد», RV 12-15 #3)
+    if (!o.right && !/\p{Script=Arabic}/u.test(o.heard) && (o.heard.match(/\p{L}{2,}/gu) ?? []).length >= 3 && this.followedFew()) return 'talk (second ear: another language)';
     return o.right ? `second ear: ${o.why}` : '';
+  }
+
+  /** The first hearing followed one word at most in the stretches judged (since guardFrom). */
+  private followedFew(): boolean {
+    const g = this.guardFrom();
+    return !g || this.tracker.matched - (g.matched ?? 0) <= 1;
   }
 
   /** The turn a «أعِد» was waiting in is gone (the connection dropped, a forced handover): so is the wait. */
@@ -3256,11 +3314,19 @@ export class RecitationSession {
   private redoEar(waitEar: boolean): string {
     const o = this.earOpinion();
     const why = this.earMute(o);
-    if (!why && this.pointsNowhere(o, waitEar)) {
-      const last = this.cuts.at(-1);
-      this.ev.onEvent(`would mute: nothing to point to (last cut ${last ? Date.now() - last.at : -1} ms ago, heard=${this.heardWords})`);
-    }
+    // (the log-only check runs once the «أعِد» plays, in voice(): nothing extra before the word, RV 12-15 #6)
+    this.nowhereDue = why ? null : { o, waitEar, gen: this.genAt };
     return why;
+  }
+
+  /** The «أعِد» just started playing: note it if it pointed to nothing (pointsNowhere, log only). The tracker and the
+   *  cuts are as redoEar saw them: nothing moved in between (voice() follows in the same call, backTo comes later). */
+  private noteNowhere() {
+    const d = this.nowhereDue;
+    this.nowhereDue = null;
+    if (!d || d.gen !== this.genAt || !this.pointsNowhere(d.o, d.waitEar)) return;
+    const last = this.cuts.at(-1);
+    this.ev.onEvent(`would mute: nothing to point to (last cut ${last ? Date.now() - last.at : -1} ms ago, heard=${this.heardWords})`);
   }
 
   /** Out of salat: a «أعِد» now would point to nothing. No word was written of the stretches it judges (redoRun: the
@@ -3316,9 +3382,6 @@ export class RecitationSession {
     return a ? `${a.s}:${a.a}` : '?';
   }
 
-  /** The fath: in salat when the reciter stopped or repeated where they stopped (asking for what follows), out of it
-   *  when asked. The words come from the default reciter's recording (fath.ts); only a recording without word timings
-   *  for this surah leaves them to the model's whisper. */
   /** «افتح» as the first transcript wrote it, from a sound that can hardly hold the word: the whole stretch is under
    *  300 ms of voice, or its last sound (what follows the last pause inside it) is voice under 0.65 of his own level
    *  that went on from his words before it with no pause. Returns how it is thin, '' when it is not (a clear request,
@@ -3366,6 +3429,9 @@ export class RecitationSession {
     this.askFath('طلب القارئ الفتح');
   }
 
+  /** The fath: in salat when the reciter stopped or repeated where they stopped (asking for what follows), out of it
+   *  when asked. The words come from the default reciter's recording (fath.ts); only a recording without word timings
+   *  for this surah leaves them to the model's whisper. */
   private askFath(what: string) {
     this.lapseSent = true; // one fath per stop
     const next = this.tracker.nextPhrase();
@@ -3392,16 +3458,21 @@ export class RecitationSession {
       // ends it (stopMushaf) instead of ending the session
       const long = span.end - span.start > FATH_TAP_S;
       if (long) this.ev.onMushafAudio(`${span.reciter} · فتح`);
+      let played = false;
       try {
-        await this.fath.play(span, VOICE_GAIN);
+        played = await this.fath.play(span, VOICE_GAIN);
       } catch (e) {
         this.ev.onEvent('fath clip failed: ' + String(e).slice(0, 80));
       }
       if (long) this.ev.onMushafAudio(null);
       this.fathClip = false;
       this.fathClipEnd = Date.now();
-      this.heardLast = { kind: 'fath', span, words: next, at: Date.now() };
-      this.fathEnd = span.to ? { s: span.s, a: span.to.ayah, w: span.to.word } : null;
+      // what he heard last, and where a fath took him: only a clip that sounded (one stopped while it downloaded, or
+      // that failed, is not his «أعد»'s to replay nor «أكمل»'s to go on from: RV 12-15 #2)
+      if (played) {
+        this.heardLast = { kind: 'fath', span, words: next, at: Date.now() };
+        this.fathEnd = span.to ? { s: span.s, a: span.to.ayah, w: span.to.word } : null;
+      }
       if (!this.stopped) this.reopen();
       return;
     }
@@ -4067,7 +4138,11 @@ export class RecitationSession {
       // the teacher answers (MUTE_CUTS); the tries start again only on an answer to his words (a new context answers
       // its own place note first, and may go mute again)
       this.muteHeard = this.muteCuts = this.muteSince = 0;
-      if (heardNow.trim()) this.muteFresh = 0;
+      this.muteMark = null;
+      if (heardNow.trim()) {
+        this.muteFresh = 0;
+        this.muteAnswered();
+      }
       this.heardText = '';
       const redo = this.redoWord(normalizeTranscript(said));
       // he spoke and Google wrote nothing: the screen and the saved session show that something was said
@@ -4608,6 +4683,7 @@ export class RecitationSession {
     if (!place) return;
     this.continued = this.cutCount;
     this.continuing = true;
+    const cut0 = this.cutCount, voiced0 = this.stretchVoiced;
     try {
       const c = this.cuts.at(-1), said = plain(this.you).trim();
       for (let i = 0; i < EAR_WAIT_MS / 50 && c?.ear && c.ear.heard === undefined; i++) await new Promise((r) => setTimeout(r, 50));
@@ -4634,6 +4710,10 @@ export class RecitationSession {
       }
       const r = await recitationSpan(m, { ...args, reciter: this.prefReciter || undefined }, place.s);
       if ('error' in r || this.mushafAudio || this.fathClip || this.stopped) return;
+      // he went on reciting while it was looked at (the ear's wait, the span): the recording is not played over him, his
+      // mic would go to the stop listener only (RV 12-15 #8)
+      if (this.lastRecitedAt > end || this.cutCount !== cut0 || this.stretchVoiced > voiced0 + 300 || this.praying || this.myVoice)
+        return void this.ev.onEvent(`«${said}» after the ${h!.kind === 'fath' ? 'fath' : 'recording'}: he went on reciting meanwhile, not played`);
       const played = r.ayat.length ? { s: place.s, from: r.ayat[0].a, to: r.ayat[r.ayat.length - 1].a } : null;
       if (played) [this.lastPlayed, this.heardLast] = [played, { kind: 'ayat', ...played, at: Date.now() }];
       this.ev.onEvent(`«${said}» after the ${h!.kind === 'fath' ? 'fath' : 'recording'}: on from ${args.surah}:${args.from_ayah}${args.from_word ? '@' + args.from_word : ''}`);

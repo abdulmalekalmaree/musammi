@@ -93,12 +93,13 @@ export function asked(said: string): Asked {
   // steps: the same count said twice («ثلاث آيات ثلاث آيات», «ثلاثا ثلاثا»), or «في كل مرة»
   const twice = t.match(new RegExp(`(?:^| )(${NUM})(?:ا)? (?:${AYAT} )?\\1(?:ا)?(?= |$)`));
   out.talqin = /(^| )(حفظني|احفظني|حفظلي|تحفظني|تحفظاني|تحفظوني|حفظوني|لقني|لقنني|نحفظ|احفظ|اتبعك|نتبعك)( |$)|(^| )(اريد|بغيت|نبغي|ابغي) (ان )?(احفظ|نحفظ)/.test(t) || undefined;
-  // «آية آية» is a lesson's step of one ayah with a talqin word («حفّظني آية آية»); said of a playback it means one
-  // after the other, all of them (12-14 23:21 at 164 s: «واذهب مع السورة كلها آية آية إلى الأخير», the model asked
+  // «آية آية» is a lesson's step of one ayah with a talqin word («حفّظني آية آية»); said of a playback (no talqin word)
+  // it means one after the other, all of them (12-14 23:21 at 164 s: «واذهب مع السورة كلها آية آية إلى الأخير», the model asked
   // 1–34, the app cut it to 1–1; S3 point 5)
-  const all = /(^| )(كلها|كاملها|كامله|جميع|جميعها|التوالي|الاخير|اخرها|الاخر|اخر السوره|النهايه|نهايتها)( |$)/.test(t);
+  // (a talqin word keeps the one-ayah step even with «كلها»: «حفّظني السورة كلها آية آية» is the whole surah one ayah at
+  // a time, not as one step; RV 12-15 #7)
   if (/(^| )ايه (ب)?ايه( |$)/.test(t)) {
-    if (out.talqin && !all) out.chunk = 1;
+    if (out.talqin) out.chunk = 1;
   } else if (twice && value(twice[1])) out.chunk = value(twice[1]);
   else if (out.ayat && /(في |ف)?كل (مره|خطره|مقطع|تشغيل|نوبه)/.test(t)) out.chunk = out.ayat;
   if (out.chunk && !out.ayat) out.ayat = out.chunk;
