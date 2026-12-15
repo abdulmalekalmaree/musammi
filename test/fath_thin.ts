@@ -138,15 +138,16 @@ const heard = (t: string): Heard => ({ text: t, stretches: 1 });
 {
   const t = await session();
   t.rest(2);
-  NOISE.on = false; // … and at 0.3 of it with the switch off (the way back): at once, as before 12-15
+  NOISE.on = false; // … and at 0.3 of it with the switch off (as shipped since the 12-15 deploy): at once
   await t.say(1.4, 0.3, null, 'افتح');
-  NOISE.on = true;
   check('NOISE off: quiet «افتح» (0.3) after a 2 s pause, the ear heard nothing: the fath at once', t.asked() === 1 && !t.doubt(), [t.asked(), t.doubt()]);
 }
 {
   const t = await session();
   t.rest(2);
+  NOISE.on = true; // (the rule as tested with the switch on; shipped off since the 12-15 deploy, L1)
   await t.say(1.4, 0.3, null, 'افتح');
+  NOISE.on = false;
   // NOISE on: under 0.4 of his level after a pause is no voice of his; none of his ten measured real «افتح» is that low
   // (0.62 to 1.84, archive/campaign-2026-12-05/W2/fath_req.py)
   check('NOISE on: «افتح» at 0.3 of his level after a 2 s pause is no voice of his: no fath, nothing asked', t.asked() === 0 && !t.doubt(), [t.asked(), t.doubt()]);

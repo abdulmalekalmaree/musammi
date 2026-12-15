@@ -28,12 +28,15 @@ const set = (o: Partial<typeof NOISE>) => Object.assign(NOISE, DEF, o);
 /** 6 s of his voice at `r` in phrases of 1 s with real pauses: his level is known after it. */
 const warm = (seg: PauseSegmenter, r: number) => play(seg, Array.from({ length: 6 }, () => [[r, 10], [0.0005, 5]] as [number, number][]).flat());
 
-// 0. As shipped (12-15) the switch is on: the old lines until his level is known, then lines under his level.
+// 0. As shipped (12-15 deploy, L1) the switch is OFF; switched on, the old lines until his level is known, then lines
+//    under his level.
+check('shipped off (12-15 deploy: his «افتح» of 11-26 23:30 was lost with it on, L1)', NOISE.on === false, [NOISE.on]);
+Object.assign(NOISE, DEF);
 {
   const seg = new PauseSegmenter();
   const before = [seg.line, seg.gate];
   warm(seg, 0.026);
-  check('shipped on: old lines before his level is known, then the line under his level',
+  check('switched on: old lines before his level is known, then the line under his level',
     NOISE.on === true && before[0] === 0.012 && before[1] === 0 && Math.abs(seg.ownLevel - 0.026) < 0.002 && seg.line < 0.012 && seg.gate > 0,
     [NOISE.on, before, seg.line, seg.gate, seg.ownLevel]);
 }
