@@ -239,6 +239,15 @@ S.praying = true;
 await hear('أكمل');
 check('in salat: nothing', last() === '', last());
 S.praying = false;
+// RV 12-15 #8: he says «أكمل» of himself and goes on reciting while the app looks at it: nothing plays over him
+fathAt(33, 24, k);
+S.handle({ serverContent: { inputTranscription: { text: 'أكمل ' } } });
+S.lastRecitedAt = Date.now() + 1; // (his recitation followed again, before the span is ready)
+await sleep(700);
+S.finishYou?.();
+S.you = '';
+check('RV#8 he went on reciting after «أكمل» while it was checked: no recording over him', last() === '' && events.some((e) => /went on reciting meanwhile, not played/.test(e)), `${last()} | ${events.slice(-2).join(' | ')}`);
+S.lastRecitedAt = 0;
 fathAt(33, 24, k);
 S.handle({ serverContent: { inputTranscription: { text: 'أكمل ' } } }); // the model's call comes while the app looks at it
 r = await call('play_recitation', { surah: 33, from_ayah: 25 }, 'أكمل');
@@ -296,7 +305,9 @@ const all = 'شغّل من البداية بارك الله فيك، واذهب 
 let f = askedRange({ surah: 31, from_ayah: 1, to_ayah: 34 }, asked(all), null, c31, 31);
 check('164 s: «…السورة كلها آية آية إلى الأخير»: no one-ayah step, the model\'s 1–34 kept (it was cut to 1–1)', !asked(all).chunk && f.args.to_ayah === 34 && !f.fixed.length, JSON.stringify(f));
 check('«حفّظني آية آية»: still a lesson of one ayah a step', asked('حفظني سورة الملك آية آية').chunk === 1, JSON.stringify(asked('حفظني سورة الملك آية آية')));
-check('«حفّظني السورة كلها آية آية»: talqin, all of it (no one-ayah cut)', asked('حفظني السورة كلها آية آية').talqin === true && !asked('حفظني السورة كلها آية آية').chunk);
+// RV 12-15 #7: the talqin word keeps the one-ayah step, «كلها» or not (the whole surah, one ayah at a time)
+check('«حفّظني السورة كلها آية آية»: talqin, one ayah a step (RV 12-15 #7)', asked('حفظني السورة كلها اية اية').talqin === true && asked('حفظني السورة كلها اية اية').chunk === 1, JSON.stringify(asked('حفظني السورة كلها اية اية')));
+check('«حفّظني السورة كلها آية آية» (as written, with hamza and shadda): one ayah a step', asked('حفّظني السورة كلها آية آية').chunk === 1, JSON.stringify(asked('حفّظني السورة كلها آية آية')));
 check('«واصل آية آية» (241 s): no step', !asked('نعم، واصل آية آية').chunk);
 reset();
 S.current = { s: 31, a: 33 };
