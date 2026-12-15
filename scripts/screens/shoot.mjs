@@ -14,10 +14,18 @@ const sess = (f) => JSON.parse(fs.readFileSync(path.join(sessDir, f), 'utf8'));
 const WARSH = sess('2026-12-05T03-21-21-673Z.json'); // warsh, a «أعِد», «(تلاوة لم أتابعها)»
 const WARSH2 = sess('2026-12-05T02-43-27-709Z.json'); // warsh, 12:110-111 with a gap
 const HAFS = sess('2026-12-05T03-30-37-823Z.json'); // hafs, 47:1-3 (the 03:31 screenshot)
-const VIEWS = [
-  { name: '393', width: 393, height: 873 },
-  { name: '360', width: 360, height: 800 },
-];
+// the Quran-only writing on the owner's 12-07/12-08 complaints (V1 #2 #17 #18; loaded only when their states run)
+const OWN = (f) => () => sess(f);
+const ABASA = OWN('2026-12-07T00-34-44-866Z.json'); // 80:8-32 then 4:165: the new place was written above
+const STRAY = OWN('2026-12-07T01-34-21-260Z.json'); // a stray «الله» of 4:167 filled «وظلموا لم يكن»
+const TUFAKUN = OWN('2026-12-08T12-11-17-213Z.json'); // «تُصْرَفُونَ» written as read after «أعِد» on «تؤفكون»
+// VIEWS=412x915,393x873 picks the sizes (default: the two below)
+const VIEWS = process.env.VIEWS
+  ? process.env.VIEWS.split(',').map((v) => ({ name: v.split('x')[0], width: +v.split('x')[0], height: +v.split('x')[1] }))
+  : [
+      { name: '393', width: 393, height: 873 },
+      { name: '360', width: 360, height: 800 },
+    ];
 const SIZES = [0.8, 0.9, 1, 1.15, 1.3, 1.5];
 
 const history = [WARSH, WARSH2, HAFS].map((s) => ({ at: s.at, end: s.end, riwaya: s.riwaya, where: s.where, lines: s.lines }));
@@ -79,6 +87,9 @@ const STATES = {
   'quran-only-warsh-redo': { run: async (p) => (await startSession(p), await play(p, WARSH)) },
   'quran-only-hafs': { store: { riwaya: 'hafs' }, run: async (p) => (await startSession(p), await play(p, HAFS)) },
   'quran-only-live': { run: async (p) => (await startSession(p), await play(p, WARSH2, { liveLast: true })) },
+  'flow-1207-0034-move': { run: async (p) => (await startSession(p), await play(p, ABASA())) },
+  'flow-1207-0134-stray': { run: async (p) => (await startSession(p), await play(p, STRAY())) },
+  'flow-1208-1211-redo': { run: async (p) => (await startSession(p), await play(p, TUFAKUN())) },
   'talk-warsh': { store: { quranOnly: false }, run: async (p) => (await startSession(p), await play(p, WARSH)) },
   'talk-hafs': { store: { quranOnly: false, riwaya: 'hafs' }, run: async (p) => (await startSession(p), await play(p, HAFS)) },
   'talk-long': {

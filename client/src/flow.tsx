@@ -20,18 +20,20 @@ export function wordSpan(w: YouWord, key: string) {
  *  all», «if something is not really heard … it can be considered correct; I like the smooth thing on Tarteel»): the
  *  mushaf's words in its order, once, with the ayah numbers; no talk, no teacher, no wrong word, no repeat, no mark.
  *  Words not heard or not followed between two read right are written as read right (flowItems.ts); where he moved to
- *  another place a new line starts. quran: the riwaya's ayat the session ran in (services/quranData loadedQuran). */
-export function quranFlow(lines: { words?: YouWord[] }[], quran?: { id: number; a: number; t: string }[]) {
-  const rows: FlowItem[][] = [[]];
+ *  another place a new line starts, and a new passage (a move far from the one he was in) is written below the last
+ *  one, in the order he read, after a separator line (owner 2026-12-07: «فاصل في الأسفل وتحته كتابة الموضع الجديد»).
+ *  quran: the riwaya's ayat the session ran in (services/quranData loadedQuran). */
+export function quranFlow(lines: { who?: string; text?: string; words?: YouWord[] }[], quran?: { id: number; a: number; t: string }[]) {
+  const rows: { move: boolean; items: FlowItem[] }[] = [{ move: false, items: [] }];
   for (const i of flowItems(lines, quran)) {
-    if ('brk' in i) rows.push([]);
-    else rows[rows.length - 1].push(i);
+    if ('brk' in i) rows.push({ move: !!i.move, items: [] });
+    else rows[rows.length - 1].items.push(i);
   }
   return rows
-    .filter((r) => r.length)
-    .map((r) => (
-      <p key={`f${r[0].at}`} className="line you mtext flow">
-        {r.map((i) => 'w' in i && wordSpan(i.w, String(i.at)))}
+    .filter((r) => r.items.length)
+    .map((r, k) => (
+      <p key={`f${r.items[0].at}`} className={`line you mtext flow${r.move && k > 0 ? ' moved' : ''}`}>
+        {r.items.map((i) => 'w' in i && wordSpan(i.w, String(i.at)))}
       </p>
     ));
 }
