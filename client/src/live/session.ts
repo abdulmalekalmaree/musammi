@@ -418,6 +418,13 @@ const WHY_REDO = /(^| )((لماذا|ليش|علاش|لم|لمذا) ?(قلت |ق�
 // «ماذا قرأت؟» asked next was answered with the ayat read so far
 const WHY_BARE = /^(لا )*((و)?(لماذا|ليش|علاش|لمذا|لاش)( (قلت|قلتي|قلتها|قلت لي))?( [ء-ي]+)?|(ماذا|ما الذي|اش|شنو) (قرات|قراته|قلت|قلته)( انا)?)$/;
 const WHY_AFTER_MS = 45_000;
+const REDO_ECHO_MS = 6000; // his «أعد» this soon after the app's: its echo (redoEcho)
+// ...but not a why about the fath («لماذا فتحت؟»: 12-07 16:59 at 199 s, Google's writing of his «ما فتحت» = «you did not give
+// me the fath», sent as a why-«أعِد» note; S1 #9)
+const WHY_FATH = /^(لا )*(و)?(لماذا|ليش|علاش|لمذا|لاش) (فتحت|فتحتي|فتحتها|فتح|تفتح|ما فتحت)$/;
+// a reply that names what he said and the mushaf's word («لقد قلتَ «…»، والصواب هو: «…»», «قلت … بينما المصحف …», «الصواب: …»)
+const CORRECTS = /(^| )(قلت|قرات|نطقت)( .*)? (والصواب|الصواب|والصحيح|الصحيح|بينما|والمصحف|وفي المصحف|بدل|بدلا من)( |$)|^(الصواب|والصواب|الصحيح|والصحيح) (هو |هي )?/;
+const CORRECTS_HEAD = /^(لقد |قد )?(قلت|قرات|نطقت)( |$)|^(و)?(الصواب|الصحيح)( |$)/;
 // A skip the tracker reports is trusted only when he could not have read what was left out: a stretch the transcription
 // garbled looks like a skip (2026-11-05 17:51: 25:18 read whole, written as «تحتهم واباؤهم», then four «أعد» for a
 // skipped ayah that was not skipped). Time enough for the words, or heard words that matched nothing, make it a doubt.
@@ -635,7 +642,9 @@ export function cleanSpoken(text: string): string {
     .trim();
   // the model naming its silence instead of keeping it («السكوت هنا», «صمت تام»; in brackets too: «(صمت)» was played
   // three times in a live run of 11-21, his 11-08 23:02 audio)
-  if (/^(ال)?(سكوت|صمت)( التام| تام| هنا)?$/.test(t.replace(/[\u064B-\u0652]/g, '').replace(/^[(\[«"'\s]+|[)\]»"'\s.!،]+$/g, ''))) return '';
+  // (the Persian/Urdu letter forms folded first: «سکوت» with the Persian kaf U+06A9 was spoken twice, 12-07 16:55 at 44 s
+  // and 49 s, S1 #15)
+  if (/^(ال)?(سكوت|صمت)( التام| تام| هنا)?$/.test(t.replace(/[\u064B-\u0652]/g, '').replace(/\u06A9/g, 'ك').replace(/[\u06CC\u06D2]/g, 'ي').replace(/[\u06C1\u06BE\u06D5]/g, 'ه').replace(/^[(\[«"'\s]+|[)\]»"'\s.!،]+$/g, ''))) return '';
   // a reply of no word at all: one letter, a tatweel («ب», «ـ» played as blips on right recitation, 11-09 campaign)
   // (a translation he asked for is read in its own letters: translations/tool.ts; the T probe of 11-21 found every
   // French, English and Russian reading dropped here as «no word»)
@@ -802,6 +811,7 @@ export class RecitationSession {
   private stretchBegan = 0; // his first voiced frame since the last cut
   private redoPlayedAt = 0; // when the last «أعد» was played (not muted)
   private whyTold = false; // the facts of the last «أعد» were sent for the stretch being heard
+  private whyAt = 0; // when the facts of the last «أعد» went to the model (explainRedo): its answer is not muted as «fath played»
   private dueWord = ''; // the mushaf's word due when his stretch began
   private repeatTold = false; // his «أعد» of the stretch being heard was answered (repeatHeard)
   private lastTeacherAt = 0;
@@ -2560,6 +2570,19 @@ export class RecitationSession {
   }
 
   /** Why this reply is not played (empty: it is). Checked on its first words, before any audio plays. */
+  /** His stretch is only «أعد», a moment after the app played its own: the correction word coming back through the
+   *  mic, not written as his line (12-07 00:36, 20 s: «أعد.» shown as his; rightly not played again, repeatHeard; S1 #11). */
+  private redoEcho(): boolean {
+    return Date.now() - this.redoPlayedAt < REDO_ECHO_MS && /^(اعد|اعد اعد)$/.test(plain(this.you).trim());
+  }
+
+  /** He asked why the last «أعِد», or what he got wrong, in his words since the last answer. */
+  private askedWhy(): boolean {
+    const his = plain(`${this.lastAsked} ${this.you} ${this.heardText}`).trim();
+    const bare = (x: string) => WHY_BARE.test(plain(x).trim()) && !WHY_FATH.test(plain(x).trim());
+    return WHY_REDO.test(his) || bare(this.you) || bare(this.lastAsked) || Date.now() - this.whyAt < ASKED_MS;
+  }
+
   private whyMute(norm: string, first: string, redo: Word | ''): string {
     this.tracker.strict = this.praying; // (what the guards below read off the trail: no tolerance in salat)
     // the model's own annotations, spoken: «🧠[ar]<already ar>وجعلنا الليل لباسا✨», «🧠[ِا۬لَارْضَ]...» (11-09 campaign: 17
@@ -2576,7 +2599,9 @@ export class RecitationSession {
     if (this.mushafAudio) return 'recording';
     if (this.ownEcho()) return 'echo';
     // the fath was just played from the recording: the model's own whisper of it is not wanted
-    if (this.fathClip || Date.now() - this.fathClipEnd < AFTER_CLIP_MS) return 'fath played';
+    // (…not the answer to a why-note sent after the clip ended: «لماذا؟» asked right after a fath is answered; 12-07 16:59,
+    // 201 s, S1 #9. Its quoting the mushaf is judged as ever below)
+    if (this.fathClip || (Date.now() - this.fathClipEnd < AFTER_CLIP_MS && !(this.whyAt > this.fathClipEnd && Date.now() - this.whyAt < ASKED_MS))) return 'fath played';
     // nothing came in since its last generation and the app asked it nothing: a remark on nothing (greetings on
     // silence, «أعد» again on a breath; sessions 2026-11-05 01:38, 2026-11-06 09:27)
     const asked = this.afterTool || this.toolPending || this.fathPending || Date.now() - this.toolAt < ASKED_MS || Date.now() - this.noteAt < ASKED_MS || (!!this.exam && !redo);
@@ -2597,6 +2622,11 @@ export class RecitationSession {
     if (this.dataAsk && !this.dataAsk.called && Date.now() - this.dataAsk.at < DATA_ASK_MS && !redo && this.dataAsk.tool !== 'ayah_count') return `no data: ${this.dataAsk.tool}`;
     // the tool refused the change and the reply says it is done
     if (this.toolFailed && Date.now() - this.toolFailed.at < ASKED_MS && !redo && SAYS_DONE.test(norm)) return `tool failed: ${this.toolFailed.name}`;
+    // a correction stated in words, which he did not ask for: «أعِد» is bare, the reason only if asked (owner). 12-07
+    // 01:35, 17 s: its «أعِد» on 4:168 read right was muted (second ear: followed), then «لقد قلت "غير الله"، والصواب هو:
+    // "ليغفر لهم"» played over his «ماذا بعدها؟» (S1 #8). Not after a note or a tool (a why-note, session_review's
+    // mistakes), nor when he asked why or what was wrong, nor in a lesson or an exam
+    if (!redo && !asked && !this.lesson && CORRECTS.test(norm) && !this.askedWhy()) return 'correction unasked';
     // a call repeated on nothing (not run again): its reply has nothing to say
     if (this.dupToolAt && Date.now() - this.dupToolAt < ASKED_MS && !redo && this.heardWords === 0) return 'repeated tool';
     // the same remark again, with hardly anything new heard
@@ -2679,6 +2709,14 @@ export class RecitationSession {
 
   /** While he recites, a reply whose words so far (fewer than `upTo`) are all the mushaf's near his place could be a
    *  fath he did not ask for. */
+  /** The reply so far opens as a correction stated in words («لقد قلتَ…», «الصواب…»), and nothing asked it one: held
+   *  until CORRECTS can tell (whyMute «correction unasked»), a dozen words at most. Never a «أعِد» (redo replies are
+   *  not held here): the correction word is as fast as ever. */
+  private mayCorrect(norm: string): boolean {
+    if (this.lesson || this.exam || this.afterTool || this.toolPending || this.fathPending || Date.now() - this.toolAt < ASKED_MS || Date.now() - this.noteAt < ASKED_MS) return false;
+    return CORRECTS_HEAD.test(norm) && norm.split(' ').length < 12 && !CORRECTS.test(norm) && !this.askedWhy();
+  }
+
   private mayQuote(norm: string, upTo = 3): boolean {
     if (!(this.recitingNow() || this.lesson?.waiting || this.pageNoFath()) || this.fathPending || this.afterTool || this.exam || this.praying) return false;
     const ws = norm.split(' ').filter((w) => w.length >= 2);
@@ -3042,6 +3080,10 @@ export class RecitationSession {
     // (its last words only: a question asked stretches ago, answered and recited past, is not this «أعِد»'s; R3 §5)
     if (!o.right && ASKS_NEXT.test(plain(o.heard).trim().split(' ').slice(-5).join(' '))) return 'talk (second ear: he asks for the next words)';
     if (!o.right && this.answersRedo(o.heard)) return this.answersRedo(o.heard); // («going back» alone: see answersRedo)
+    // ...or talk in another language: not one Arabic letter in its reading of the stretches judged (12-06 21:24, 79 s:
+    // «intéressant. Si je peux me permettre de dire…», French to a companion, «not read: «وَإِذْ»», and «أعِد» played on
+    // the first hearing's lone «قدير»; S1 #10)
+    if (!o.right && !/\p{Script=Arabic}/u.test(o.heard) && (o.heard.match(/\p{L}{2,}/gu) ?? []).length >= 3) return 'talk (second ear: another language)';
     return o.right ? `second ear: ${o.why}` : '';
   }
 
@@ -3410,7 +3452,7 @@ export class RecitationSession {
       this.talkedLast = heard >= 1 && this.talkIn(this.you) && matched < heard * 0.5;
       this.readLittleLast = heard >= 1 && matched < heard * 0.5; // (optionAsked: talk, whatever its words)
       const words = this.youLine(heard);
-      this.ev.onYou(this.you.trim(), true, this.youInMushaf(), words); // trimmed: App's already-shown check missed the untrimmed text, lines twice
+      if (!this.redoEcho()) this.ev.onYou(this.you.trim(), true, this.youInMushaf(), words); // trimmed: App's already-shown check missed the untrimmed text, lines twice
       if (words) this.ev.onVerdict?.(words.some((w) => !w.ok || w.d) || matched < heard * 0.8 ? 'doubt' : 'right');
       else if (heard) this.ev.onVerdict?.('talk');
       this.lastAsked = this.you;
@@ -3770,8 +3812,9 @@ export class RecitationSession {
         // talk, not recitation: under half its words followed (a stray «ما» or «قلت» is in the mushaf too)
         const talk = this.tracker.matched - this.youMatched <= Math.floor(youWords / 2);
         const asks = plain(this.you).trim();
-        if ((WHY_REDO.test(asks) || (WHY_BARE.test(asks) && Date.now() - this.redoPlayedAt < WHY_AFTER_MS)) && youWords <= 8 && talk && this.redoFacts && !this.whyTold) {
+        if ((WHY_REDO.test(asks) || (WHY_BARE.test(asks) && !WHY_FATH.test(asks) && Date.now() - this.redoPlayedAt < WHY_AFTER_MS)) && youWords <= 8 && talk && this.redoFacts && !this.whyTold) {
           this.whyTold = true; // once a stretch (it comes in pieces: each one sent the note again)
+          this.whyAt = Date.now();
           this.explainRedo();
         }
         this.askedData(asks, youWords, talk);
@@ -3796,7 +3839,7 @@ export class RecitationSession {
           this.setPraying(false, '(ملاحظة آلية من التطبيق: سلّم المصلي وانتهت صلاته. اسكت ولا تقل شيئاً، واسمعه إن كلّمك.)');
         const followed = this.youWords();
         const words = followed.length ? [...this.openingWords(), ...followed] : followed;
-        this.ev.onYou(this.you.trim(), false, undefined, words);
+        if (!this.redoEcho()) this.ev.onYou(this.you.trim(), false, undefined, words);
         if (words.length) this.ev.onVerdict?.(words.some((w) => !w.ok || w.d) ? 'doubt' : 'right');
       } else if (/\p{L}{2,}/u.test(t)) {
         // (kept for an open_mushaf that answers it: otherTongue; the last of a long talk is enough)
@@ -3836,7 +3879,7 @@ export class RecitationSession {
       if (this.voiced && this.spoken) this.spoken.text = this.teacher;
       // the mushaf's words at his place may be the start of an unasked fath: held until three words tell (whyMute
       // judges a quote on three; on the first one it let «…ربهم وأولئك…» and «أن لهم أجراً حسناً» play, 11-09 campaign)
-      const held = soon || (!this.voiced && !this.muted && !redo && (this.countHeld() || this.mayQuote(norm)));
+      const held = soon || (!this.voiced && !this.muted && !redo && (this.countHeld() || this.mayQuote(norm) || this.mayCorrect(norm)));
       if (!this.voiced && !this.muted && !held && !this.earWait && cleanSpoken(this.teacher)) {
         // no guard vouches for the stretch and the second ear's words of it are a moment away: the «أعِد» waits for them
         if (redo && this.earWaiting()) this.earWait = { timer: setTimeout(() => this.earDecide(), EAR_WAIT_MS), ended: [], at: Date.now() };
