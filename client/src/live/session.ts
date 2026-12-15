@@ -2703,9 +2703,10 @@ export class RecitationSession {
   /** The reply is the correction word: «أعد…» anywhere, «سبحان الله…» in salat (user 2026-11-06: gentler there). On the
    *  mushaf page too (owner 2026-11-21, M1 question 3: the same word on both screens; the page's prompt said «أعِد»
    *  until then, and a context opened before that keeps saying it): there a «أعد» said in salat is played as the
-   *  recorded «سبحان الله». */
+   *  recorded «سبحان الله». The conversation screen too since 2026-12-16 (owner, review-1215 s-redo-salat: «سبحان الله» on
+   *  both screens; until then a model «أعِد» in salat there was played as «أعِد», R2 N3). */
   private redoWord(norm: string): Word | '' {
-    if (norm.startsWith('اعد')) return this.praying && this.onPage ? 'subhan' : 'aad';
+    if (norm.startsWith('اعد')) return this.praying ? 'subhan' : 'aad';
     if (this.praying && norm.startsWith('سبحان الله')) return 'subhan';
     return '';
   }

@@ -592,7 +592,7 @@ function page(open: [number, number], at: [number, number, number], screen: 'mus
   r = salat('talk', 'سبحان الله', wrong);
   check('the conversation screen, in salat: «سبحان الله» as before', r.word === 'subhan' && r.teacher === 'سبحان الله', r);
   r = salat('talk', 'أعِد', wrong);
-  check('…and a «أعِد» said there is played as it was', r.word === 'aad' && r.teacher === 'أعِد', r);
+  check('…and a «أعِد» said there is played as «سبحان الله» (owner 2026-12-16: the same word on both screens)', r.word === 'subhan' && r.teacher === 'سبحان الله', r);
   const out = page([27, 32], [27, 37, 0]);
   const said: string[] = [];
   out.s.sayWord = (w: string) => (said.push(w), true);
