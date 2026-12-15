@@ -2931,6 +2931,10 @@ export class RecitationSession {
     // (its last words only: a question asked stretches ago, answered and recited past, is not this «أعِد»'s; R3 §5)
     if (!o.right && ASKS_NEXT.test(plain(o.heard).trim().split(' ').slice(-5).join(' '))) return 'talk (second ear: he asks for the next words)';
     if (!o.right && this.answersRedo(o.heard)) return this.answersRedo(o.heard); // («going back» alone: see answersRedo)
+    // ...or talk in another language: not one Arabic letter in its reading of the stretches judged (12-06 21:24, 79 s:
+    // «intéressant. Si je peux me permettre de dire…», French to a companion, «not read: «وَإِذْ»», and «أعِد» played on
+    // the first hearing's lone «قدير»; S1 #10)
+    if (!o.right && !/\p{Script=Arabic}/u.test(o.heard) && (o.heard.match(/\p{L}{2,}/gu) ?? []).length >= 3) return 'talk (second ear: another language)';
     return o.right ? `second ear: ${o.why}` : '';
   }
 

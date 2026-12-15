@@ -98,5 +98,18 @@ function session(at: [number, number, number?], withEar = false) {
   check('#15 control: an answer with a Persian kaf in it kept', cleanSpoken('السکوت علامة الرضا') !== '', cleanSpoken('السکوت علامة الرضا'));
 }
 
+// ── #10 «أعِد» on talk in another language ──────────────────────────────────────────────────────────────────────────
+{
+  const x = session([2, 123, 0], true);
+  x.s.everFollowed = true; // (he had recited earlier in that session: 2:1 on, then 2:123)
+  await x.read(4, { text: 'intéressant. Si je peux me permettre de dire que la vérité telle quelle ne va pas produire', stretches: 1 }, 'قدير');
+  const a = await x.reply('أعِد');
+  check('#10 «أعِد» on «قدير» where the second ear wrote French: not played', !a.redo && a.muted.startsWith('muted (talk (second ear: another language))'), a);
+  const y = session([2, 123, 0], true);
+  await y.read(4, { text: 'واتقوا يوما لا تجزي نفس عن نفس شيئا ولا يقبل منها عدل ولا تنفعها شفاعة ولا هم يعلمون', stretches: 1 }, 'واتقوا يوما لا تجزي نفس عن نفس شيئا ولا يقبل منها عدل ولا تنفعها شفاعة ولا هم يعلمون');
+  const b = await y.reply('أعِد');
+  check('#10 control: an Arabic reading the ear finds wrong («يعلمون» for «ينصرون»): played', b.redo, { b, ev: y.events.filter((e) => e.startsWith('second ear')) });
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);
