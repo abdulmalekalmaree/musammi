@@ -947,9 +947,9 @@ export class RecitationSession {
   constructor(private deps: SessionDeps, private ev: SessionEvents) {
     for (const [k, v] of Object.entries(deps.options ?? {})) if (v) this.applyOption(k as OptionName, v);
     if (deps.mushaf) mushafPairs(deps.mushaf.quran); // (now, not at the first «أعِد» that asks for them)
-    // (…and the ayat endings endSlide counts: ~0.1 s of a VM core, once, spent at his first stretch read after a slide
-    // check; P4 2026-12-15)
-    if (deps.mushaf) tailCounts(deps.mushaf.quran);
+    // (…and the ayat endings endSlide counts: ~0.1 s of a VM core, once, spent at his first slide check, inside the
+    // handling of his words; counted a moment after the start instead, not in the way of the connection; P4 2026-12-15)
+    if (deps.mushaf) setTimeout(() => this.deps.mushaf && tailCounts(this.deps.mushaf.quran), 300);
   }
 
   /** The mushaf mode: the page is the screen (client/src/mushaf/); set at the start, or switched to and back (setMode). */

@@ -33,8 +33,10 @@ s.slowStep(now - 200, { toolCall: { functionCalls: [] } });
 check('…his words, a mic frame, a tool call: each named', ['his words', 'mic frame', 'tool call'].every((w) => events.some((e) => e.endsWith(': ' + w))), events);
 for (let i = 0; i < 40; i++) s.slowStep(now - 200);
 check('30 at most in a session', events.filter((e) => e.startsWith('slow step')).length === 30, events.length);
-// the ayat endings endSlide counts are counted when the session is made (not at his first slide check, mid-recitation)
+// the ayat endings endSlide counts are counted a moment after the session is made (not at his first slide check,
+// mid-recitation)
+await new Promise((r) => setTimeout(r, 400));
 const t1 = Date.now();
 const m = tailCounts(mushaf.quran);
-check(`the ayat endings are counted with the session (made in ${built} ms): asked again, at once, the same counts`, Date.now() - t1 < 5 && m === tailCounts(mushaf.quran) && [...m.values()].reduce((a, b) => a + b, 0) === mushaf.quran.length, { ms: Date.now() - t1 });
+check(`the ayat endings are counted 0.3 s after the session is made (made in ${built} ms): asked again, at once, the same counts`, Date.now() - t1 < 5 && m === tailCounts(mushaf.quran) && [...m.values()].reduce((a, b) => a + b, 0) === mushaf.quran.length, { ms: Date.now() - t1 });
 process.exit(fails ? 1 : 0);
