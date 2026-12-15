@@ -575,7 +575,7 @@ const SILENT_NOTE = /لا تقل شيئاً/;
 // - The mushaf text the model judges by is the riwaya's, sent in this context (REFERENCE TEXT…): without it a «أعد» is a guess.
 // - A question the app has the data for («أين بقيت؟» → past_sessions, «راجع الجلسة» → session_review) is answered from the
 //   tool or from the app's note, never from memory (11-06: «في أي آية بقيت» answered without past_sessions).
-type DataTool = 'past_sessions' | 'session_review' | 'ayah_count';
+type DataTool = 'past_sessions' | 'session_review' | 'ayah_count' | 'play_recitation';
 // «كم عدد آيات سورة الملك؟»: the count is the riwaya's mushaf's (31 in Warsh), and the model answers from memory with the
 // Kufi count Hafs's mushaf has (30: agent T's probes of 11-21, 2 of 3). No tool holds it: the app's note does (sendAskData).
 const AYAH_COUNT_ASK = /(^| )(كم|ما عدد|عدد) ((هي|هو|عدد|من|في) )*(ايه|ايات|اياتها|ايها)( |$)|(^| )كم (فيها|في (هذه )?السوره|في سوره \S+) (من )?(ايه|ايات)( |$)/;
@@ -605,6 +605,8 @@ const DATA_ASKS: { rx: RegExp; tool: 'past_sessions' | 'session_review' }[] = [
   // that asks what he said wrong (11-09 22:52, 284 s: answered «لقد قلتَ …، بينما المصحف هو …», replays FA-1215)
   { rx: /(^| )(ماذا|شنو|اش|ايش|شو|اشنو) (قرات|قرانا|قريت|قرينا|تلوت|راجعت)( |$).*(اليوم|الحصه|الجلسه|الليله|الصباح)( |$)/, tool: 'session_review' },
 ];
+// «ما الآية التي قبلها؟», «الآية السابقة؟»: the ayah before his place, which only a recording gives (askedData)
+const PREV_ASK = /(^| )(ال)?(تي|لي|اللي|الذي|الي) (من )?قبلها( |$)|(^| )الايه السابقه( |$)/;
 const DATA_ASK_MS = 15000;
 const NOTE_TURN_MS = 8000; // the mic's turn stays closed this long at most for the answer to a data note
 // a reply that says a setting was changed, after the tool refused it (11-09 22:51: «تم الانتقال إلى شاشة الكلام», nothing changed)
@@ -1025,7 +1027,7 @@ export class RecitationSession {
   private promptStale = '';
   private everUp = false;
   private genAt = 0; // when the generation now streaming began
-  private dataAsk: { tool: DataTool; at: number; called: boolean; s?: number } | null = null;
+  private dataAsk: { tool: DataTool; at: number; called: boolean; s?: number; a?: number } | null = null;
   private toolFailed: { name: string; error: string; at: number } | null = null;
   private lastCall = { key: '', at: 0 };
   private dupToolAt = 0;
@@ -4851,15 +4853,21 @@ export class RecitationSession {
     const ask = this.dataAsk;
     if (ask && !ask.called && this.muted && this.mutedWhy.startsWith('no data')) {
       this.dataAsk = null;
-      this.sendAskData(ask.tool, ask.s);
+      this.sendAskData(ask.tool, ask.s, ask.a);
       return true;
     }
     return false;
   }
 
-  private sendAskData(tool: DataTool, s?: number) {
+  private sendAskData(tool: DataTool, s?: number, a?: number) {
     this.ev.onEvent(`data note: ${tool}`);
     const m = this.deps.mushaf;
+    if (tool === 'play_recitation') {
+      const name = m.surahs.find((y) => y.no === s)?.name_ar ?? String(s);
+      this.nudgedAt = Date.now(); // (the play_recitation this note brings answers his question: askedToPlay)
+      this.send({ realtimeInput: { text: `(ملاحظة آلية من التطبيق: سأل عن الآية التي قبل موضعه، وهي الآية ${a} من سورة ${name} بعدّ ${riwayaOf(m.key).short}. استدعِ play_recitation الآن بـ surah=${s} و from_ayah=${a} و to_ayah=${a} ليسمعها بصوت القارئ المسجّل، ولا تتلُها أنت، واسكت حتى تنتهي.)` } });
+      return;
+    }
     const x = tool === 'ayah_count' ? m.surahs.find((y) => y.no === s) : undefined;
     const text =
       tool === 'ayah_count'
@@ -4890,6 +4898,14 @@ export class RecitationSession {
         this.dataAsk = { tool: 'ayah_count', at: Date.now(), called: false, s };
         this.ev.onEvent(`asks ayah_count ${s}: «${said.slice(0, 40)}»`);
       }
+    }
+    // the ayah before his place (S2 bug 9: 12-08 12:15:07 26 s, «أسألك ما الآية التي قبلها؟» at 39:9 answered with 39:8
+    // recited in the model's own voice, Hafs spelling, against the prompt): a reply before play_recitation is called is
+    // muted and the model told to call it for that ayah, so that the recording is heard
+    const here = this.tracker.ayahAt(this.tracker.at() - 1) ?? this.current;
+    if (!ask && PREV_ASK.test(said) && !this.praying && !this.exam && !this.lesson && here && here.a > 1 && !(this.dataAsk?.tool === 'play_recitation' && Date.now() - this.dataAsk.at < DATA_ASK_MS)) {
+      this.dataAsk = { tool: 'play_recitation', at: Date.now(), called: false, s: here.s, a: here.a - 1 };
+      this.ev.onEvent(`asks play_recitation ${here.s}:${here.a - 1}: «${said.slice(0, 40)}»`);
     }
   }
 
