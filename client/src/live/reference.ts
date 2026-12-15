@@ -121,7 +121,13 @@ export class MushafLocator {
     let best = -1, bestScore = 0;
     for (const st of votes.keys()) {
       const sc = score(st);
-      if (sc > bestScore) [best, bestScore] = [st, sc];
+      // a tie (the ±2 window gives a start and the one two words before it the same count): the start his first voting
+      // word opens there too, and more of his words fall on exactly, is his. Before, the earlier start won: 17:51 read
+      // whole was placed at 17:50 (his «أو» taken as 17:50's «أو»), 26:88, 112:4, 3:167, 30:6… (X14 §2, 59 readings).
+      // A tie between starts his words begin at differently («يا قوم» written as two words shifts the votes after it
+      // by one, 11-26 23:55 29:36) keeps the start his first voting word opens, as before (X14's plain tie-break by
+      // exact votes lost 6 words there; P5, 12-15).
+      if (sc > bestScore || (sc === bestScore && first.get(st) === first.get(best) && (votes.get(st) ?? 0) > (votes.get(best) ?? 0))) [best, bestScore] = [st, sc];
     }
     let second = 0;
     for (const st of votes.keys()) if (Math.abs(st - best) > 8) second = Math.max(second, score(st));
