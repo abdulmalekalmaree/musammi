@@ -18,6 +18,7 @@ import { Commands } from './mushaf/Commands';
 import { IdleAudio, menuTranslationAudio } from './mushaf/idleAudio';
 import { BUILD, reloadIfStale } from './update';
 import { AutoStart, markUpdateReload, pageLoad, takeUpdateReload } from './utils/autoStart';
+import { cachedLoad, refreshEntryCopies } from './utils/entryCopies';
 import { firstAyahOn, loadLayout, pageIndex, pageWords, wordKey, type MushafLayout } from './mushaf/layout';
 import type { HafsMark, MushafMarks } from './mushaf/MushafView';
 import type { CompactAyah } from './services/quranData';
@@ -348,16 +349,37 @@ export const App: React.FC = () => {
   // a page left open across a deploy runs old code (update.ts): shown again with no session, it reloads onto a newer
   // build (checked once a minute at most; it was only after 5 min away, and a page he came back to sooner, or never
   // left, kept its old code against the server's new prompt: the two 11-09 sessions before 22:52)
+  // (and at once on a load Chrome may have served from its cache, Back/Forward or a discarded app restored, and on a
+  // page restored from the back-forward cache: 12-07 01:00, Back from «دليل البدء» ran the 11-21 build for 7 sessions;
+  // utils/entryCopies.ts. A session already started by then is never cut: the check reloads only when idle)
   useEffect(() => {
     let checkedAt = Date.now();
+    // (not while a start is still connecting: session.current is set only once the session is built)
+    const check = () => void reloadIfStale(() => !session.current && !startedAt.current, () => markUpdateReload());
     const onVis = () => {
       if (document.hidden || session.current || Date.now() - checkedAt < 60_000) return;
       checkedAt = Date.now();
-      // (not while a start is still connecting: session.current is set only once the session is built)
-      reloadIfStale(() => !session.current && !startedAt.current, () => markUpdateReload());
+      check();
     };
+    const onShow = (e: PageTransitionEvent) => {
+      if (!e.persisted) return;
+      checkedAt = Date.now();
+      check();
+    };
+    if (cachedLoad(PAGE_LOAD)) check();
     document.addEventListener('visibilitychange', onVis);
-    return () => document.removeEventListener('visibilitychange', onVis);
+    window.addEventListener('pageshow', onShow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pageshow', onShow);
+    };
+  }, []);
+
+  // a Back onto the app loads the copy Chrome cached, unasked (12-07 01:00: the 11-21 build): 3 s after load, ask the
+  // server for the addresses a Back can land on, so an old copy is replaced (utils/entryCopies.ts)
+  useEffect(() => {
+    const t = setTimeout(() => void refreshEntryCopies(location.pathname, location.search), 3000);
+    return () => clearTimeout(t);
   }, []);
 
   // the mode on the screen: its title, address and manifest (what «Install app» installs); the mushaf's data, once

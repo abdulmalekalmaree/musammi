@@ -162,10 +162,13 @@ export class FathPlayer {
     });
   }
 
+  /** (done() is what resolves play(): it clears `current` itself. It used to be cleared first, so done() took the clip for
+   *  an old one and play() never resolved: a fath stopped by a tap left the turn held and fathClip set for the rest of
+   *  the session, every reply muted «fath played» and the orb still a «stop the clip» button: 12-08 12:31 «الآن أحاول
+   *  إغلاق المايك ولا يغلق», 12-10 01:52 the same; archive/campaign-2026-12-15/I1.md #30) */
   stop(): void {
     const c = this.current;
     if (!c) return;
-    this.current = null;
     try {
       c.src.stop();
     } catch {
