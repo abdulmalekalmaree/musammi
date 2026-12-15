@@ -21,7 +21,7 @@ export function wordSpan(w: YouWord, key: string) {
  *  mushaf's words in its order, once, with the ayah numbers; no talk, no teacher, no wrong word, no repeat, no mark.
  *  Words not heard or not followed between two read right are written as read right (flowItems.ts); where he moved to
  *  another place a new line starts. quran: the riwaya's ayat the session ran in (services/quranData loadedQuran). */
-export function quranFlow(lines: { words?: YouWord[] }[], quran?: { id: number; a: number; t: string }[]) {
+export function quranFlow(lines: { who?: string; text?: string; words?: YouWord[] }[], quran?: { id: number; a: number; t: string }[]) {
   const rows: FlowItem[][] = [[]];
   for (const i of flowItems(lines, quran)) {
     if ('brk' in i) rows.push([]);

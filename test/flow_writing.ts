@@ -27,6 +27,7 @@ const M = (id: number, from: number, to?: number) => {
 };
 /** A saved line, compact: «~» before a place not followed; a number place (…999) is written as it is. */
 const L = (...xs: (number | string)[]) => ({
+  who: 'you',
   words: xs.map((x) => {
     if (typeof x === 'string') return W(x, false); // a word with no place: «(تلاوة لم أتابعها)», talk found elsewhere
     const at = Math.abs(x), id = Math.floor(at / 1000), k = at % 1000;
@@ -51,7 +52,8 @@ check('12-05 02:42 12:110 whole, on into 12:111, no mark', text(s0242) === `${M(
 // the opening word or two before a line's first words read right are written; not more, not for a lone word
 check('a line from an ayah\'s 2nd word, read on: its opening word written', text([L(3478001, 3478002)]) === M(3478, 0, 2), 0);
 check('a line from an ayah\'s 4th word: from there', text([L(3478003, 3478004)]) === M(3478, 3, 4), 0);
-check('a lone 2nd word: alone', text([L(3478001)]) === M(3478, 1, 1), 0);
+// a lone word with nothing read around it: not written (12-07 01:34, below)
+check('a lone 2nd word: not written', text([L(3478001)]) === '', 0);
 // 12-05 02:43, the same: «أن|هم» split over a cut (not followed)
 const s0243 = [L(1708000, 1708001), L(1708002, 1708003, 1708004), L(-1708005, 1708006, 1708007, 1708008), L(1708009)];
 check('12-05 02:43 a word split over a cut: written', text(s0243) === M(1708, 0, 9), text(s0243));
@@ -79,14 +81,16 @@ check('11-30 2:123 → 2:124 from its 16th word: a new line', text(baqara) === `
 const luqman = [L(...Array.from({ length: 13 }, (_, k) => 3478000 + k)), L(3478017, 3478018, 3478019, 3478020, 3478021)];
 check('11-27 31:14 a phrase left out (4 words) between runs: the mushaf\'s words', text(luqman) === M(3478, 0, 21), text(luqman));
 
-// lone words caught from talk or another ayah bridge nothing long: 11-21 11:37 («بما» 16:88, «من» 16:89 for 47:2),
-// 12-05 03:21 («الله» 4:165 from 4:79 «أطاع الله», then 4:165 from «أنزله»), 11-19 22:13 («خير» 27:91 for «خبير»)
+// lone words caught from talk or another ayah bridge nothing long, and are not written at all (owner 12-07 01:34: «لم
+// يكن ينبغي أن تبقى تلك الكلمة مكتوبة طائشة»): 11-21 11:37 («بما» 16:88, «من» 16:89 for 47:2), 12-05 03:21 («الله» 4:165
+// from 4:79 «أطاع الله», then 4:165 from «أنزله»: the passages in the order read, 4:165 first), 11-19 22:13 («خير» 27:91
+// for «خبير»)
 const lone = [L(1994010), L(1995007)];
-check('11-21 two lone words 9 apart: no ayah made of them', text(lone) === `${M(1994, 10, 10)} / ${M(1995, 7, 7)}`, text(lone));
+check('11-21 two lone words 9 apart: not written', text(lone) === '', text(lone));
 const s0321 = [L('يَشْهَدُ', 'بِمَآ'), L(657006, 657007, 657008), L(657001), L(571005, 571006, 571007, 571008, 571009, 571010, 571011, 571999)];
-check('12-05 03:21 a lone word 4 words before a run: a new line', text(s0321) === `${M(571, 5)} / ${M(657, 1, 1)} / ${M(657, 6, 8)}`, text(s0321));
+check('12-05 03:21 a lone word 4 words before a run: not written', text(s0321) === `${M(571, 5)} / ${M(657, 6, 8)}`, text(s0321));
 const khabir = [L(3243014, 3243015, 3243016, 3243017, 3243999), L(-3244000), L(3244004)];
-check('11-19 27:90 → a lone «خير» of 27:91: a new line', text(khabir) === `${M(3243, 14)} / ${M(3244, 4, 4)}`, text(khabir));
+check('11-19 27:90 → a lone «خير» of 27:91: not written', text(khabir) === M(3243, 14), text(khabir));
 
 // 11-19 21:08, 26:158 → 26:160: 26:159 (5 words) said, not followed: written between two runs
 const shuara = [L(3085006, 3085007, 3085008, 3085009, 3085999), L('(تلاوة لم أتابعها)'), L(3087000, 3087001, 3087002, 3087003, 3087999)];
@@ -119,6 +123,48 @@ check('a word written from the mushaf, never as heard', text([{ words: [W('لا'
 check('no «⋯» anywhere', [s0242, sajda, baqara, luqman, lone, again].every((l) => no(text(l))), 0);
 // without the mushaf (not loaded): the words read right alone, a new line between two that are not neighbours
 check('without the mushaf: words read right, new lines', text(sajda, null) === `${M(3498, 1, 1)} / ${M(3498, 3, 5)} / ${M(3498, 8)} ${M(3499, 0, 1)}`, text(sajda, null));
+
+// ── 12-07/12-08 (owner's screen recordings; archive/campaign-2026-12-15/V1-instructions.md #17 #18) ──
+const T = (t: string) => ({ who: 'teacher', text: t });
+// #17 12-07 01:34 (rec 00:54-01:23 «كتب «إن الذين كفروا وظلموا»، وأنا لم أقرأها… لم يكن ينبغي أن تبقى تلك الكلمة مكتوبة
+// طائشة»): 4:165 read; «من يطع» (4:80) got «أعِد»; then «إن الذين كفروا وصدوا عن سبيل الله قد ضلوا ضلالا بعيدا» (4:166),
+// saved with «إن الذين كفروا» on 4:167's head (same opening) and «الله» on 4:167's 7th word. Before: «… بعيدا ١٦٦ إن الذين
+// كفروا وظلموا لم يكن الله». Now: 4:165 and 4:166, nothing of 4:167.
+const s0134 = [
+  L(657000, 657001, 657002, 657003, 657004, 657005),
+  L(657006, 657007, 657008, 657009, 657010, 657011, 657012, 657999),
+  L('(تلاوة لم أتابعها)'),
+  T('أعِد'),
+  { who: 'you', text: 'رسول فقد أطاع الله.' },
+  L(658004, 658005, 658006, 658007, 658008, 658009, 658010, 658999, 659000, 659001, 659002, -659003, -659004, -659005, 659006),
+  { who: 'you', text: 'ام' },
+];
+check('#17 12-07 01:34 no stray «الله», no 4:167 head put there', text(s0134) === `${M(657, 0)} ${M(658, 0)}`, text(s0134));
+check('#17 the same without the «أعِد»', text(s0134.filter((l) => l.who !== 'teacher')) === `${M(657, 0)} ${M(658, 0)}`, 0);
+// …but 4:167's head read after 4:166 read: written
+check('#17 4:166 read, then 4:167 opened: written', text([L(...Array.from({ length: 11 }, (_, k) => 658000 + k), 658999), L(659000, 659001, 659002)]) === `${M(658, 0)} ${M(659, 0, 2)}`, 0);
+check('#17 4:167 read on past its head: written', text([L(657010, 657011, 657012, 657999), L(658004, 658005, 658006, 658007, 658008, 658009, 658010, 658999, 659000, 659001, 659002, 659003, 659004)]) === `${M(657, 10)} ${M(658, 0)} ${M(659, 0, 4)}`, 0);
+// a lone word inside his recitation stays (12-05 02:42's «ولا» above); a lone word one word after the passage stays too
+// (the next word he reads, its line still coming)
+check('a lone word a word after the passage: written', text([L(3478000, 3478001, 3478002), L(3478004)]) === M(3478, 0, 4), 0);
+
+// #18 12-08 12:11 (rec 00:26, checked on the audio: «فأنى تصرفون، فلم يعرف. أنا قلت: فأنى تؤفكون»): «أعِد» after «فأنى
+// تؤفكون», then on from 39:8: «تُصْرَفُونَ» was written as read (W1's fill of 1 word). Now: not written, a new line.
+const s1211 = [
+  L(4057025, 4057026, 4057027, 4057028, 4057029, 4057030, 4057031, 4057032, 4057033),
+  L(4057034),
+  T('أعِد'),
+  L(-4057035, 4057999, 4058000, 4058001, 4058002, 4058003, 4058004, 4058005, 4058006, 4058007, 4058008),
+  L(4058009, 4058010),
+  L(-4058011, 4058012, 4058013, 4058014, 4058015, 4058016),
+];
+check('#18 12-08 12:11 the word «أعِد» was given on: not written as read', text(s1211) === `${M(4057, 25, 34)} / ${M(4058, 0, 16)}`, text(s1211));
+check('#18 the same without the «أعِد»: W1 fills it', text(s1211.filter((l) => l.who !== 'teacher')) === `${M(4057, 25)} ${M(4058, 0, 16)}`, 0);
+check('#18 salat «سبحان الله» the same', text(s1211.map((l) => (l.who === 'teacher' ? T('سبحان الله') : l))) === `${M(4057, 25, 34)} / ${M(4058, 0, 16)}`, 0);
+// he read the place again after the «أعِد»: the word lost in his repeat is written
+const again1 = [L(3478000, 3478001, 3478002, 3478003, 3478004, 3478005), T('أعِد'), L(3478004, 3478005, -3478006, 3478007, 3478008)];
+check('#18 read again after «أعِد», a word lost in the repeat: written', text(again1) === M(3478, 0, 8), text(again1));
+// a «أعِد» on talk (no place) stops no fill (the 01:34 case above)
 
 // The places themselves (review R1 §2): a place is the ayah's printed word, and the tracker's words are normalized ones.
 // No ayah of any riwaya has the two counts differ today: each one, written whole as the session writes it (youWords:
