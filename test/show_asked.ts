@@ -4,6 +4,8 @@
 // Run:   node /tmp/hw/show_asked.mjs   (exit 1 on a failure)
 import { readFileSync } from 'node:fs';
 import { askedToSee } from '../client/src/live/requests';
+import { systemInstruction } from '../client/src/live/prompt';
+import { riwayaOf } from '../client/src/live/riwayat';
 
 const cases: [string, boolean][] = [
   ['أرني الآية', true],
@@ -11,6 +13,11 @@ const cases: [string, boolean][] = [
   ['وريني الآية عافاك', true],
   ['فين هي هاد الآية؟', true],
   ['أظهر الكتابة', true],
+  // 12-08 12:31:18 139-149 s (S2 §2.1): he asked for the rest of the ayah in writing on the talk screen; the session was
+  // frozen then (the fath clip's tap, bf866f7), his words never sent. The app lets these through; the prompt maps them.
+  ['أظهر الآية', true],
+  ['أظهر بقية الآية', true],
+  ['أظهر لي بقية الآية', true],
   ['اعرضها لي من فضلك', true],
   ['افتح لي المصحف', true],
   ['لكن الله يشهد بما أنزل إليك.', false],
@@ -71,6 +78,13 @@ for (const r of ['warsh', 'qaloon', 'hafs', 'shouba', 'bazzi', 'qumbul', 'doori'
       if (askedToSee(text)) { fails++; console.log(`FAIL  ${r} ${q[i].s}:${q[i].a} reads as a request: «${text.slice(0, 120)}»`); break; }
     }
   }
+}
+// the prompt sends «أظهر (بقية) الآية» to show_ayah of the current ayah, as «أرني الآية» (talk screen; and the mushaf page)
+{
+  const talk = systemInstruction(riwayaOf('warsh')), page = systemInstruction(riwayaOf('warsh'), 'mushaf');
+  const ok = /«أظهر بقية الآية» → استدعِ show_ayah بالآية الحالية/.test(talk) && /«أظهر الآية» → استدعِ show_ayah بها/.test(page);
+  console.log(`${ok ? 'PASS' : 'FAIL'}  the prompt maps «أظهر الآية» / «أظهر بقية الآية» to show_ayah`);
+  if (!ok) fails++;
 }
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);
