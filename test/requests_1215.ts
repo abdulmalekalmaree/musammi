@@ -131,6 +131,7 @@ const span = async (s: number, a: number, b: number) => {
 };
 
 
+const bare = (t: string) => t.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '');
 const last = () => events.filter((e) => e.startsWith('mushaf ')).at(-1) ?? '';
 const reset = () => {
   S.stopMushaf();
@@ -181,6 +182,67 @@ check('12-10 16:18 225 s: «اقرأ الآية التالية.», nothing playe
 await played();
 r = await call('play_recitation', { surah: 40, from_ayah: 40 }, 'التالية');
 check('then «التالية» after that playback: 40:37', /سورة غَافِر 37$/.test(last()), last());
+await played();
+
+// ── #15 ──
+const hear = async (text: string) => {
+  S.handle({ serverContent: { inputTranscription: { text: text + ' ' } } });
+  await sleep(700);
+  S.finishYou?.();
+  S.you = '';
+};
+const ayah = (s: number, a: number) => mushaf.quran.find((x) => x.s === s && x.a === a)!;
+const words = (s: number, a: number) => ayah(s, a).t.split(' ').filter((w: string) => !/^[٠-٩۝]+$/.test(w));
+// 12-07 21:12:57: the fath on «أعِد» in 33:24 ran to «عليهم»; his «أكمل.» 13 s later got nothing
+const fathAt = (s: number, a: number, w: number) => {
+  reset();
+  S.heardLast = { kind: 'fath', span: {}, words: '', at: Date.now() - 13000 };
+  S.fathEnd = { s, a, w };
+  S.cutCount++;
+};
+const k = words(33, 24).findIndex((w: string) => w.startsWith('عَلَيْهِمُ'));
+fathAt(33, 24, k);
+await hear('أكمل.');
+check('12-07 21:12: «أكمل.» 13 s after the fath (33:24 to «عليهم»): the rest of 33:24, from «إن الله»', bare(last()).includes('الأحزاب 24 «إن الله') && [...sent.map((m) => m.realtimeInput?.text ?? ''), S.noteOnReopen ?? ''].some((t) => /طلب القارئ أن يكمل التسجيل/.test(t)), `${last()} k=${k}`);
+await played();
+fathAt(33, 24, words(33, 24).length - 1);
+await hear('واصل');
+check('a fath that ended at the ayah\'s end: «واصل» plays the next ayah (33:25)', /سورة الأحزَاب 25$/.test(last()), last());
+await played();
+reset();
+S.lastPlayed = { s: 67, from: 1, to: 3 };
+S.heardLast = { kind: 'ayat', s: 67, from: 1, to: 3, at: Date.now() - 30000 };
+S.mushafEndAt = Date.now() - 5000;
+S.cutCount++;
+await hear('زيد');
+check('«زيد» 5 s after 67:1–3 played: 67:4–6', /سورة المُلك 4–6$/.test(last()), last());
+await played();
+fathAt(33, 24, k);
+S.heardLast.at = Date.now() - 25000;
+await hear('أكمل');
+check('25 s after the fath: nothing', last() === '', last());
+fathAt(33, 24, k);
+S.lastRecitedAt = Date.now() - 2000;
+await hear('أكمل');
+check('he recited since the fath: nothing (his own «أكمل» is not the recording\'s)', last() === '', last());
+S.lastRecitedAt = 0;
+fathAt(33, 24, k);
+S.cuts.push({ at: Date.now(), said: '', ear: { heard: { text: 'إن الله كان غفورا رحيما' } } });
+await hear('أكمل');
+check('the second ear heard recitation, not «أكمل»: nothing (made up)', last() === '' && events.some((e) => /no request: not played/.test(e)), events.slice(-2).join(' | '));
+S.cuts.pop();
+fathAt(33, 24, k);
+await hear('أكمل قراءتك');
+check('more than the word («أكمل قراءتك»): left to the model', last() === '', last());
+fathAt(33, 24, k);
+S.praying = true;
+await hear('أكمل');
+check('in salat: nothing', last() === '', last());
+S.praying = false;
+fathAt(33, 24, k);
+S.handle({ serverContent: { inputTranscription: { text: 'أكمل ' } } }); // the model's call comes while the app looks at it
+r = await call('play_recitation', { surah: 33, from_ayah: 25 }, 'أكمل');
+check('the model calls play_recitation on the same «أكمل» after the app went on: not run', bare(last()).includes('الأحزاب 24 «إن الله') && events.some((e) => /went on with the recording/.test(e)), last());
 await played();
 
 S.stopMushaf();

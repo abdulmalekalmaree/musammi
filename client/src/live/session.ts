@@ -31,7 +31,7 @@ import { isNumberWord, joinLetters, readRunAfter, type ReadRun, type FarshHeard,
 import { normalizeTranscript } from '../utils/arabic';
 import { libraryNote, riwayaBrief } from './prompt';
 import { translationTool, foreignReply, readingTranslation, readingSpoke, readingGenerationEnd, endReading } from '../translations/tool'; // the translation tool (client/src/translations/)
-import { marksOf, namesAnEnd, phraseSpan, printedWords, recitationSpan, reciterOf, RECITERS, recitersText, surahWords, type AyahWords, type Span } from './audio';
+import { marksOf, namesAnEnd, phraseSpan, printedWords, recitationSpan, reciterOf, RECITERS, recitersText, surahWords, type AyahWords, type Span, type WordPlace } from './audio';
 import { FathPlayer } from './fath';
 import { riwayaOf, type RiwayaKey } from './riwayat';
 import { frameLevel, holdsStopWord, StopListener } from './stopword';
@@ -501,6 +501,12 @@ type Word = keyof typeof WORDS;
 // teacher's reply, so a «أعِد» is judged on them at once. Only when the last stretch's words are not in yet does the
 // «أعِد» wait, this long at most, then it plays as the teacher said.
 const EAR_WAIT_MS = 500;
+// «أكمل» right after the reciter's recording (a fath or a playback) goes on with that recording (owner 12-07 21:12,
+// 02:23-02:47: «عندما يشتغل القارئ، فقلت له بعد ذلك «أكمل»… ينبغي أن يتم تشغيل ما يلي ذلك من القراءة نفسها»; session
+// 21-12-57: a fath clip at 120 s, his «أكمل.» at ~133 s, nothing). The whole stretch is the word, said this soon after
+// the recording ended, he recited nothing since. Not «أُكمل» of his own after a «أعد» (TALK): no recording before it.
+const CONTINUE_ME = /^(و|ف)?(اكمل|كمل|كملها|كملي|واصل|تابع|زيد|زد|زيدني|زدني|استمر)( (لي|ليا|القراءه|التلاوه|من فضلك|عافاك|لو سمحت|يا شيخ))*$/;
+const CONTINUE_MS = 20_000;
 const EAR_BEFORE_MS = 30_000; // how far before the stretches the second ear heard a word left out still counts against its reading
 const EAR_YIELD_BYTES = 45_000; // ~1 s of audio waiting in the teacher's socket: the ear's copy is not sent
 const REDO_REPLAY_MS = 120_000; // «شغّل ما قلت» after talk about a «أعد»: the recitation it was about, this long after
@@ -836,6 +842,10 @@ export class RecitationSession {
   private fath = new FathPlayer(() => this.outCtx, (w) => this.ev.onEvent(w));
   private fathClip = false; // the recorded fath is playing: the turn stays closed and the mic goes nowhere
   private fathClipEnd = 0;
+  private fathEnd: { s: number; a: number; w?: number } | null = null; // where the last fath clip ended (CONTINUE_ME)
+  private mushafEndAt = 0; // when the last recording of the mushaf stopped (CONTINUE_ME)
+  private continued = -1; // the stretch (cutCount) whose «أكمل» was looked at: once a stretch
+  private continuing = false; // a «أكمل» is being checked: a play_recitation of the model's waits for it
   /** What he heard last, for his «أعد» (repeatHeard): the teacher's words as played, the recorded correction word, a fath,
    *  ayat of the recorded mushaf. genBufs: the teacher's audio of the generation being played. */
   private heardLast: ({ kind: 'teacher'; bufs: AudioBuffer[] } | { kind: 'word'; w: Word } | { kind: 'fath'; span: Span; words: string } | { kind: 'ayat'; s: number; from: number; to: number }) & { at: number } | null = null;
@@ -3058,6 +3068,7 @@ export class RecitationSession {
       this.fathClip = false;
       this.fathClipEnd = Date.now();
       this.heardLast = { kind: 'fath', span, words: next, at: Date.now() };
+      this.fathEnd = span.to ? { s: span.s, a: span.to.ayah, w: span.to.word } : null;
       if (!this.stopped) this.reopen();
       return;
     }
@@ -3073,7 +3084,7 @@ export class RecitationSession {
    *  (tracker.fathPlace) to the reciter's next stop, never the middle of a jumla (owner 2026-11-13; audio.ts
    *  stopsAfter): the waqf mark the tracker's words end at if he stops there, else on to the next one he stops at, or
    *  to the ayah's end, and past it when he joins the next ayah to it. `words`: the mushaf's words the clip holds. */
-  private async fathSpan(): Promise<(Span & { words: string }) | null> {
+  private async fathSpan(): Promise<(Span & { words: string; s: number; to?: WordPlace }) | null> {
     const m = this.deps.mushaf;
     const p = this.tracker.fathPlace();
     if (!p) return null;
@@ -3088,7 +3099,7 @@ export class RecitationSession {
       .filter((x) => x.s === s && x.a >= p.ayah.a && x.a <= to.ayah)
       .flatMap((x) => printedWords(x).slice(x.a === p.ayah.a ? p.word : 0, x.a === to.ayah ? (to.word ?? Infinity) + 1 : undefined))
       .join(' ');
-    return { ...r, words };
+    return { ...r, words, s };
   }
 
   /** The recording of the ayah he is in, fetched now so that a fath in it starts at once (once per ayah). */
@@ -3613,6 +3624,7 @@ export class RecitationSession {
             this.send({ realtimeInput: { text: `(ملاحظة آلية من التطبيق: طلب القارئ سماع ما قاله، فيشغّل له التطبيق تسجيل المقطع الذي حكمتَ عليه (${Math.round(sec)} ثوانٍ). لا تقل شيئاً، وما يصلك بعده كلامه الجديد.)` } });
           }
         }
+        if (CONTINUE_ME.test(plain(this.you).trim()) && talk) void this.continueIfAsked();
         const said = plain(this.you);
         // «يكفي», «صافي»: talk, not an ayah that has «حسبك» in it (8:64) or the like
         if (this.lesson && asked(said).stop && this.tracker.matched - this.youMatched <= 1) this.endLesson(`«${said.trim().slice(0, 30)}»`);
@@ -4214,6 +4226,67 @@ export class RecitationSession {
     if (this.ready && !this.closing) this.send({ realtimeInput: { text: note } });
     else this.noteOnReopen = note;
     return r;
+  }
+
+  /** His «أكمل» / «واصل» / «زيد» (CONTINUE_ME), the whole stretch, CONTINUE_MS at most after the reciter's recording
+   *  stopped (a fath clip, or ayat played), with no words of his followed since: that recording goes on from where it
+   *  stopped. After a fath, the rest of the ayah the clip ended in (the next ayah when it ended at the ayah's end);
+   *  after ayat, as many again after them (as «التالية»). Not in salat, the exam or a lesson (it moves itself), not
+   *  while anything plays. When the second ear, which heard the same stretch, wrote two words or more and none of a
+   *  request, the transcription made it up (as madeUp): nothing is played. */
+  private async continueIfAsked() {
+    if (this.continued === this.cutCount) return; // (the stretch's words come in pieces)
+    const h = this.heardLast;
+    const end = h?.kind === 'fath' ? h.at : h?.kind === 'ayat' ? Math.max(h.at, this.mushafEndAt) : 0;
+    if (!end || Date.now() - end > CONTINUE_MS || this.praying || this.exam || this.lesson || this.stopped) return;
+    if (this.mushafAudio || this.fathClip || this.myVoice || this.lastRecitedAt > end) return;
+    const place = h!.kind === 'fath' ? this.fathEnd : h!.kind === 'ayat' ? this.lastPlayed : null;
+    if (!place) return;
+    this.continued = this.cutCount;
+    this.continuing = true;
+    try {
+      const c = this.cuts.at(-1), said = plain(this.you).trim();
+      for (let i = 0; i < EAR_WAIT_MS / 50 && c?.ear && c.ear.heard === undefined; i++) await new Promise((r) => setTimeout(r, 50));
+      const heard = plain(c?.ear?.heard?.text ?? '').trim();
+      const ws = heard.split(/\s+/).filter((w) => w.length >= 2);
+      if (ws.length >= 2 && !ws.some((w) => CONTINUE_ME.test(w) || ASKS_STEM.test(w))) {
+        this.ev.onEvent(`«${said}» after the recording: the second ear heard «${heard.slice(-60)}», no request: not played`);
+        return;
+      }
+      if (this.mushafAudio || this.fathClip || this.stopped) return;
+      const m = this.deps.mushaf;
+      const count = m.surahs.find((x) => x.no === place.s)?.ayah_count ?? 0;
+      let args: { surah: number; from_ayah: number; to_ayah?: number; from_word?: number };
+      if ('from' in place) {
+        const n = place.to - place.from + 1;
+        if (place.to >= count) return void this.ev.onEvent(`«${said}» after ${place.s}:${place.to}, the surah's last ayah: nothing played`);
+        args = { surah: place.s, from_ayah: place.to + 1, to_ayah: Math.min(count, place.to + n) };
+      } else {
+        const ayah = m.quran.find((x) => x.s === place.s && x.a === place.a);
+        const words = ayah ? printedWords(ayah).length : 0;
+        if (place.w !== undefined && place.w + 1 < words) args = { surah: place.s, from_ayah: place.a, from_word: place.w + 2 };
+        else if (place.a < count) args = { surah: place.s, from_ayah: place.a + 1 };
+        else return void this.ev.onEvent(`«${said}» after a fath at the surah's end: nothing played`);
+      }
+      const r = await recitationSpan(m, { ...args, reciter: this.prefReciter || undefined }, place.s);
+      if ('error' in r || this.mushafAudio || this.fathClip || this.stopped) return;
+      const played = r.ayat.length ? { s: place.s, from: r.ayat[0].a, to: r.ayat[r.ayat.length - 1].a } : null;
+      if (played) [this.lastPlayed, this.heardLast] = [played, { kind: 'ayat', ...played, at: Date.now() }];
+      this.ev.onEvent(`«${said}» after the ${h!.kind === 'fath' ? 'fath' : 'recording'}: on from ${args.surah}:${args.from_ayah}${args.from_word ? '@' + args.from_word : ''}`);
+      const what = played && played.to > played.from ? `الآيات ${played.from}–${played.to}` : `بقية الآية ${args.from_ayah}`;
+      const note = `(ملاحظة آلية من التطبيق: طلب القارئ أن يكمل التسجيل، فيتلو التطبيق الآن ما بعد ما سمع: ${args.from_word ? what : played && played.to > played.from ? what : `الآية ${args.from_ayah}`} بصوت ${r.span.reciter}. اسكت حتى ينتهي، ولا تستدعِ play_recitation لهذا.)`;
+      if (this.ready && !this.closing) this.send({ realtimeInput: { text: note } });
+      else this.noteOnReopen = note;
+      this.playMushaf(r.span.url, r.span.start, r.span.end, r.label, !holdsStopWord(r.heard ?? r.ayat), r.ayat, r.span.reciter);
+    } finally {
+      this.continuing = false;
+    }
+  }
+
+  /** A play_recitation of the model's while a «أكمل» is checked: waits for it (EAR_WAIT_MS and the span, ~1.5 s at most). */
+  private async continueChecked(): Promise<boolean> {
+    for (let i = 0; i < 30 && this.continuing; i++) await new Promise((r) => setTimeout(r, 50));
+    return true;
   }
 
   /** «استمع» / «من هنا» in the page's ayah menu: ayat `from`..`to` of a surah from the recorded mushaf, `times` times,
@@ -4991,6 +5064,10 @@ export class RecitationSession {
           response = { result: 'لم يُنفَّذ: لم يكبّر ولم يقل إنه سيصلّي. لا تقل شيئاً وتابع الاستماع.' };
         } else if (c.name === 'prayer_mode') {
           this.setPraying(Boolean(args.on));
+        } else if (c.name === 'play_recitation' && this.continuing && (await this.continueChecked()) && this.mushafAudio) {
+          // his «أكمل» after a recording: the app went on with it (continueIfAsked); the model's own pick is not played
+          this.ev.onEvent('tool play_recitation on «أكمل»: the app went on with the recording, not run');
+          response = { result: 'لم يُنفَّذ: طلب القارئ أن يكمل التسجيل، فأكمله التطبيق من حيث وقف. اسكت حتى ينتهي.' };
         } else if (c.name === 'play_recitation' && this.mushafAudio) {
           // A recording is playing: nothing he says reaches the teacher meanwhile (the mic goes to the stop word alone,
           // a typed request stops the recording first), so this call answers no request of his. The model chaining by
@@ -5399,6 +5476,7 @@ export class RecitationSession {
     if (!el) return;
     if (byHim && this.lesson && !this.lesson.waiting) queueMicrotask(() => this.playedOut());
     this.mushafAudio = null;
+    this.mushafEndAt = Date.now();
     this.stopListener?.close();
     this.stopListener = null;
     el.pause();
