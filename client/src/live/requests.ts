@@ -15,6 +15,7 @@ export interface Asked {
   stop?: boolean; // «يكفي», «حسبك», «صافي», «باراكا», «توقف»
   part?: Part; // «الحزب», «نصف الحزب», «ربع الحزب», «الثمن» / «التمن» (user 2026-11-09: «حفظني ربع الحزب», «اقرأ الحزب 5»)
   hizb?: number; // «الحزب 5», «الحزب الخامس», «حزب خمسة», «الحزب الخامس والعشرين»: which hizb (1–60)
+  whole?: boolean; // «سورة الملك كلها», «السورة كاملة», «… إلى الأخير», «حتى آخرها»: to the surah's last ayah
 }
 
 /** A part of the mushaf in the Maghribi division: 60 ahzab, each of 2 halves, 4 quarters, 8 athman. */
@@ -118,6 +119,9 @@ export function asked(said: string): Asked {
   else if (/(^| )(ال)?(نصف|نص) (ال)?حزب/.test(t)) out.part = 'nisf';
   else if (/(^| )(ال)?حزب( |$)/.test(t)) out.part = 'hizb';
   if (out.part) out.hizb = hizbNumber(t);
+  // the whole surah: a surah named and «كلها», «كاملة», «إلى الأخير», «حتى آخرها» (L1 12-15: «شغّل سورة الملك كلها آية آية إلى
+  // الأخير», the model left to_ayah out and 67:1 alone played). Not a part of a hizb, a page or a lesson («حفّظني السورة كلها»)
+  if (/(^| )(ال)?سوره( |$)/.test(t) && !out.part && !out.page && !out.talqin && (/(^| )(كلها|كامله|كاملا|بكاملها|باكملها)( |$)/.test(t) || /(^| )(الي|حتي) (الاخير|اخرها|النهايه|نهايتها|اللخر|للخر)( |$)|(^| )(للاخر|للاخير|لللخر)( |$)/.test(t))) out.whole = true;
   for (const k of Object.keys(out) as (keyof Asked)[]) if (out[k] === undefined) delete out[k];
   return out;
 }
@@ -275,6 +279,11 @@ export function askedRange(args: PlaceArgs, want: Asked, last: Played | null, ay
     out.surah = last.s;
   } else if (want.chunk || want.ayat) {
     n = (want.chunk ?? want.ayat)!;
+    from ||= 1;
+  } else if (want.whole && !Number(args.to_ayah) && s) {
+    // the whole surah, and the model left its end out (one ayah would play): to its last ayah. An end it gave stays (a
+    // count past this riwaya's is mapped after: session.ts)
+    n = Infinity;
     from ||= 1;
   } else return { args: out, times, fixed };
   const count = ayahCount(Number(out.surah) || s);

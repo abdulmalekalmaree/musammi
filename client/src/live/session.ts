@@ -670,13 +670,20 @@ const latin = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\
 const PRAISE_AFTER_REDO_MS = 30_000; // on the page: «أحسنت» this soon after a played «أعد» answers his correction
 
 // The model sometimes "says" placeholders instead of staying silent: <no speech>, {pause}, *صمت تام*, <!-- … -->, ___, and
-// an unclosed «<! السكوت» (requests test 11-09: written and spoken on the lesson's turns)
+// an unclosed «<! السكوت» (requests test 11-09: written and spoken on the lesson's turns), and a stage direction in round
+// or square brackets at the head of the reply, closed or not yet («(سكتُّ لإتمام قراءتك)» played before its «أعِد», L1
+// 12-15 r49). (Brackets inside a reply stay: «في قوله تعالى (من الصادقين)…», 2 of 1359 teacher lines in his sessions.)
+// The mushaf's words quoted with the first one's «و»/«ف» left out are a quote too (12-08 10:13:51 490 s: «كفى بالله وكيلا.»
+// for 33:48's «وَكَف۪ىٰ بِاللَّهِ وَكِيلاٗۖ», played over him on the page as an unasked fath; FG/S2 9)
+const CONJ = ['و', 'ف'];
+const STAGE_HEAD = /^\s*(?:[(\[][^)\]]*(?:[)\]]|$)\s*)+/;
 // Said over the teacher's answer without asking it to stop.
 const BACKCHANNEL = new Set(['طيب', 'نعم', 'اي', 'ايوه', 'اه', 'ها', 'جميل', 'صحيح']);
 
 export function cleanSpoken(text: string): string {
   const t = text
     .replace(/<!--[\s\S]*?-->|<[^>]*>|<![^>]*$|\{[^}]*\}|\*[^*]*\*/g, ' ')
+    .replace(STAGE_HEAD, ' ')
     .replace(/[_\-—–​۔…]+/g, ' ') // (۔ the Urdu full stop: «۔۔۔ تَنظُرُونَ ۖ» hid a quote from the fath check, 11-09 campaign)
     // a letter of another script inside an Arabic word is noise from the model («അعِد.»: a Malayalam letter for the alif of
     // the correction word, shown and spoken so, 11-27 20:57): at the word's head it stands for its alif, elsewhere it is
@@ -2926,7 +2933,7 @@ export class RecitationSession {
   private mayQuote(norm: string, upTo = 3): boolean {
     if (!(this.recitingNow() || this.lesson?.waiting || this.pageNoFath()) || this.fathPending || this.afterTool || this.exam || this.praying) return false;
     const ws = norm.split(' ').filter((w) => w.length >= 2);
-    return ws.length > 0 && ws.length < upTo && ws.every((w) => this.tracker.isNear(w));
+    return ws.length > 0 && ws.length < upTo && ws.every((w, i) => this.tracker.isNear(w) || (i === 0 && CONJ.some((c) => this.tracker.isNear(c + w))));
   }
 
   /** On the mushaf page: praise said while he recites on, with nothing to praise him for. 2026-11-19 21:08: «أحسنت، بارك
@@ -3043,7 +3050,7 @@ export class RecitationSession {
 
   /** Three or more words that read in order at a place near the reciter's. */
   private isQuoting(norm: string): boolean {
-    return norm.split(' ').filter((w) => w.length >= 2).length >= 3 && this.tracker.asPrinted(norm) !== undefined;
+    return norm.split(' ').filter((w) => w.length >= 2).length >= 3 && ['', ...CONJ].some((c) => this.tracker.asPrinted(c + norm) !== undefined);
   }
 
   /** Every word of the last stretch matched the mushaf and it stopped inside an ayah: a «أعد» there is a false
@@ -5192,7 +5199,9 @@ export class RecitationSession {
     // the ayah before his place (S2 bug 9: 12-08 12:15:07 26 s, «أسألك ما الآية التي قبلها؟» at 39:9 answered with 39:8
     // recited in the model's own voice, Hafs spelling, against the prompt): a reply before play_recitation is called is
     // muted and the model told to call it for that ayah, so that the recording is heard
-    const here = this.tracker.ayahAt(this.tracker.at() - 1) ?? this.current;
+    // («it» is the ayah of the last word he read; with nothing read since his place was set, a resume or a page opened at
+    // an ayah's head, the ayah he stands at: L1 12-15, resumed at Warsh 39:9 w0, 39:7 was asked for)
+    const here = (this.tracker.matched > 0 ? this.tracker.ayahAt(this.tracker.at() - 1) : undefined) ?? this.current;
     if (!ask && PREV_ASK.test(said) && !this.praying && !this.exam && !this.lesson && here && here.a > 1 && !(this.dataAsk?.tool === 'play_recitation' && Date.now() - this.dataAsk.at < DATA_ASK_MS)) {
       this.dataAsk = { tool: 'play_recitation', at: Date.now(), called: false, s: here.s, a: here.a - 1 };
       this.ev.onEvent(`asks play_recitation ${here.s}:${here.a - 1}: «${said.slice(0, 40)}»`);

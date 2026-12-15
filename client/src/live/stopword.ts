@@ -30,9 +30,14 @@ const MAX_FAILS = 3; // connections in a row that never came up or dropped at on
 const LIVED_MS = 5000; // a connection that lasted this long was no failure
 
 // «حسبك» alone, vowelled or not, not «حسبكم» nor part of «فحسبك»; the transcript may join words with a dot («حسبك.حسبك.»).
-// («أسكت», «إسكت»: the hamza the transcript may put on «اسكت»)
+// («أسكت», «إسكت»: the hamza the transcript may put on «اسكت»; the Persian/Urdu letter forms folded first: with no language
+// named the transcription writes «اسکت», Persian kaf U+06A9, for his «اسكت»: the first window's final in 10 of 10 probes
+// of L1's two «اسكت» clips (SMALL16 12-16), which matched nothing, so the playback ran on (L1: 1 run of 2) or stopped a
+// window later when the overlap held the word again)
 const wordOf = (words: string[]) => new RegExp(`(^|[^ء-ي])(${words.join('|')})(?=[^ء-ي]|$)`, 'g');
-const bare = (t: string) => t.replace(/[\u064B-\u0652\u0670]/g, '').replace(/(^|[^ء-ي])[أإآ]سكت(?=[^ء-ي]|$)/g, '$1اسكت');
+const bare = (t: string) =>
+  t.replace(/\u06A9/g, 'ك').replace(/[\u06CC\u06D2]/g, 'ي').replace(/[\u06C1\u06BE\u06D5]/g, 'ه')
+    .replace(/[\u064B-\u0652\u0670]/g, '').replace(/(^|[^ء-ي])[أإآ]سكت(?=[^ء-ي]|$)/g, '$1اسكت');
 export const saysStop = (text: string, words: string[] = STOP_WORDS) => wordOf(words).test(bare(text));
 // The final holds the word and nothing else («حسبك», «حسبك.», «حسبك حسبك.»): what he says to stop it. A hit on the
 // recitation itself comes inside its words («عليك البلاغ» → «حسبك البلاغ»).
