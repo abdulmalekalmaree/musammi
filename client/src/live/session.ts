@@ -35,7 +35,7 @@ import { marksOf, namesAnEnd, phraseSpan, printedWords, recitationSpan, reciterO
 import { FathPlayer } from './fath';
 import { riwayaOf, type RiwayaKey } from './riwayat';
 import { frameLevel, holdsStopWord, StopListener } from './stopword';
-import { asked, askedRange, askedToPlay, askedToSee, partRange, PART_NAME, thinPlayRequest, type Athman, type Played } from './requests';
+import { asked, askedRange, askedToPlay, askedToSee, partRange, PART_NAME, thinPlayRequest, unreadPlay, type Athman, type Played } from './requests';
 import { namedPassage, passageEnd, type Passage } from './passage';
 import { QUIET, QuietGain, SALAT_GAIN } from './quiet';
 import { similarAyah, twinSlip, twinWording, warmTwins } from './similar';
@@ -131,6 +131,7 @@ export interface SessionDeps {
   library: (book: string, query: string) => Promise<Record<string, unknown>>;
   nextExamQuestion: (opts: { surah?: number; juz?: number }) => Promise<{ n: number; title: string; cue: string; question: string; expected: string; ayat: { s: number; a: number }[] }>;
   resume?: Place & { ago: number }; // the last session stopped here a few minutes ago (ago: minutes)
+  saved?: Place & { ago: number }; // where the last session stopped, however long ago (play_recitation last_read: unreadPlay)
   options?: Options; // the saved settings (set_option with save=true), applied at the start
   setOption?: (name: OptionName, value: string, save: boolean) => void; // the app's side of a setting (the screen, storage)
   record?: (stream: MediaStream) => () => void; // keeps the session's audio (recorder.ts, the owner only); returns its stop
@@ -153,6 +154,7 @@ const WS_BASE = 'wss://generativelanguage.googleapis.com/ws/google.ai.generative
 const ARABIC = /[ء-ي]/;
 const QUOTA = /quota|RESOURCE_EXHAUSTED|rate.?limit|exceeded/i;
 const QUOTA_MSG = 'انتهت الحصة المجانية من Gemini لهذا اليوم. تتجدّد غداً إن شاء الله.';
+const QUOTA_RETRY_MS = 10_000; // a reconnect's try refused for the quota: the next one after this (see reconnectLoop)
 const IDLE_MS = 3 * 60 * 1000; // no recitation and no reply from the teacher for this long → end (saves the quota)
 const PRAYER_IDLE_MS = 20 * 60 * 1000; // sujud, tashahhud and du'a are long silences
 const LAPSE_MS = 3500; // in salat: silence inside an ayah this long → the fath (outside salat only when asked, user 2026-11-06)
@@ -295,7 +297,16 @@ const HANDOVER_FORCE_MS = HANDOVER_MS + 90000;
 const HANDOVER_TRY_MS = 5000; // one handover attempt (the mic is held meanwhile; it usually takes ~1 s)
 const HANDOVER_BUDGET_MS = 8000; // then the ordinary reconnect takes over
 const STILL_CONNECTED = /already connected/i; // the old connection is not yet released on Google's side
-const STILL_TRIES = 5; // tries with the handle while «already connected» (the backoff: ~15 s), then a new context
+// «already connected»: Google still holds the handle's session for the old socket. In 9 sessions of 12-06 → 12-14 it was
+// held from 5 s to over a minute (24 refused tries; 2 of 9 outages recovered). A try without the handle was never refused
+// so (sessions since 10-30: of 9 new-context tries after such refusals 7 connected at once, 2 found no network; and on
+// 12-10 a new session connected 10 s after the 01:52 one's third refusal). So the handle is dropped at the first refusal
+// after a drop of the network (1006, a stall, a slept page: no handle came back after one, 0 of 17 outages), at the
+// second after a socket the app closed itself on a live network (the deaf check, a failed handover: 3 of 7 came back,
+// at the 2nd or 3rd try), and the new context is tried at once and told his place and text (contextNote). It was kept for
+// five tries (11-28, from a fake socket only), and the outage ran out on it.
+const STILL_TRIES_CLEAN = 2;
+const CLOSED_HERE = /^no reply in|^handover failed/; // the app closed the old socket itself, the network up
 const RESUME_GONE = /handle|resum|expired|not.?found|invalid/i; // a setup refused for its resumption handle
 // Mic frames (100 ms) held while the turn is closed: the whole reconnect (budget + one attempt), so that no
 // recitation is lost — a gap would look like skipped ayat to the tracker (a false «أعد»).
@@ -1844,7 +1855,9 @@ export class RecitationSession {
       this.connectionLost();
       let wait = this.drops.length > 1 ? 1000 * 2 ** (this.drops.length - 2) : 0; // dropped again soon: wait first
       let refused = 0;
-      let stillRefused = 0; // tries refused as «already connected» (STILL_TRIES)
+      let stillRefused = 0; // tries refused as «already connected» (STILL_TRIES_CLEAN)
+      let soon = false; // the handle was just dropped for «already connected»: the new context needs no wait
+      let quota = false; // the last try was refused for the quota (a limit on tries in a short time, or the day's)
       let slow = false; // hidden and the quick tries spent
       let i = 0;
       // the page came back: what failed while it was hidden (a phone's hidden page has no network) says nothing of now
@@ -1908,16 +1921,21 @@ export class RecitationSession {
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           this.ev.onEvent(`reconnect try ${i} failed${hid ? ' (page hidden)' : ''}: ${msg}`);
-          if (QUOTA.test(msg) || msg === QUOTA_MSG) return end(QUOTA_MSG, '(quota)');
+          // «You exceeded your current quota» on a try is also Google's limit on connections opened in a short time,
+          // gone ~20 s later: the one quota end in the saved sessions (12-12 13:43, after four tries in 34 s) told him the
+          // day's quota was spent, and his next session 32 s later ran 15 min; the R7 probe got it on the 6th setup in
+          // 16 s, and a setup went through again 20 s later. So it is tried again, after a longer wait, and said only
+          // if the tries run out on it.
+          quota = QUOTA.test(msg) || msg === QUOTA_MSG;
           // The token came but the resumed setup did not: the handle may be gone (expired, or lost with the server's
           // session). Twice (or said so): go on in a new context; afterReconnect() tells the model where we are.
-          // «already connected»: the handle is good, the old connection not yet released; tried again with it, a few times
-          // (two such refusals 1–2 s apart dropped it, and the session went on in a new context with its place lost:
-          // seven sessions of 11-23 → 11-27)
-          const still = STILL_CONNECTED.test(msg) && ++stillRefused < STILL_TRIES;
-          if (handle && (err as { refused?: boolean }).refused && !still && (STILL_CONNECTED.test(msg) || ++refused >= 2 || RESUME_GONE.test(msg))) {
+          // «already connected»: the old connection is not yet released on Google's side, and may not be for a minute or
+          // more: the handle is dropped soon (STILL_TRIES_CLEAN), and the new context tried at once
+          const still = STILL_CONNECTED.test(msg) && ++stillRefused < (CLOSED_HERE.test(why) ? STILL_TRIES_CLEAN : 1);
+          if (handle && (err as { refused?: boolean }).refused && !still && !quota && (STILL_CONNECTED.test(msg) || ++refused >= 2 || RESUME_GONE.test(msg))) {
             this.resumeHandle = null;
-            this.ev.onEvent('resumption refused: new context');
+            this.ev.onEvent(`resumption refused: new context${STILL_CONNECTED.test(msg) ? ' (the old connection still held)' : ''}`);
+            if (STILL_CONNECTED.test(msg)) soon = true;
           }
         }
         slept = Date.now() - triedAt > CONNECT_MS + SLEPT_MS;
@@ -1930,12 +1948,14 @@ export class RecitationSession {
         const now = Date.now();
         const hidden = pageHidden();
         const how = `after ${Math.round((now - began) / 1000)}s, ${tries} tries${hidden ? ', the page hidden' : ''}`;
-        if (now - t0 >= (hidden ? HIDDEN_MAX_MS : RECONNECT_MS)) return end(LOST_MSG(now - began), how);
+        if (now - t0 >= (hidden ? HIDDEN_MAX_MS : RECONNECT_MS)) return quota ? end(QUOTA_MSG, `(quota) ${how}`) : end(LOST_MSG(now - began), how);
         if (hidden && !slow && now - t0 >= RECONNECT_MS) {
           slow = true;
           this.ev.onEvent(`reconnect: the page is hidden, one try every ${HIDDEN_RETRY_MS / 1000}s until it is shown`);
         }
-        wait = slow && hidden ? HIDDEN_RETRY_MS : Math.min(8000, 1000 * 2 ** (i - 1));
+        wait = soon ? 250 : slow && hidden ? HIDDEN_RETRY_MS : Math.min(8000, 1000 * 2 ** (i - 1));
+        if (quota) wait = Math.max(wait, QUOTA_RETRY_MS);
+        soon = quota = false;
         if (hidden) wait = Math.max(500, Math.min(wait, t0 + HIDDEN_MAX_MS - now)); // the last one falls on the limit
       }
     } finally {
@@ -5083,9 +5103,23 @@ export class RecitationSession {
           // from_words: found by the client (audio.ts)
           // «what he just read», and he has read nothing yet: nothing to play. Without this the call fell through to the
           // surah on the screen from its first ayah (2026-11-19 21:07: «شغّل» at 2 s on page 440 played Fatir 1)
-          const nothingRead = !run && (args.last_read === true || String(args.last_read) === 'true') && !args.surah && !args.from_ayah && !String(args.from_words ?? '').trim() && !onPage.length && !part;
+          let nothingRead = !run && (args.last_read === true || String(args.last_read) === 'true') && !args.surah && !args.from_ayah && !String(args.from_words ?? '').trim() && !onPage.length && !part;
+          // …unless he asks to go on after what played in this session, or a place was saved by a session before (and
+          // none opened in this one): 12-10 01:56 «اقرأ الآية التالية», 12-14 23:21 «أكمل أكمل أكمل التلاوة» (R7)
+          const saved = this.deps.saved?.riwaya === m.key && !this.current ? this.deps.saved : null;
+          const instead = nothingRead ? unreadPlay(said, this.lastPlayed, saved, ayahCount) : null;
+          let insteadNote = '';
+          if (instead) {
+            nothingRead = false;
+            this.ev.onEvent(`play_recitation last_read: nothing read yet, ${instead.why === 'played' ? 'after the last played' : `the saved place (${saved!.ago} min ago)`}: ${instead.s}:${instead.from}–${instead.to}`);
+            insteadNote = instead.why === 'played'
+              ? 'لم يقرأ شيئاً بعدُ في هذه الجلسة، فهذا ما بعد آخر ما شُغّل له. '
+              : `لم يقرأ شيئاً بعدُ في هذه الجلسة، فهذا من آخر موضع وقف عنده في جلسة سابقة (قبل ${minutesAr(saved!.ago * 60000)}). `;
+          }
           if (nothingRead) this.ev.onEvent('play_recitation last_read: nothing read yet, not played');
-          const r = nothingRead
+          const r = instead
+            ? await recitationSpan(m, { reciter: args.reciter || this.prefReciter || undefined, surah: instead.s, from_ayah: instead.from, to_ayah: instead.to }, instead.s)
+            : nothingRead
             ? { error: 'لم يقرأ القارئ شيئاً بعد في هذه الجلسة، فلا شيء يُعاد سماعه. قل له ذلك في جملة قصيرة، وإن أراد سماع موضع فليسمّه.' }
             : twin?.error
             ? { error: twin.error }
@@ -5102,7 +5136,7 @@ export class RecitationSession {
             const missing = r.span.missing ? `ليس في التطبيق تسجيل لـ«${args.reciter}» برواية ${riwayaOf(m.key).short}، فأخبره بذلك. ` : '';
             const what = played ? `الآيات ${played.from}${played.to > played.from ? '–' + played.to : ''} ` : '';
             const times = fit.times > 1 ? ` ${fit.times} مرات متتالية في هذا الاستدعاء الواحد (لا تستدعِه مرة أخرى للتكرار)` : '';
-            response = { result: `${twin?.note ?? ''}${missing}${partNote}${r.note}يُتلى الآن ${what}بصوت ${r.span.reciter} برواية ${riwayaOf(m.key).short}${times}. اسكت حتى ينتهي.${step}` };
+            response = { result: `${insteadNote}${twin?.note ?? ''}${missing}${partNote}${r.note}يُتلى الآن ${what}بصوت ${r.span.reciter} برواية ${riwayaOf(m.key).short}${times}. اسكت حتى ينتهي.${step}` };
           }
         } else if (c.name === 'play_translation') {
           response = await playTranslationTool({ mushaf: m, praying: this.praying, current: this.current, reciter: this.prefReciter || undefined, said: this.you || (Date.now() - this.lastAskedAt < ASKED_MS ? this.lastAsked : ''), play: (clips) => this.playClips(clips), onEvent: (e) => this.ev.onEvent(e) }, args);

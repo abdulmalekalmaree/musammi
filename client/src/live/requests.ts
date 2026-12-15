@@ -253,6 +253,38 @@ export function askedRange(args: PlaceArgs, want: Asked, last: Played | null, ay
   return { args: out, times, fixed };
 }
 
+/** «أكمل», «واصل», «تابع», «كمّل», «استمر», «زيد»: go on from where it stopped. */
+const GO_ON = /(^| )(و|ف)?(اكمل|كمل|واصل|تابع|استمر|زيد|زد)( |$)/;
+
+/**
+ * play_recitation(last_read) when he has read nothing yet in this session (R7 12-15; three requests refused «nothing read
+ * yet» at a session's start: 12-10 01:56 «اقرأ الآية التالية», 12-14 17:18 «اقرأ», 12-14 23:21 «أكمل أكمل أكمل التلاوة»
+ * after Luqman 1–3 played). Asked to go on («التالية», «أكمل», «واصل»…) after something played in this session: the
+ * ayat after it, the same count (askedRange's «التالية»). Else his last saved place (where the last session stopped,
+ * as the app keeps it, `read` = his last run there): that run, or with «التالية»/«أكمل» the ayah after it. null: none.
+ */
+export function unreadPlay(said: string, played: Played | null, saved: { s: number; a: number; w: number; read?: { from: number; to: number } } | null,
+  ayahCount: (s: number) => number): (Played & { why: 'played' | 'saved' }) | null {
+  const want = asked(said);
+  const goOn = !!want.next || GO_ON.test(prepare(said));
+  if (goOn && played) {
+    const count = ayahCount(played.s);
+    const from = played.to + 1;
+    if (!count || from > count) return null; // (the surah ended: nothing after it here)
+    const n = want.chunk ?? want.ayat ?? played.to - played.from + 1;
+    return { s: played.s, from, to: Math.min(count, from + n - 1), why: 'played' };
+  }
+  if (!saved || !ayahCount(saved.s)) return null;
+  // as resume(): w = 0 is the end of the ayah before
+  const prev = saved.a > 1 ? saved.a - 1 : saved.a;
+  const run = saved.read ?? { from: saved.w ? saved.a : prev, to: saved.w ? saved.a : prev };
+  if (!goOn) return { s: saved.s, ...run, why: 'saved' };
+  const count = ayahCount(saved.s);
+  const from = run.to + 1;
+  if (from > count) return null;
+  return { s: saved.s, from, to: Math.min(count, from + (want.chunk ?? want.ayat ?? 1) - 1), why: 'saved' };
+}
+
 /** The athman of a riwaya's mushaf in order, each [surah, ayah, word] (word: the printed word it starts at, 1-based;
  *  client/public/riwayat/<key>/athman.json, scripts/build_athman.py). Hizb n starts at athman[8(n-1)]. */
 export type Athman = [number, number, number][];
