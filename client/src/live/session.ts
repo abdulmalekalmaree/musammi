@@ -1063,6 +1063,11 @@ export class RecitationSession {
   private muteSince = 0;
   private muteHeard = 0;
   private muteFresh = 0;
+  // …the tracker where that run began and its trail at the cut before this one (the words whose answer was due by now),
+  // and the connection's own time before muteCheck backdated it (given back if he is answered before the handover)
+  private muteMark: { m: ReturnType<PositionTracker['mark']>; of: unknown } | null = null;
+  private mutePrevTrail = 0;
+  private muteAge: { was: number; set: number } | null = null;
   private everUp = false;
   private genAt = 0; // when the generation now streaming began
   private dataAsk: { tool: DataTool; at: number; called: boolean; s?: number; a?: number } | null = null;
@@ -1883,8 +1888,10 @@ export class RecitationSession {
                 if (!first) this.refMissing = true; // a new context has no mushaf text until a note or open_mushaf gives it
                 this.promptStale = '';
                 this.freshWhy = '';
+                this.muteAge = null;
                 this.muteCuts = 0; // (the mute teacher's count starts again with the new context)
                 this.muteSince = 0;
+                this.muteMark = null;
                 this.lastCall = { key: '', at: 0 };
               }
               this.ev.onState('listening');
@@ -1941,24 +1948,60 @@ export class RecitationSession {
 
   /** At a cut: the teacher that hears him and never answers (MUTE_CUTS). A stretch counts when words came back since the
    *  cut before (the words of a stretch come just after its cut: one stretch late, which changes nothing to a count of
-   *  twelve). Not in salat (the prayer's own rules for silence). When it is due, the next reopen hands over (handoverDue
-   *  at once) into a new context: the place and its text go with it, as after a mode switch. */
+   *  twenty). Not in salat (the prayer's own rules for silence). And only once a stretch the tracker took for a likely
+   *  slip (muteSlip) went without an answer: on right recitation the model often answers nothing for minutes, rightly
+   *  (RV 12-15 #1). When it is due, the next reopen hands over (handoverDue at once) into a new context: the place and
+   *  its text go with it, as after a mode switch. */
   private muteCheck(now: number) {
     const words = this.heard > this.muteHeard;
     this.muteHeard = this.heard;
     if (!words || this.praying) return;
-    if (!this.muteSince) this.muteSince = now;
+    const t = this.tracker;
+    if (!this.muteSince || !this.muteMark || this.muteMark.of !== t.ayat) {
+      if (!this.muteSince) this.muteSince = now;
+      this.muteMark = { m: t.mark(), of: t.ayat };
+      this.mutePrevTrail = this.muteMark.m.trail;
+    }
+    const prev = this.mutePrevTrail;
+    this.mutePrevTrail = t.mark().trail;
     if (++this.muteCuts < MUTE_CUTS || now - this.muteSince < MUTE_MS || this.freshWhy || this.promptStale) return;
+    // (computed only past the count and the time: nothing on an ordinary cut)
+    if (this.gen || !this.muteSlip(prev)) return;
     if (this.muteFresh >= MUTE_TRIES) {
       if (this.muteFresh++ === MUTE_TRIES) this.ev.onEvent(`no generation in ${MUTE_TRIES} new contexts: not the context, no more of them`);
       return;
     }
     this.muteFresh++;
-    this.freshWhy = `no generation for ${this.muteCuts} stretches of his words in ${Math.round((now - this.muteSince) / 1000)}s`;
+    this.freshWhy = `no generation for ${this.muteCuts} stretches of his words in ${Math.round((now - this.muteSince) / 1000)}s, a likely slip unanswered`;
     this.ev.onEvent(this.freshWhy + ': a new context at the next quiet moment');
     this.muteCuts = 0;
     this.muteSince = now;
-    if (this.connectedAt) this.connectedAt = Math.min(this.connectedAt, now - HANDOVER_ANY_MS); // handoverDue at the next reopen
+    this.muteMark = { m: t.mark(), of: t.ayat };
+    this.mutePrevTrail = this.muteMark.m.trail;
+    if (this.connectedAt) {
+      const set = Math.min(this.connectedAt, now - HANDOVER_ANY_MS); // handoverDue at the next reopen
+      this.muteAge = { was: this.connectedAt, set };
+      this.connectedAt = set;
+    }
+  }
+
+  /** Since the mute run began, up to the words of the stretch cut before this one (its answer was due by now and none
+   *  came): a likely slip the tracker saw and he did not put right himself: two or more words of the mushaf side by side
+   *  passed over or said wrong and not read again, or a farsh word in its Hafs form. A lost word alone, even now and
+   *  then, is the transcription's usual kind (a word dropped at a cut) and is not enough. */
+  private muteSlip(upTo: number): boolean {
+    const mk = this.muteMark;
+    if (!mk || mk.of !== this.tracker.ayat) return false;
+    return this.tracker.since(mk.m, upTo).run >= 2 || this.tracker.hafs > (mk.m.hafs ?? 0);
+  }
+
+  /** The handover muteCheck asked for is not wanted after all: he was answered before it came (RV 12-15 #1a). */
+  private muteAnswered() {
+    if (!this.freshWhy || !this.muteAge) return;
+    this.freshWhy = '';
+    if (this.connectedAt === this.muteAge.set) this.connectedAt = this.muteAge.was; // (a reconnect meanwhile set its own)
+    this.muteAge = null;
+    this.ev.onEvent('answered: no new context after all');
   }
 
   /** Time to hand over (see the header): the connection is old enough, the model has answered (or it is late
@@ -4067,7 +4110,11 @@ export class RecitationSession {
       // the teacher answers (MUTE_CUTS); the tries start again only on an answer to his words (a new context answers
       // its own place note first, and may go mute again)
       this.muteHeard = this.muteCuts = this.muteSince = 0;
-      if (heardNow.trim()) this.muteFresh = 0;
+      this.muteMark = null;
+      if (heardNow.trim()) {
+        this.muteFresh = 0;
+        this.muteAnswered();
+      }
       this.heardText = '';
       const redo = this.redoWord(normalizeTranscript(said));
       // he spoke and Google wrote nothing: the screen and the saved session show that something was said

@@ -2125,12 +2125,13 @@ export class PositionTracker {
    * trail). `brk`: the first word of the mushaf he has not read right — passed over, or another word said in its place,
    * or a word that only looks like it — and has not gone back to and read right since (-1: none). `broke`: there was
    * such a word at some point. `pass`: the words of his last run read right in order, up to his place. `caught`: that
-   * run has come up to the furthest word he had reached before going back.
+   * run has come up to the furthest word he had reached before going back. `lost`: the words passed over or said wrong
+   * and not read right again since; `run`: the most of them side by side.
    * (11-09 23:02: «قالوا يا موسى إما أن تلقي…» said for 26:42 was followed two ayat on, by «وقالوا», «موسى», «تلقف», and
    * the fath he then asked for was «ما يافكون»; 23:14: «…بعصاك الحجر. أن اضرب بعصاك البحر فانفلق…», put right by himself
    * in the same breath, got «أعد».)
    */
-  since(m: { at?: number; trail?: number }, upTo = Infinity): { words: number; brk: number; broke: boolean; pass: number; caught: boolean; start: number; mended: boolean } {
+  since(m: { at?: number; trail?: number }, upTo = Infinity): { words: number; brk: number; broke: boolean; pass: number; caught: boolean; start: number; mended: boolean; lost: number; run: number } {
     // every word of the mushaf he passed over or said wrong, until he goes back to it and reads it right (`mended`:
     // none is left, whether or not that run came up to where he had got to)
     const lost = new Set<number>();
@@ -2182,7 +2183,9 @@ export class PositionTracker {
       far = Math.max(far, t);
     }
     // caught: his last run has come up to the furthest word he had reached (what he said wrong lies behind him, read again)
-    return { words, brk, broke, pass, caught: t >= far, start, mended: broke && lost.size === 0 };
+    let run = 0;
+    for (const k of lost) if (!lost.has(k - 1)) { let n = 1; while (lost.has(k + n)) n++; run = Math.max(run, n); }
+    return { words, brk, broke, pass, caught: t >= far, start, mended: broke && lost.size === 0, lost: lost.size, run };
   }
 
   /** The word of his not yet complete (feed keeps it until the next one comes) fits the next word of the mushaf. */

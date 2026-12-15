@@ -9,6 +9,8 @@
 //  3. a new context that is mute too: twice at most, then said once and left;
 //  4. nothing changes while the teacher answers, even rarely (one stretch in sixteen): no new context, no extra hold;
 //  5. stretches with no word written (the deaf check's case) do not count; nor does salat.
+//  6. right recitation left unanswered (nothing to say) never arms it: only a likely slip unanswered does (RV 12-15 #1b);
+//  7. armed, then he is answered before the handover: no new context, the connection's age given back (RV 12-15 #1a).
 // Build: client/node_modules/.bin/esbuild test/mute_teacher_1215.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/mt.mjs
 // Run:   node /tmp/hw/mt.mjs   (from the repo root; exit 1 on a failure)
 // Build: client/node_modules/.bin/esbuild test/reconnect_dead.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/rd.mjs
@@ -164,6 +166,7 @@ function make() {
   now = T0;
   doc.visibilityState = 'visible';
   Object.assign(net, { down: false, hang: false, refuse: '', heldUntil: 0, answer: 'words', text: 'بسم الله الرحمن الرحيم' });
+  slipEvery = 8;
   late = 0;
   const log: { t: number; e: string }[] = [], states: string[] = [];
   const ev: any = new Proxy(
@@ -222,10 +225,15 @@ const handovers = (m: Made) => m.events(/^handover after/).length;
 // what the fake server writes of each stretch: the words of Fatir 12-14 in turn (the 12-08 stretch's own surah)
 const lines = [12, 13, 14].flatMap((a) => { const w = wordsOf(35, a); const out: string[] = []; for (let i = 0; i < w.length; i += 5) out.push(w.slice(i, i + 5).join(' ')); return out; });
 let li = 0;
+// a slip in a stretch (RV 12-15 #1b: only an unanswered likely slip arms the watchdog): two words of the five passed over
+const slipped = (x: string) => { const w = x.split(' '); return w.length >= 5 ? [w[0], ...w.slice(3)].join(' ') : x; };
+// which mute stretches carry a slip: by default one in eight (12-08: «every slip went without «أعِد»»)
+let slipEvery = 8;
 async function recite(m: Made, n: number, answer: (i: number) => Answer = () => net.answer) {
   for (let i = 0; i < n && !m.s.stopped; i++) {
-    net.text = lines[li++ % lines.length];
+    const text = lines[li++ % lines.length];
     net.answer = answer(i);
+    net.text = net.answer === 'mute' && slipEvery && i % slipEvery === slipEvery - 1 ? slipped(text) : text;
     await stretch(m.s, 3000);
   }
 }
@@ -296,6 +304,50 @@ await run('5. no word written (the deaf check\'s case), and salat, do not count'
   await recite(m2, 2, () => 'words');
   await recite(m2, 40, () => 'mute');
   check('in salat: left alone', !m2.events(/no generation for/).length && fresh() === 0, m2.events(/no generation|new context/));
+});
+
+await run('6. right recitation the teacher rightly leaves unanswered: never a new context (RV 12-15 #1b)', async () => {
+  const m = make();
+  await begin(m);
+  await recite(m, 2, () => 'words');
+  slipEvery = 0; // every stretch read as printed: nothing for the teacher to say
+  await recite(m, 60, () => 'mute'); // 5.5 min of right recitation, no generation
+  check('clean recitation, 60 mute stretches: no new context', fresh() === 0 && !m.events(/no generation for/).length, m.events(/new context|no generation/));
+  const m2 = make();
+  await begin(m2);
+  await recite(m2, 2, () => 'words');
+  // one word dropped per stretch now and then (the transcription's usual kind): not a likely slip
+  const one = (x: string) => x.split(' ').filter((_, j) => j !== 2).join(' ');
+  for (let i = 0; i < 40; i++) {
+    const text = lines[li++ % lines.length];
+    net.answer = 'mute';
+    net.text = i % 10 === 5 ? one(text) : text;
+    await stretch(m2.s, 3000);
+  }
+  check('one word dropped now and then: no new context', fresh() === 0 && !m2.events(/no generation for/).length, m2.events(/new context|no generation/));
+});
+
+await run('7. armed, then answered before the handover: the working context is kept (RV 12-15 #1a)', async () => {
+  const m = make();
+  await begin(m);
+  await recite(m, 2, () => 'words');
+  const born = m.s.connectedAt;
+  // the cut that arms it gets a real answer (its words, then a generation): as a «أعِد» on the slip would be
+  const orig = m.s.muteCheck.bind(m.s);
+  let armedAt = -1;
+  m.s.muteCheck = (t: number) => {
+    const was = m.s.freshWhy;
+    orig(t);
+    if (!was && m.s.freshWhy && armedAt < 0) {
+      armedAt = t;
+      net.answer = 'words';
+    }
+  };
+  await recite(m, 30, () => 'mute');
+  check('it armed', armedAt > 0, m.events(/no generation|answered/));
+  check('answered: said in the events', m.events(/^answered: no new context after all/).length === 1, m.events(/no generation|answered|new context/));
+  check('no new context, no handover from it', fresh() === 0 && !m.events(/^new context/).length, { fresh: fresh(), ev: m.events(/new context|handover/) });
+  check('its connection time given back', m.s.connectedAt === born && m.s.freshWhy === '', { born, now: m.s.connectedAt, why: m.s.freshWhy });
 });
 
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
