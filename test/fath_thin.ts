@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import { RecitationSession } from '../client/src/live/session';
 import type { Heard } from '../client/src/live/ear';
 import { normalizeTranscript as n } from '../client/src/utils/arabic';
+import { NOISE } from '../client/src/live/pauses';
 
 const g = globalThis as any;
 g.WebSocket = { OPEN: 1 };
@@ -113,11 +114,29 @@ const heard = (t: string): Heard => ({ text: t, stretches: 1 });
 
 // 2b. The same quiet stretch after he stopped (11-10 12:41 at 198 s: «أعِد», 4.7 s of silence, then a low «افتح» at 0.62-0.70
 //     of his level, the second ear with nothing for it): a request is said after a stop, the fath at once.
+//     With NOISE.on (pauses.ts, since 12-15) a sound under NOISE.k (0.4) of his level after 1.5 s of quiet is not his
+//     voice (a far voice, a TV): so the case is played at that request's own measured level (0.62) …
+{
+  const t = await session();
+  t.rest(2);
+  await t.say(1.4, 0.62, null, 'افتح');
+  check('quiet «افتح» (0.62 of his level) after a 2 s pause, the ear heard nothing: the fath at once', t.asked() === 1 && !t.doubt(), [t.asked(), t.doubt()]);
+}
+{
+  const t = await session();
+  t.rest(2);
+  NOISE.on = false; // … and at 0.3 of it with the switch off (the way back): at once, as before 12-15
+  await t.say(1.4, 0.3, null, 'افتح');
+  NOISE.on = true;
+  check('NOISE off: quiet «افتح» (0.3) after a 2 s pause, the ear heard nothing: the fath at once', t.asked() === 1 && !t.doubt(), [t.asked(), t.doubt()]);
+}
 {
   const t = await session();
   t.rest(2);
   await t.say(1.4, 0.3, null, 'افتح');
-  check('quiet «افتح» after a 2 s pause, the ear heard nothing: the fath at once', t.asked() === 1 && !t.doubt(), [t.asked(), t.doubt()]);
+  // NOISE on: under 0.4 of his level after a pause is no voice of his; none of his ten measured real «افتح» is that low
+  // (0.62 to 1.84, archive/campaign-2026-12-05/W2/fath_req.py)
+  check('NOISE on: «افتح» at 0.3 of his level after a 2 s pause is no voice of his: no fath, nothing asked', t.asked() === 0 && !t.doubt(), [t.asked(), t.doubt()]);
 }
 
 // 2c. …and when that pause fell inside the stretch (the turn was closed while «أعِد» played: recitation, 5 s of silence

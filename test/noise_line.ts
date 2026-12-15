@@ -23,16 +23,27 @@ const play = (seg: PauseSegmenter, script: [number, number][], from = 0) => {
   for (const [r, k] of script) for (let i = 0; i < k; i++, n++) if (seg.feed(frame(r))) cuts.push(n);
   return cuts;
 };
-const DEF = { ...NOISE, on: true }; // (the rules are tested switched on; they ship off, see pauses.ts)
+const DEF = { ...NOISE, on: true }; // (the rules are tested switched on, as they ship since 12-15, see pauses.ts)
 const set = (o: Partial<typeof NOISE>) => Object.assign(NOISE, DEF, o);
 /** 6 s of his voice at `r` in phrases of 1 s with real pauses: his level is known after it. */
 const warm = (seg: PauseSegmenter, r: number) => play(seg, Array.from({ length: 6 }, () => [[r, 10], [0.0005, 5]] as [number, number][]).flat());
 
-// 0. As shipped the switch is off: the old segmenter.
+// 0. As shipped (12-15) the switch is on: the old lines until his level is known, then lines under his level.
 {
   const seg = new PauseSegmenter();
+  const before = [seg.line, seg.gate];
   warm(seg, 0.026);
-  check('shipped off: the lines are the old ones, his level is still measured', NOISE.on === false && seg.line === 0.012 && seg.gate === 0 && Math.abs(seg.ownLevel - 0.026) < 0.002, [NOISE.on, seg.line, seg.ownLevel]);
+  check('shipped on: old lines before his level is known, then the line under his level',
+    NOISE.on === true && before[0] === 0.012 && before[1] === 0 && Math.abs(seg.ownLevel - 0.026) < 0.002 && seg.line < 0.012 && seg.gate > 0,
+    [NOISE.on, before, seg.line, seg.gate, seg.ownLevel]);
+}
+// 0b. Switched off (the way back): the old segmenter, his level still measured.
+{
+  Object.assign(NOISE, DEF, { on: false });
+  const seg = new PauseSegmenter();
+  warm(seg, 0.026);
+  check('switched off: the lines are the old ones, his level is still measured', seg.line === 0.012 && seg.gate === 0 && Math.abs(seg.ownLevel - 0.026) < 0.002, [seg.line, seg.ownLevel]);
+  Object.assign(NOISE, DEF);
 }
 
 // 1. A quiet voice (12-05 03:21, level 0.026): «يَشْهَدُونَ» has 200 ms at 0.008 inside it. The old line (0.012) cut it in two.
