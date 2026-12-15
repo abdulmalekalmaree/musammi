@@ -9,8 +9,12 @@
 // his request, already answered by the fath; the stretches the «أعِد» judged hold no word, so nothing is behind him.
 // Also seen (same event, same kind): 12-05 03:21, 20 s «أعِد» on «أنزله بعلمه والملائكة» (4:166 read right, X6 truth:
 // «every «أعد» is false»); 11-26 23:55, 199 s (now muted by rereadRight). No such event in the sessions of 12-06 → 12-14.
-// Checks: the 44 s «أعِد» is not played; the 21 s one (a real slip) still is, at once, and names its word; a real slip read
-// after the fath still gets its «أعِد».
+// Checks: at 44 s the app notes `would mute: nothing to point to`; the 21 s one (a real slip) is played at once, names
+// its word and is not noted so; a real slip read after the fath gets its «أعِد», not noted either.
+// LOG ONLY (B5 after Codex's review, 12-15): when the «أعِد» comes, «no word written» may be «not written YET» (Google's
+// input transcription has no end marker and no ordering with the model's output; a pinned replay has the transcript of
+// the stretch judged 3 s after a played «أعِد»). So the 44 s «أعِد» is still played: its «not played» checks print OPEN
+// (judge_1205_J1's convention: known open, the suite does not fail; XPASS when the code mutes it).
 // Build/run: scripts/run_tests.sh redo_nowhere_1127
 import { readFileSync } from 'node:fs';
 import { RecitationSession } from '../client/src/live/session';
@@ -29,6 +33,8 @@ const check = (label: string, ok: boolean, info: unknown) => {
   console.log(`${ok ? 'OK  ' : 'FAIL'} ${label} ${JSON.stringify(info)}`);
   fails += +!ok;
 };
+const open = (label: string, ok: boolean, info: unknown) => console.log(`${ok ? 'XPASS' : 'OPEN'} ${label} (log only: would mute) ${JSON.stringify(info)}`);
+const would = (x: { events: string[] }) => x.events.filter((e) => e.startsWith('would mute: nothing to point to'));
 
 /** A session with Luqman just opened at 31:1 (his place not known yet), as at 20:57. Harness of test/study_1127.ts. */
 function live() {
@@ -96,6 +102,7 @@ const on = (x: { events: string[] }) => x.events.filter((e) => e.startsWith('«�
   const r21 = x.say('أعِد');
   check('21 s: the «أعِد» on «…نفس واحدة إن الله على كل شيء قدير» (31:27) is played at once', r21.played && r21.atOnce, { r21, on: on(x) });
   check('21 s: it names a word of 31:27 to go back to', on(x).length === 1 && /back to «.+» \(سورة لُقمَان، الآية 27\)/.test(on(x)[0]), on(x));
+  check('21 s: not noted as pointing to nothing', would(x).length === 0, would(x));
   x.quiet(2000);
   x.read('ام', 300);
   x.read('مم، افتح.');
@@ -103,8 +110,9 @@ const on = (x: { events: string[] }) => x.events.filter((e) => e.startsWith('«�
   for (let i = 0; i < 3; i++) x.read(null, 400); // his voice, no word written
   x.read(null);
   const r44 = x.say('أعِد');
-  check('44 s: the «أعِد» with no word to point to is not played', !r44.played, { r44, on: on(x).slice(1) });
-  check('44 s: no «أعِد» event on nothing', !x.events.some((e) => /^«أعِد» on «»/.test(e) || /nothing of the mushaf left unread/.test(e)), on(x));
+  check('44 s: noted `would mute: nothing to point to`', would(x).length === 1, x.events.slice(-6));
+  open('44 s: the «أعِد» with no word to point to is not played', !r44.played, { r44, on: on(x).slice(1) });
+  open('44 s: no «أعِد» event on nothing', !x.events.some((e) => /^«أعِد» on «»/.test(e) || /nothing of the mushaf left unread/.test(e)), on(x));
 }
 
 // ── control: after the fath he reads 31:27 with its real slip: «أعِد» played, at once ───────────────────────────────
@@ -122,6 +130,22 @@ const on = (x: { events: string[] }) => x.events.filter((e) => e.startsWith('«�
   const r = x.say('أعِد');
   check('control: «…إلا كنفس واحدة إن الله على كل شيء قدير» after the fath: the «أعِد» is played at once', r.played && r.atOnce, { r, on: on(x).slice(1) });
   check('control: it names «سميع» of 31:27', /back to «سَمِيعُ/.test(on(x).at(-1) ?? ''), on(x).slice(1));
+  check('control: not noted as pointing to nothing', would(x).length === 0, would(x));
+}
+
+// ── a stretch written only in Latin is written: not «nothing» (Codex review point 3) ────────────────────────────────
+{
+  const x = live();
+  x.read('ما خلقكم ولا بعثكم', 0);
+  x.read('نفس واحدة', 0);
+  x.read('إن الله على كل شيء قدير.');
+  x.say('أعِد');
+  x.quiet(2000);
+  x.read('ام', 300);
+  x.read('مم، افتح.');
+  x.read('ma khalqukum wala baathukum');
+  x.say('أعِد');
+  check('a stretch written in Latin: not noted as pointing to nothing', would(x).length === 0, would(x));
 }
 
 console.log(fails ? `${fails} FAILED` : 'all passed');

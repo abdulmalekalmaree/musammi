@@ -484,7 +484,6 @@ type Word = keyof typeof WORDS;
 // teacher's reply, so a «أعِد» is judged on them at once. Only when the last stretch's words are not in yet does the
 // «أعِد» wait, this long at most, then it plays as the teacher said.
 const EAR_WAIT_MS = 500;
-const NOWHERE = 'nothing to point to'; // (pointsNowhere: a «أعِد» on no word of the mushaf unread or misread)
 const EAR_BEFORE_MS = 30_000; // how far before the stretches the second ear heard a word left out still counts against its reading
 const EAR_YIELD_BYTES = 45_000; // ~1 s of audio waiting in the teacher's socket: the ear's copy is not sent
 const REDO_REPLAY_MS = 120_000; // «شغّل ما قلت» after talk about a «أعد»: the recitation it was about, this long after
@@ -723,7 +722,7 @@ export class RecitationSession {
   // and what came back of it (for the why-answer); of: the range the mark was taken in
   // ear: what the second ear heard when the stretch ended (undefined: not in yet; null: it cannot tell)
   // quiet: the silence so far when it fell; then the whole quiet around it once his voice is back (HEAD_DIP_MS), voiced
-  private cuts: { m: ReturnType<PositionTracker['mark']>; at: number; began: number; of: Ayah[]; said: string; quiet?: number; voiced?: boolean; ear?: { heard?: Heard | null } }[] = [];
+  private cuts: { m: ReturnType<PositionTracker['mark']>; at: number; began: number; of: Ayah[]; said: string; wrote?: boolean; quiet?: number; voiced?: boolean; ear?: { heard?: Heard | null } }[] = [];
   // a «أعِد» waiting for the second ear's words of the last stretch (EAR_WAIT_MS): the generation's end is kept until then
   private earWait: { timer: ReturnType<typeof setTimeout>; ended: unknown[]; at: number } | null = null;
   private stretchBegan = 0; // his first voiced frame since the last cut
@@ -2480,7 +2479,7 @@ export class RecitationSession {
       return this.talkedLast ? 'talk' : this.sameBreath();
     }
     if (redo)
-      return this.breathNotSlip() ? 'breath' : this.followedNotSlip() ? 'followed' : this.guardFrom() && this.tracker.shortRight(this.guardFrom()!) ? 'short' : this.talkedLast ? 'talk' : this.rereadRight() || this.sameBreath() || this.earMute() || (this.pointsNowhere(true) ? NOWHERE : '');
+      return this.breathNotSlip() ? 'breath' : this.followedNotSlip() ? 'followed' : this.guardFrom() && this.tracker.shortRight(this.guardFrom()!) ? 'short' : this.talkedLast ? 'talk' : this.rereadRight() || this.sameBreath() || this.redoEar(true);
     // mushaf words at his place, unasked, while he recites: a fath he did not ask for (user 2026-11-06)
     // a lesson's step he is repeating: nothing but «أعد» while he recites (it said «أحسن» and recited «أحسنُ عملاً وهو العزيز
     // الغفور» over him; the quoting check below needs 3 words, and the first streamed word decides)
@@ -2839,8 +2838,7 @@ export class RecitationSession {
 
   /** The second ear read those stretches right: the «أعِد» is not played (the reason). '' when it did not, or cannot
    *  tell: the «أعِد» is the teacher's to say. What it heard is kept with the session either way. */
-  private earMute(): string {
-    const o = this.earOpinion();
+  private earMute(o = this.earOpinion()): string {
     if (!o || o === 'wait') return '';
     this.ev.onEvent(`second ear: «${o.heard.slice(-90)}» ${o.right ? o.why : 'not right (' + o.why + ')'}`);
     // (its last words only: a question asked stretches ago, answered and recited past, is not this «أعِد»'s; R3 §5)
@@ -2864,7 +2862,7 @@ export class RecitationSession {
     this.earWait = null;
     const redo = this.redoWord(normalizeTranscript(cleanSpoken(this.teacher)));
     if (redo && this.earOpinion() === 'wait') this.ev.onEvent('second ear: no words in time');
-    const why = redo ? this.earMute() || (this.pointsNowhere(false) ? NOWHERE : '') : '';
+    const why = redo ? this.redoEar(false) : '';
     // what the second ear added to the time a «أعِد» takes (feedback speed is the user's first priority): kept with the session
     this.ev.onEvent(`second ear: «أعِد» waited ${Date.now() - w.at} ms, ${why ? 'dropped' : 'played'}`);
     if (why) {
@@ -2893,24 +2891,36 @@ export class RecitationSession {
     return { mine, k, r: t.since(mine[k].m), was: t.wentBackSince(mine[k].m) };
   }
 
-  /** Out of salat: a «أعِد» now would point to nothing. Google wrote no word of the stretches it judges (redoRun: the
-   *  last one, and those before it that did not read right), nothing in them was passed over, said wrong or taken back
-   *  to an ayah behind, and the second ear, when it read them, did not find them wrong. «أعد» is said only on a real
-   *  word unread or misread (owner), never on silence or nothing: 11-27 20:57, 44 s, «أعِد» on «» («nothing of the
-   *  mushaf left unread») after his «افتح» was answered by the fath (no generation: his «مم، افتح» stayed «heard», so
-   *  «nothing heard» did not hold) and four stretches Google wrote no word of, then a reconnect (events-review 11-28,
-   *  bug 5). Only stretches with no word written: one with words the tracker finds nothing wrong in may still hold a slip
-   *  it cannot see (a head word placed by the locator, «فأنجيناه» for «فنجيناه», a word dropped at a cut; the guards
-   *  before this one and the second ear judge those). `waitEar`: the second ear's reading on its way is waited for
-   *  (whyMute: the «أعِد» waits for it anyway, earWait), or no longer (earDecide). Not in salat, a lesson or an exam,
-   *  which judge their own way, nor with no stretch cut in this range (nothing known). */
-  private pointsNowhere(waitEar: boolean): boolean {
-    if (this.praying || this.exam || this.lesson) return false;
-    const run = this.redoRun();
-    if (!run || run.r.brk >= 0 || run.was >= 0 || run.mine.slice(run.k).some((c) => c.said.trim())) return false;
+  /** The second ear's say on a «أعِد» no other guard muted (earMute), its reading taken once. LOG ONLY besides: a
+   *  «أعِد» that would point to nothing (pointsNowhere) is noted `would mute: nothing to point to`, and still played. */
+  private redoEar(waitEar: boolean): string {
     const o = this.earOpinion();
+    const why = this.earMute(o);
+    if (!why && this.pointsNowhere(o, waitEar)) {
+      const last = this.cuts.at(-1);
+      this.ev.onEvent(`would mute: nothing to point to (last cut ${last ? Date.now() - last.at : -1} ms ago, heard=${this.heardWords})`);
+    }
+    return why;
+  }
+
+  /** Out of salat: a «أعِد» now would point to nothing. No word was written of the stretches it judges (redoRun: the
+   *  last one, and those before it that did not read right; Latin counts as written), nothing in them was passed over,
+   *  said wrong or taken back to an ayah behind, and the second ear, when it read them, did not find them wrong. The
+   *  owner's rule: «أعد» only on a real word unread or misread, never on silence or nothing. 11-27 20:57, 44 s
+   *  (events-review 11-28, bug 5): «أعِد» on «» after his «افتح» was answered by the fath (no generation: his «مم، افتح»
+   *  stayed «heard», so «nothing heard» did not hold), four stretches Google wrote no word of, and a reconnect.
+   *  LOG ONLY (B5, 12-15): «no word written YET» is all that can be known when the «أعِد» comes. Google's input
+   *  transcription has no end marker and no ordering with the model's output (API reference, BidiGenerateContent-
+   *  Transcription), and in the pinned replays the transcript of the stretch judged came 3.0 s AFTER a played «أعِد»
+   *  (n1-ear4 s3-2252, 218.8 s, «وأنت من الكافرين», the ear hearing «الظالمين»). Muting would need a wait, and a real
+   *  «أعِد» is never delayed (owner). Not in salat, a lesson or an exam, nor with no stretch cut in this range.
+   *  `waitEar`: the ear's reading on its way is waited for (whyMute: earWait does), or no longer (earDecide). */
+  private pointsNowhere(o: ReturnType<RecitationSession['earOpinion']>, waitEar: boolean): boolean {
+    if (this.praying || this.exam || this.lesson) return false;
     if (o === 'wait') return !waitEar;
-    return !o || o.right;
+    if (o && !o.right) return false;
+    const run = this.redoRun();
+    return !!run && run.r.brk < 0 && run.was < 0 && !run.mine.slice(run.k).some((c) => c.said.trim() || c.wrote);
   }
 
   /** A «أعد» was played: the word he must go back to is where the stretches it judges left the text (tracker.since),
@@ -3386,6 +3396,8 @@ export class RecitationSession {
       const t: string = sc.inputTranscription.text;
       // the teacher's own invitation or greeting, heard again through the mic: not his words (smallEcho)
       const echo = ARABIC.test(t) && this.smallEcho(t);
+      const wrote = this.cuts.at(-1);
+      if (wrote && !echo && /\p{L}/u.test(t)) wrote.wrote = true; // (Latin too: words, even when nothing reads them)
       if (echo) this.ev.onEvent(`echo of the teacher's own words, not his: «${t.trim()}»`);
       if (echo) {
         if (/بسم/.test(normalizeTranscript(t))) this.openedAt = Date.now(); // (were it his basmala after all, its tail is still the opening's)
