@@ -207,8 +207,11 @@ if (process.env.EAR) {
   const real = new LiveEar(() => mintEarToken(earKey), (w) => out({ k: 'ev', w }));
   let n = 0;
   deps.ear = {
+    real,
     feed: (d: string | null, v?: boolean) => real.feed(d, v),
     warm: () => real.warm(),
+    revive: () => real.revive(),
+    off: () => real.off(),
     rest: () => real.rest(),
     close: () => real.close(),
     cut: () => {
@@ -290,6 +293,37 @@ if (process.env.SALAT === '1') {
   out({ k: 'salat', gain: SALAT_GAIN.on });
 }
 
+// FORCE_DEAF=<s>: at that second of his audio the session acts as if its deaf check had fired once (DEAF16 12-16): the
+// connection is closed by the app and resumed with the handle, on trial (PROBE_VOICE_MS); with EAR=on the second ear
+// is put off as after three failed tries (as 12-15 21:24), so that the reconnect's revive() is seen to bring it back.
+// A live check of the reconnect path only: Google is not deaf here, so the trial should end «resumed connection hears».
+const forceDeaf = process.env.FORCE_DEAF ? Number(process.env.FORCE_DEAF) : NaN;
+let forced = false;
+function forceDeafNow() {
+  forced = true;
+  const ear = (deps.ear as any)?.real;
+  if (ear) {
+    ear.fails = 3; // (MAX_FAILS)
+    ear.wanted = false;
+    ear.gaveUp = true;
+    ear.retryAt = Date.now() + 60_000;
+    ear.drop();
+    out({ k: 'ev', w: 'harness: second ear put off (as after three failed tries)' });
+  }
+  const old = s.ws;
+  s.ws = null;
+  s.ready = false;
+  if (old) {
+    old.onopen = old.onmessage = old.onerror = old.onclose = null;
+    old.close();
+  }
+  s.cutsUnheard = s.cutsSinceAlive = 0;
+  s.lastAliveAt = Date.now();
+  s.deadDrops = 1;
+  s.deafProbe = { due: 0, sent: 0, words: 0 };
+  void s.reconnect('no reply in 0s with voice (forced by the harness)');
+}
+
 // lead-in: he waits a moment after the ring before reciting
 const lead = Math.round((sample.lead_s ?? 1.5) * 10);
 const quiet = new Float32Array(1600);
@@ -306,6 +340,7 @@ for (let i = -lead; i < frames + tail; i++) {
   if (late > lateMax) lateMax = late;
   if (late > 50) late50++;
   if (s.stopped) break;
+  if (!forced && i / 10 >= forceDeaf) forceDeafNow();
   if (i < 0 || i >= frames) {
     s.onMic(quiet.slice());
     continue;
