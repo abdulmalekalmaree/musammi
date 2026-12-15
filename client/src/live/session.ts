@@ -34,7 +34,7 @@ import { translationTool, foreignReply, readingTranslation, readingSpoke, readin
 import { marksOf, namesAnEnd, phraseSpan, printedWords, recitationSpan, reciterOf, RECITERS, recitersText, surahWords, type AyahWords, type Span, type WordPlace } from './audio';
 import { FathPlayer } from './fath';
 import { riwayaOf, type RiwayaKey } from './riwayat';
-import { frameLevel, holdsStopWord, StopListener } from './stopword';
+import { frameLevel, holdsStopWord, hushIn, saysStop, StopListener } from './stopword';
 import { asked, askedRange, askedToPlay, askedToSee, ayahWith, partRange, PART_NAME, thinPlayRequest, unreadPlay, type Athman, type Played } from './requests';
 import { namedPassage, passageEnd, type Passage } from './passage';
 import { QUIET, QuietGain, SALAT_GAIN } from './quiet';
@@ -879,6 +879,7 @@ export class RecitationSession {
   private followedPos = 0;
   private talkAfter = 0;
   private myVoice: AudioBufferSourceNode | null = null; // his recording playing
+  private voiceListener: StopListener | null = null; // «حسبك» / «اسكت» while it plays (the mic goes nowhere else then)
   private lastStretch: { heard: string; printed: string; where: string } | null = null; // the stretch last cut, as heard and as printed
   // what the last «أعد» fell on: the words heard, the mushaf's there, and the first of its words not followed (if any)
   private redoFacts: { heard: string; printed: string; where: string; missed?: string } | null = null;
@@ -2335,11 +2336,18 @@ export class RecitationSession {
     g.gain.value = VOICE_GAIN * this.voiceScale;
     src.connect(g).connect(ctx.destination);
     this.myVoice = src;
+    // (the ayat of his last run and of his place: a word of them heard as the stop word would stop it, holdsStopWord)
+    const q = this.deps.mushaf.quran, L = this.lastRead;
+    const near = [...(L ? q.filter((x) => x.s === L.s && x.a >= L.from && x.a <= L.to) : []), ...(this.tracker.current() ? [this.tracker.current()!] : [])];
+    if (typeof this.deps.getListenToken === 'function' && !holdsStopWord(near))
+      this.voiceListener = new StopListener(this.deps.getListenToken, (said) => this.stoppedByWord(said), (what) => this.ev.onEvent(what), hushIn(near));
     this.ev.onMushafAudio('ما قلتَ');
     this.ev.onEvent(`my voice ${(len / 16000).toFixed(1)}s (${what})`);
     src.onended = () => {
       if (this.myVoice !== src) return;
       this.myVoice = null;
+      this.voiceListener?.close();
+      this.voiceListener = null;
       this.ev.onMushafAudio(null);
       this.lastActiveAt = Date.now();
     };
@@ -2351,6 +2359,8 @@ export class RecitationSession {
     const src = this.myVoice;
     if (!src) return;
     this.myVoice = null;
+    this.voiceListener?.close();
+    this.voiceListener = null;
     try {
       src.stop();
     } catch {
@@ -2451,7 +2461,12 @@ export class RecitationSession {
       return;
     }
     if (this.fathClip) return; // the recorded fath plays: its sound must not come back as recitation
-    if (this.myVoice) return; // his own recording plays: it must not come back as recitation
+    if (this.myVoice) {
+      // his own recording plays: it must not come back as recitation; «حسبك» or «اسكت» stops it, as a recording of the
+      // mushaf (11-21 23:26, s717: 30 s of his voice played over the fath he asked for, his «اسكت» heard by no one)
+      this.voiceListener?.feed(data, frameLevel(pcm));
+      return;
+    }
 
     // the second ear hears what the teacher hears, held or sent, in the same stretches; not while the teacher's own link
     // is behind (its audio comes first)
@@ -4493,7 +4508,7 @@ export class RecitationSession {
     this.ev.onEvent(`typed: «${text.slice(0, 60)}»`);
     // «حسبك» while a recording plays is the app's to obey, as when it is said (the stop word never reaches the teacher
     // then): typed on to it after the playback was cut, it called play_recitation for the next ayah (live probe 11-21)
-    if (this.mushafAudio && /(^| )حسبك( |$)/.test(plain(text))) {
+    if ((this.mushafAudio || this.myVoice) && /(^| )(حسبك|اسكت)( |$)/.test(plain(text))) {
       this.stopMushaf(true);
       return true;
     }
@@ -5717,7 +5732,7 @@ export class RecitationSession {
     if (cors) ctx.createMediaElementSource(el).connect(out).connect(ctx.destination);
     const queue = more.slice();
     this.mushafAudio = el;
-    if (listen) this.stopListener = new StopListener(this.deps.getListenToken, () => this.stoppedByWord(), (what) => this.ev.onEvent(what));
+    if (listen) this.stopListener = new StopListener(this.deps.getListenToken, (said) => this.stoppedByWord(said), (what) => this.ev.onEvent(what), hushIn([...ayat, ...more.map((x) => x.ayah).filter((x): x is Ayah => !!x)]));
     this.ev.onMushafAudio(label + (times > 1 ? ` (1/${times})` : ''));
     this.ev.onEvent('mushaf ' + label + (times > 1 ? ` ×${times}` : ''));
     // «خمس مرات»: played again from its start after a short gap, until a tap or «حسبك» (stopMushaf) ends it
@@ -5846,8 +5861,8 @@ export class RecitationSession {
     requestAnimationFrame(tick);
   }
 
-  private stoppedByWord() {
-    this.ev.onEvent('stopped by «حسبك»');
+  private stoppedByWord(said = '') {
+    this.ev.onEvent(`stopped by «${saysStop(said, ['حسبك']) || !said ? 'حسبك' : 'اسكت'}»`);
     this.stopMushaf(true);
   }
 
