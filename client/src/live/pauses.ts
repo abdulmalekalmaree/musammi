@@ -32,8 +32,12 @@ export const TALK_PAUSES: PauseOptions = { pauseMs: 1300, maxStretchMs: 20000, d
 // lost lines 80 → 52, cuts inside his speech 34 % → 25 %, no fath played wrongly in either arm. Earlier (W2, 20 runs on
 // his four quiet clips of 12-05) twice a short quiet stretch cut on its own was written «افتح سورة» and the fath played
 // over him: thinFath is what stops that. `on: false` is the way back.
+// OFF again 12-15 before the deploy (L1, archive/campaign-2026-12-15/L1-live.md): his real «افتح» of 11-26 23:30 (p20/q20)
+// has one loud 100 ms frame between quiet ones (0.07 0.30 0.03 0.50 0.05 1.97 0.12 of his level); the loud-frames-in-a-row
+// rule took it for a knock, no cut came after 21.3 s and the fath was never asked (0 of 4 live runs, deployed 3 of 3).
+// A lost «افتح» costs more than the false «أعد» it saves; to turn it on again, that rule must let such a word through.
 export const NOISE = {
-  on: true,
+  on: false,
   // His own level: a slow log-average of the loud frames from the third in a row on (a knock teaches nothing), about
   // 5 s of voice; known after `warm` such frames (1.5 s). Until then every line is the old one.
   alpha: 0.02,
