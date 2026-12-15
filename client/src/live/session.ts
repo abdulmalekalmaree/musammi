@@ -654,13 +654,17 @@ const latin = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\
 const PRAISE_AFTER_REDO_MS = 30_000; // on the page: «أحسنت» this soon after a played «أعد» answers his correction
 
 // The model sometimes "says" placeholders instead of staying silent: <no speech>, {pause}, *صمت تام*, <!-- … -->, ___, and
-// an unclosed «<! السكوت» (requests test 11-09: written and spoken on the lesson's turns)
+// an unclosed «<! السكوت» (requests test 11-09: written and spoken on the lesson's turns), and a stage direction in round
+// or square brackets at the head of the reply, closed or not yet («(سكتُّ لإتمام قراءتك)» played before its «أعِد», L1
+// 12-15 r49). (Brackets inside a reply stay: «في قوله تعالى (من الصادقين)…», 2 of 1359 teacher lines in his sessions.)
+const STAGE_HEAD = /^\s*(?:[(\[][^)\]]*(?:[)\]]|$)\s*)+/;
 // Said over the teacher's answer without asking it to stop.
 const BACKCHANNEL = new Set(['طيب', 'نعم', 'اي', 'ايوه', 'اه', 'ها', 'جميل', 'صحيح']);
 
 export function cleanSpoken(text: string): string {
   const t = text
     .replace(/<!--[\s\S]*?-->|<[^>]*>|<![^>]*$|\{[^}]*\}|\*[^*]*\*/g, ' ')
+    .replace(STAGE_HEAD, ' ')
     .replace(/[_\-—–​۔…]+/g, ' ') // (۔ the Urdu full stop: «۔۔۔ تَنظُرُونَ ۖ» hid a quote from the fath check, 11-09 campaign)
     // a letter of another script inside an Arabic word is noise from the model («അعِد.»: a Malayalam letter for the alif of
     // the correction word, shown and spoken so, 11-27 20:57): at the word's head it stands for its alif, elsewhere it is
