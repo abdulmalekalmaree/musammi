@@ -349,6 +349,18 @@ const STALL_RECONNECT_MS = 15000;
 // stretches with no generation end are common in the saved sessions: 39 of over a minute), and a reconnect every
 // 15 s would end the session at the fifth as «dropping again and again». The «unheard» ring is what tells him then.
 const DEAD_MIC = 0.05, DEAD_MS = 15_000, DEAD_CUTS = 3, DEAD_TRIES = 2;
+// The stretches counted are those that held his voice: this much of it at DEAD_MIC or over (12-08 12:19, I1 #26: after
+// 80 s of room noise at 0.02-0.04, four stretches no word could come back from, the cut that ended them called the
+// connection deaf as he began 39:21, and it went to a resumed connection that was). A connection is deaf to a voice it
+// was sent, not to a quiet one.
+const DEAD_HELD_MS = 300;
+// …and a connection resumed after one is on trial (12-08 12:19, 432 → 464 s): it wrote «به زرعا» of 30 s of loud
+// recitation, and those two words, with two generation ends on nothing, counted as answers: the next deaf check came 17
+// s later and resumed the same deaf context again. So: once the turns cut after PROBE_VOICE_MS of his voice have ended
+// (their words are in) with fewer than PROBE_WORDS words written on it, it is still deaf, and the next cut goes to a new
+// context (the second of DEAD_TRIES, as the deaf check's own second try). He recites ~2 words a second of voice; a scrap
+// is not hearing. Words reaching PROBE_WORDS end the trial: it hears.
+const PROBE_VOICE_MS = 10_000, PROBE_WORDS = 4;
 // A teacher that hears him and never answers (12-08 10:23, S2 bug B): for 31 minutes (1685 → 3553 s) his words were
 // written and followed, 445 stretches were cut, and no generation ended at all, through three handovers and a reconnect
 // that resumed the same context; every slip went without «أعِد». The deaf check above cannot see it: words come back.
@@ -364,6 +376,10 @@ const DEAD_MIC = 0.05, DEAD_MS = 15_000, DEAD_CUTS = 3, DEAD_TRIES = 2;
 const MUTE_CUTS = 20, MUTE_MS = 120_000, MUTE_TRIES = 2;
 const FIRST_TALK_MS = 6000;
 const UNHEARD_CUTS = 4; // stretches cut and sent with no word back since: the mic is not reaching Google
+// …stretches that held his voice: UNHEARD_HIS_MS of it at UNHEARD_HIS of his own level or over (any voice while that is
+// not known). Four cuts of near silence (12-15 21:25, 57-68 s, lvl ≤ 0.005, mic max 0.034, his level 0.050) put
+// «قرّب الهاتف أو ارفع صوتك» on the screen while he said nothing (T1 12-15 fault 7).
+const UNHEARD_HIS = 0.5, UNHEARD_HIS_MS = 300;
 // His speech that Google wrote nothing of (a question, 2026-11-03 «لماذا أعيد؟», «هل من خطأ؟»): this much voice since
 // the last generation means the reply answers him, not nothing. A breath or the echo of «أعد» stays well under it.
 const UNHEARD_VOICE_MS = 2000;
@@ -853,6 +869,9 @@ export class RecitationSession {
   private lastAliveAt = 0; // the last transcript (any text), generation end or tool call: the connection hears and answers
   private cutsSinceAlive = 0; // stretches cut since then
   private deadDrops = 0; // reconnects for a deaf connection since it last answered
+  // a connection resumed after the deaf check, on trial (PROBE_VOICE_MS): his voice in the stretches whose turn has
+  // ended (due) or not yet (sent), and the words written on it
+  private deafProbe: { due: number; sent: number; words: number } | null = null;
   // The reconnect (see HIDDEN_MAX_MS): its wait between two tries, ended early by the page being shown or by the mic's
   // frames (a hidden page's timers may run late); when the page was last shown again; the last mic frame; since when the
   // session has no connection with nothing trying; mic frames dropped from the held ones in an outage longer than
@@ -909,6 +928,8 @@ export class RecitationSession {
   private paced: { at: number; cut: number; words: number; voiced: number }[] = [];
   private cutCount = 0;
   private stretchVoiced = 0; // ms of voice in the stretch being said, and in the one last cut
+  private stretchLoud = 0; // …of it at DEAD_MIC or over (the deaf check counts a stretch that held his voice)
+  private stretchHis = 0; // …of it at UNHEARD_HIS of his own level or over (the «unheard» count)
   private cutVoiced = 0;
   // (thinFath) the last sound of the stretch being said: its ms of voice, the sum of its frames' levels, the quiet before
   // its first frame (a pause inside a stretch starts it anew); and the last sound of the stretch last cut, its mean level
@@ -1886,7 +1907,9 @@ export class RecitationSession {
               // reading of the stretches he began with, and a «أعِد» on them could not be checked (12-05 03:21, 20 s: the
               // false «أعِد» on «أنزله بعلمه والملائكة», the ear connected at the open_mushaf of 11 s, W6)
               if (first) this.deps.ear?.warm?.();
+              if (!first) this.deps.ear?.revive?.(); // (the second ear gave up in the same outage: it tries again now)
               if (fresh) {
+                this.deafProbe = null; // (a new context is no resumed one on trial)
                 if (!first) this.refMissing = true; // a new context has no mushaf text until a note or open_mushaf gives it
                 this.promptStale = '';
                 this.freshWhy = '';
@@ -1998,6 +2021,21 @@ export class RecitationSession {
     if (!mk || mk.of !== this.tracker.ayat) return false;
     const r = this.tracker.since(mk.m, upTo);
     return r.run >= 2 || r.wrong >= 2 || this.tracker.hafs > (mk.m.hafs ?? 0);
+  }
+
+  /** A resumed connection on trial (PROBE_VOICE_MS): the words it writes, and his voice whose turn has ended. */
+  private probe(sc: any) {
+    const p = this.deafProbe!;
+    const t: string = sc?.inputTranscription?.text ?? '';
+    p.words += t.split(/\s+/).filter((w) => /\p{L}/u.test(w)).length;
+    if (sc?.generationComplete || sc?.turnComplete) {
+      p.due += p.sent;
+      p.sent = 0;
+    }
+    if (p.words < PROBE_WORDS) return;
+    this.deafProbe = null;
+    this.deadDrops = 0;
+    this.ev.onEvent(`resumed connection hears: ${p.words} words`);
   }
 
   /** The handover muteCheck asked for is not wanted after all: he was answered before it came (RV 12-15 #1a). */
@@ -2517,6 +2555,8 @@ export class RecitationSession {
       this.voiceEver = true;
       this.voiceSinceGen += 100;
       this.stretchVoiced += 100;
+      if (this.seg.level >= DEAD_MIC) this.stretchLoud += 100;
+      if (this.seg.level >= UNHEARD_HIS * this.seg.ownLevel) this.stretchHis += 100;
       // (thinFath) the stretch's last sound: what follows a pause inside it is measured alone, with the quiet before it
       if (!this.tail.voiced || this.quietRun >= FATH_PAUSE_MS) this.tail = { voiced: 0, level: 0, gap: this.quietRun };
       this.tail.voiced += 100;
@@ -2615,11 +2655,15 @@ export class RecitationSession {
       this.cutTail = { voiced: this.tail.voiced, level: this.tail.voiced ? this.tail.level / (this.tail.voiced / 100) : 0, gap: this.tail.gap };
       this.tail = { voiced: 0, level: 0, gap: 0 };
       this.stretchVoiced = 0;
+      const held = this.stretchLoud >= DEAD_HELD_MS; // (DEAD_HELD_MS)
+      this.stretchLoud = 0;
+      const his = this.stretchHis >= UNHEARD_HIS_MS; // (UNHEARD_HIS)
+      this.stretchHis = 0;
       this.cutMatched = false;
       this.cutWords = 0;
       this.cutCount++;
       this.muteCheck(now);
-      if (++this.cutsUnheard === UNHEARD_CUTS) this.ev.onEvent(`unheard: ${UNHEARD_CUTS} cuts, no word back (mic max=${this.micMax.toFixed(3)})`);
+      if (his && ++this.cutsUnheard === UNHEARD_CUTS) this.ev.onEvent(`unheard: ${UNHEARD_CUTS} cuts, no word back (mic max=${this.micMax.toFixed(3)})`);
       // a connection that answers nothing at all, with his voice clearly there: dead on Google's side (2026-11-08 00:31:
       // five stretches, 50 s, no transcript, no generation, no close; the next session heard him at once)
       // (checked at every such cut from the third: a live connection ends a generation for every turn, even a silent one;
@@ -2628,8 +2672,13 @@ export class RecitationSession {
       // than the connection: after an outage the last answer is as old as the outage, and the first stretch cut on the new
       // connection was called deaf in the second it came up — live on the 11-10 build: «reconnected … in 1.6s», then
       // «reconnect: no reply in 54s with voice»)
+      // (only stretches that held his voice count: DEAD_HELD_MS; a resumed connection on trial: PROBE_VOICE_MS)
       const alive = Math.max(this.lastAliveAt || this.lastServerAt, this.connectedAt);
-      const deaf = ++this.cutsSinceAlive >= DEAD_CUTS && this.cutsUnheard >= DEAD_CUTS && !this.praying && this.micMax >= DEAD_MIC && alive && Date.now() - alive > DEAD_MS && this.ws && !this.reconnecting && !this.switching;
+      if (held) this.cutsSinceAlive++;
+      const p = this.deafProbe, can = !this.praying && this.ws && !this.reconnecting && !this.switching;
+      const still = !!p && can && p.due >= PROBE_VOICE_MS && p.words < PROBE_WORDS;
+      if (p && held) p.sent += this.cutVoiced;
+      const deaf = still || (this.cutsSinceAlive >= DEAD_CUTS && this.cutsUnheard >= DEAD_CUTS && can && this.micMax >= DEAD_MIC && alive && Date.now() - alive > DEAD_MS);
       if (deaf && this.deadDrops === DEAD_TRIES) {
         this.deadDrops++; // (said once; an answer starts the count again)
         this.ev.onEvent(`no reply in ${Math.round((Date.now() - alive) / 1000)}s after ${DEAD_TRIES} reconnects: not the connection, no more of them`);
@@ -2644,7 +2693,10 @@ export class RecitationSession {
         this.cutsUnheard = this.cutsSinceAlive = 0;
         this.lastAliveAt = Date.now();
         if (++this.deadDrops >= DEAD_TRIES) this.resumeHandle = null;
-        void this.reconnect(`no reply in ${quiet}s with voice (mic max=${this.micMax.toFixed(3)})${this.resumeHandle ? '' : ', new context'}`);
+        this.deafProbe = this.resumeHandle ? { due: 0, sent: 0, words: 0 } : null; // (a resumed one is on trial)
+        void this.reconnect(still
+          ? `resumed and still deaf: ${p!.words} words written of ${Math.round(p!.due / 1000)}s of his voice${this.resumeHandle ? '' : ', new context'}`
+          : `no reply in ${quiet}s with voice (mic max=${this.micMax.toFixed(3)})${this.resumeHandle ? '' : ', new context'}`);
       }
       this.send({ realtimeInput: { activityEnd: {} } });
       this.closing = true;
@@ -3395,7 +3447,8 @@ export class RecitationSession {
     // the request's stretch still open (FATH_CUT_WAIT_MS): the turn reopened after the last cut (its answer ended) and
     // the mic has had voice since, which is what Google wrote now (while the turn is closed nothing new is sent to it)
     const open = !this.closing && this.stretchVoiced > 0;
-    if (!this.deps.ear || (!open && (!c || Date.now() - c.at > FATH_STRETCH_MS))) return { thin: '', open };
+    // (an ear that is off is no ear: its «nothing» would refuse every quiet «افتح» for its minute off, T1 12-15 #5)
+    if (!this.deps.ear || this.deps.ear.off?.() || (!open && (!c || Date.now() - c.at > FATH_STRETCH_MS))) return { thin: '', open };
     const voiced = open ? this.stretchVoiced : this.cutVoiced;
     const t = open ? { level: this.tail.voiced ? this.tail.level / (this.tail.voiced / 100) : 0, gap: this.tail.gap } : this.cutTail;
     const own = this.seg.ownLevel, of = open ? ', its stretch not cut yet' : '';
@@ -3839,8 +3892,9 @@ export class RecitationSession {
     if (sc0?.inputTranscription?.text?.trim() || sc0?.generationComplete || sc0?.turnComplete || msg.toolCall) {
       this.lastAliveAt = Date.now();
       this.cutsSinceAlive = 0;
-      this.deadDrops = 0;
+      if (!this.deafProbe) this.deadDrops = 0; // (on trial, a scrap is no answer: PROBE_VOICE_MS)
     }
+    if (this.deafProbe) this.probe(sc0);
     if (msg.sessionResumptionUpdate?.resumable && msg.sessionResumptionUpdate.newHandle) {
       this.resumeHandle = msg.sessionResumptionUpdate.newHandle;
     }
