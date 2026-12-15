@@ -115,6 +115,32 @@ const on = (x: { events: string[] }) => x.events.filter((e) => e.startsWith('«�
   open('44 s: no «أعِد» event on nothing', !x.events.some((e) => /^«أعِد» on «»/.test(e) || /nothing of the mushaf left unread/.test(e)), on(x));
 }
 
+// ── RV 12-15 #6: the log-only check runs after the «أعِد» starts playing, never before it ─────────────────────────
+{
+  const x = live();
+  x.read('ما خلقكم ولا بعثكم', 0);
+  x.read('نفس واحدة', 0);
+  x.read('إن الله على كل شيء قدير.');
+  x.say('أعِد');
+  x.quiet(2000);
+  x.read('ام', 300);
+  x.read('مم، افتح.');
+  for (let i = 0; i < 3; i++) x.read(null, 400);
+  x.read(null);
+  let runs = 0, runsAtWord = -1, wouldAtWord = -1;
+  const run0 = x.s.redoRun.bind(x.s), say0 = x.s.sayWord;
+  x.s.redoRun = () => (runs++, run0());
+  x.s.sayWord = (w: string) => ((runsAtWord = runs), (wouldAtWord = would(x).length), say0(w));
+  const t0 = performance.now();
+  x.s.handle({ serverContent: { outputTranscription: { text: 'أعِد' } } });
+  const ms = performance.now() - t0;
+  x.s.handle({ serverContent: { generationComplete: true } });
+  x.s.handle({ serverContent: { turnComplete: true } });
+  check('RV#6 44 s: no redoRun (log-only pointsNowhere) before the word plays', runsAtWord === 0, { runsAtWord, runs });
+  check('RV#6 44 s: the note is still written, after the word', wouldAtWord === 0 && would(x).length === 1, { wouldAtWord, would: would(x) });
+  console.log(`INFO RV#6 piece → «أعِد» decision and play: ${ms.toFixed(2)} ms`);
+}
+
 // ── control: after the fath he reads 31:27 with its real slip: «أعِد» played, at once ───────────────────────────────
 {
   const x = live();

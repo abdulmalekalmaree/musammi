@@ -1071,6 +1071,7 @@ export class RecitationSession {
   private muteAge: { was: number; set: number } | null = null;
   private everUp = false;
   private genAt = 0; // when the generation now streaming began
+  private nowhereDue: { o: ReturnType<RecitationSession['earOpinion']>; waitEar: boolean; gen: number } | null = null; // (redoEar → voice: noteNowhere)
   private dataAsk: { tool: DataTool; at: number; called: boolean; s?: number; a?: number } | null = null;
   private toolFailed: { name: string; error: string; at: number } | null = null;
   private lastCall = { key: '', at: 0 };
@@ -2852,6 +2853,7 @@ export class RecitationSession {
       this.pending.forEach((d) => this.play(d));
       this.pending = [];
     }
+    if (redo) this.noteNowhere();
   }
 
   /** While he recites, a reply whose words so far (fewer than `upTo`) are all the mushaf's near his place could be a
@@ -3309,11 +3311,19 @@ export class RecitationSession {
   private redoEar(waitEar: boolean): string {
     const o = this.earOpinion();
     const why = this.earMute(o);
-    if (!why && this.pointsNowhere(o, waitEar)) {
-      const last = this.cuts.at(-1);
-      this.ev.onEvent(`would mute: nothing to point to (last cut ${last ? Date.now() - last.at : -1} ms ago, heard=${this.heardWords})`);
-    }
+    // (the log-only check runs once the «أعِد» plays, in voice(): nothing extra before the word, RV 12-15 #6)
+    this.nowhereDue = why ? null : { o, waitEar, gen: this.genAt };
     return why;
+  }
+
+  /** The «أعِد» just started playing: note it if it pointed to nothing (pointsNowhere, log only). The tracker and the
+   *  cuts are as redoEar saw them: nothing moved in between (voice() follows in the same call, backTo comes later). */
+  private noteNowhere() {
+    const d = this.nowhereDue;
+    this.nowhereDue = null;
+    if (!d || d.gen !== this.genAt || !this.pointsNowhere(d.o, d.waitEar)) return;
+    const last = this.cuts.at(-1);
+    this.ev.onEvent(`would mute: nothing to point to (last cut ${last ? Date.now() - last.at : -1} ms ago, heard=${this.heardWords})`);
   }
 
   /** Out of salat: a «أعِد» now would point to nothing. No word was written of the stretches it judges (redoRun: the
