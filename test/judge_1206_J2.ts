@@ -43,7 +43,6 @@ const OPEN: [string, string][] = [
   ['K1 ', 'faint audio: both hearings wrote another ayah for his right «بل هو الحق من ربك لتنذر قوما»'],
   ['K2 ', 'a quiet word: both hearings wrote other words for «حملته أمه وهنا على وهن»'],
   ['K3 ', '«إحسانا» written for «حسنا» on faint audio, no second ear after the reconnect'],
-  ['P3 ', 'a real «أعِد» sent to «الٓمٓ»: the letters written «ألف لام ميم» are never followed as «الٓمٓ» (opening letters, cf. W10)'],
 ];
 let openN = 0, xpass = 0;
 const check = (label: string, ok: boolean, info: unknown) => {
