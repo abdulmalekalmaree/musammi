@@ -135,7 +135,8 @@ export interface SessionDeps {
   options?: Options; // the saved settings (set_option with save=true), applied at the start
   setOption?: (name: OptionName, value: string, save: boolean) => void; // the app's side of a setting (the screen, storage)
   record?: (stream: MediaStream) => () => void; // keeps the session's audio (recorder.ts, the owner only); returns its stop
-  // 'mushaf': the page is on the screen and can be shown at any time, so there is never a fath (user, 2026-11-03)
+  // 'mushaf': the page is on the screen and can be shown at any time: no fath of the app's own there (salat), only the
+  // one he asks for («افتح», the recording, as on the conversation: owner 2026-12-07)
   mode?: 'mushaf';
   // the second ear (ear.ts): hears the audio a «أعِد» is about once more before it is played; none: every «أعِد» plays at once
   ear?: Ear;
@@ -245,9 +246,9 @@ export type Options = Partial<Record<OptionName, string>>;
 const VOICE_SCALE: Record<string, number> = { low: 0.6, normal: 1, loud: 1.35 };
 // The screen switched mid-session (setMode): what holds from now on, until the handover brings the mode's own prompt.
 const NOTE_MUSHAF =
-  '(ملاحظة آلية من التطبيق: انتقلت الشاشة إلى وضع المصحف: صفحة مصحف المدينة برواية ورش أمام القارئ، يقلّبها بإصبعه، ويُظهر كتابتها أو يخفيها بزرّ العين، فإذا أخفاها كتب التطبيق ما يقرؤه صواباً في موضعه. من الآن: لا تفتح عليه أبداً، لا بعد خطأ ولا عند سكوت ولا في الصلاة ولا إذا طلب؛ إذا قال «افتح» فقل همساً «أظهِر الصفحة» ثم اسكت. في الصلاة لا تقل غير «سبحان الله» على الخطأ. لا تفسير في هذا الوضع، ولا رواية غير ورش. show_ayah تفتح صفحة الآية ظاهرة. وإذا طلب العودة إلى شاشة الكلام («ارجع إلى الكلام») فاستدعِ set_option بـ screen=talk. لا تقل شيئاً بسبب هذه الملاحظة.)';
+  '(ملاحظة آلية من التطبيق: انتقلت الشاشة إلى وضع المصحف: صفحة مصحف المدينة برواية ورش أمام القارئ، يقلّبها بإصبعه، ويُظهر كتابتها أو يخفيها بزرّ العين، فإذا أخفاها كتب التطبيق ما يقرؤه صواباً في موضعه. من الآن: لا تفتح عليه من تلقاء نفسك، لا بعد خطأ ولا عند سكوت ولا في الصلاة؛ وإذا قال «افتح» شغّله التطبيق من التسجيل وتصلك ملاحظة بذلك فاسكت. في الصلاة لا تقل غير «سبحان الله» على الخطأ. ولا رواية غير ورش. show_ayah تفتح صفحة الآية ظاهرة. وإذا طلب العودة إلى شاشة الكلام («ارجع إلى الكلام») فاستدعِ set_option بـ screen=talk. لا تقل شيئاً بسبب هذه الملاحظة.)';
 const NOTE_TALK =
-  '(ملاحظة آلية من التطبيق: عادت شاشة الكلام بدل صفحة المصحف: يُكتب عليها ما يقرأ وما تقول. من الآن قواعد المُسَمِّع: لا فتح من تلقاء نفسك خارج الصلاة، وإذا قال «افتح» شغّله التطبيق من التسجيل وتصلك ملاحظة بذلك فاسكت؛ وفي الصلاة «سبحان الله» على الخطأ، والفتح عند الاستطعام يشغّله التطبيق. التفسير والروايات الأخرى تعود بعد لحظة. وإذا طلب المصحف («افتح المصحف») فاستدعِ set_option بـ screen=mushaf. لا تقل شيئاً بسبب هذه الملاحظة.)';
+  '(ملاحظة آلية من التطبيق: عادت شاشة الكلام بدل صفحة المصحف: يُكتب عليها ما يقرأ وما تقول. من الآن قواعد المُسَمِّع: لا فتح من تلقاء نفسك خارج الصلاة، وإذا قال «افتح» شغّله التطبيق من التسجيل وتصلك ملاحظة بذلك فاسكت؛ وفي الصلاة «سبحان الله» على الخطأ، والفتح عند الاستطعام يشغّله التطبيق. والروايات الأخرى تعود بعد لحظة. وإذا طلب المصحف («افتح المصحف») فاستدعِ set_option بـ screen=mushaf. لا تقل شيئاً بسبب هذه الملاحظة.)';
 // Reconnecting: nothing may hang the session or loop for ever.
 const CONNECT_MS = 15000; // one attempt (token, socket, setup) gets this long
 const START_TRIES = 3; // the first connection, when the network fails it before Google has answered
@@ -986,7 +987,10 @@ export class RecitationSession {
     return this.deps.mode === 'mushaf';
   }
 
-  private get noFath() {
+  /** No fath he did not ask for: on the page the salat's fath on a long stop or on going back is not given (user
+   *  2026-11-03: the page can be shown at any time). His «افتح» is played there from the recording as on the
+   *  conversation (owner 2026-12-07 00:40, 11:09: «لكن «افتح» ينبغي أن تشتغل أيضا، وأن يتم الفتح من خلال التشغيل»). */
+  private get noOwnFath() {
     return this.onPage;
   }
 
@@ -2349,7 +2353,7 @@ export class RecitationSession {
     // In salat the reciter cannot ask for help: a long stop inside an ayah is the fath. Outside salat he asks («افتح»):
     // the 5 s fath on his own silence was dropped (user 2026-11-06, it came while he was thinking).
     // Not when the last stretch does not read at the tracker's place (a fath from there would be wrong words).
-    if (!deaf && !this.noFath && this.praying && !this.lapseSent && this.seg.silentMs >= LAPSE_MS &&
+    if (!deaf && !this.noOwnFath && this.praying && !this.lapseSent && this.seg.silentMs >= LAPSE_MS &&
         this.tracker.midAyah() && this.tracker.leftInAyah() >= 2 && this.tracker.onTrack && now - this.lastRecitedAt < 15000) {
       this.askFath('توقّف المصلي');
       return;
@@ -2543,7 +2547,7 @@ export class RecitationSession {
     if (!redo && GREETS_BACK.test(norm) && (this.reciting || this.overRecitation()) && !GREETED.test(normalizeTranscript(`${this.lastAsked} ${this.you} ${this.heardText}`)) && !/^(ال)?سلام$/.test(normalizeTranscript(this.heardText)))
       return 'unasked greeting';
     if (!redo && isPraise(norm) && this.praiseOverRecitation()) return 'unasked praise';
-    if (this.praying) return redo ? (this.stretchWasRight() ? 'breath' : this.earMute()) : this.noFath || !this.tracker.isNear(first) ? 'not a fath' : '';
+    if (this.praying) return redo ? (this.stretchWasRight() ? 'breath' : this.earMute()) : this.noOwnFath || !this.tracker.isNear(first) ? 'not a fath' : '';
     // (the second ear last: what the first transcript can vouch for needs no second reading)
     if (redo && this.surahEnded()) return 'surah ended';
     if (redo && this.answersRedo()) return this.answersRedo();
@@ -2635,12 +2639,13 @@ export class RecitationSession {
     return !!d && d.tool === 'ayah_count' && !d.called && Date.now() - d.at < DATA_ASK_MS;
   }
 
-  /** On the mushaf page there is no fath at all, so the mushaf's words near his place are one whatever his last stretch
-   *  looked like, unless he asked something in words. «He is reciting» (recitingNow) failed on a stretch of one word, or
+  /** On the mushaf page there is no fath but the one he asks for (played from the recording), so the mushaf's words
+   *  near his place in the teacher's voice are an unasked one whatever his last stretch looked like, unless he asked
+   *  something in words. «He is reciting» (recitingNow) failed on a stretch of one word, or
    *  one the transcript followed badly, and the teacher's own voice gave the fath: 2026-11-19 21:47, «وهم صاغرون» at 83 s
    *  after «…بها ولا نخرج | منها», and «صاغرون» at 86 s on his voice alone, each after two attempts the guard had muted. */
   private pageNoFath(): boolean {
-    return this.noFath && this.everFollowed && !isTalk(plain(this.you || this.lastAsked));
+    return this.noOwnFath && this.everFollowed && !isTalk(plain(this.you || this.lastAsked));
   }
 
   /** He is reciting: his last finished stretch read at his place, or the stretch whose transcript came in since (a stretch
@@ -3072,7 +3077,7 @@ export class RecitationSession {
       this.ev.onEvent(`fath asked on «${said.slice(-40)}» (${thin}): the second ear heard ${heard ? `«${heard.slice(-60)}»` : 'nothing'}, no request: not played`);
       return;
     }
-    if (this.stopped || this.noFath || this.fathClip || this.mushafAudio || !(this.tracker.at() > 0 || this.exam)) return;
+    if (this.stopped || this.fathClip || this.mushafAudio || !(this.tracker.at() > 0 || this.exam)) return;
     this.ev.onEvent(`fath asked on «${said.slice(-40)}» (${thin}): the second ear heard it too, ${Date.now() - at} ms`);
     this.lapseSent = false;
     this.askFath('طلب القارئ الفتح');
@@ -3150,7 +3155,7 @@ export class RecitationSession {
   private prefetchFath() {
     const at = this.tracker.current();
     const m = this.deps.mushaf;
-    if (!at || !m || this.noFath || this.exam) return;
+    if (!at || !m || this.exam) return;
     const key = `${m.key}:${at.s}:${at.a}`;
     if (key === this.prefetched) return;
     this.prefetched = key;
@@ -3641,7 +3646,7 @@ export class RecitationSession {
         // «افتح»: the exact words come from the app, so the teacher never says them from memory
         // up to 4 words, or up to 8 when none of them is recitation («لا لا، افتح بعد ذلك» was missed, 2026-11-02 21:10)
         const youWords = plain(this.you).trim().split(/\s+/).length;
-        if (!this.noFath && FATH_ASKED.test(plain(this.you).trim()) && !SCREEN_ASKED.test(plain(this.you).trim()) && (youWords <= 4 || (youWords <= 8 && this.tracker.matched === this.youMatched)) &&
+        if (FATH_ASKED.test(plain(this.you).trim()) && !SCREEN_ASKED.test(plain(this.you).trim()) && (youWords <= 4 || (youWords <= 8 && this.tracker.matched === this.youMatched)) &&
             (this.tracker.at() > 0 || this.exam)) {
           const thin = this.thinFath();
           if (thin) void this.fathIfHeard(thin);
@@ -3802,7 +3807,7 @@ export class RecitationSession {
       // He said «افتح» and Google wrote nothing of it (the 11-10 runs of his 23:02 audio, twice of twice at 98 s): the
       // teacher heard it and began the words itself, which the app mutes as a remark on nothing. Those words being the
       // mushaf's at his place after a moment of his voice, he asked: the fath is the recording's, as for a written «افتح».
-      const unheardFath = this.muted && this.mutedWhy === 'nothing heard' && !redo && !this.praying && !this.noFath && !this.exam &&
+      const unheardFath = this.muted && this.mutedWhy === 'nothing heard' && !redo && !this.praying && !this.exam &&
         this.voiceSinceGen >= FATH_VOICE_MS && this.tracker.at() > 0 && this.isFathText(said);
       if (!this.muted && this.wordPlayed) this.heardLast = { kind: 'word', w: this.wordPlayed, at: Date.now() };
       else if (!this.muted && this.genBufs.length) this.heardLast = { kind: 'teacher', bufs: this.genBufs, at: Date.now() };
@@ -3860,7 +3865,7 @@ export class RecitationSession {
         // stayed silent: that is asking for what follows (istiṭʿām), not a correction after «أعد»
         const mark = this.stretchMark;
         this.stretchMark = null;
-        if (this.praying && !this.noFath && mark && !said && Date.now() - this.lastTeacherAt > 10000 && this.tracker.matched - mark.matched >= 2 &&
+        if (this.praying && !this.noOwnFath && mark && !said && Date.now() - this.lastTeacherAt > 10000 && this.tracker.matched - mark.matched >= 2 &&
             this.tracker.at() <= mark.reached && this.tracker.midAyah() && this.tracker.leftInAyah() >= 1 && this.tracker.onTrack)
           this.askFath('كرّر المصلي ما وقف عنده');
       }
@@ -4142,7 +4147,7 @@ export class RecitationSession {
   }
 
   /** The screen changed between the conversation and the mushaf page (set_option screen, or the buttons): the mode's
-   *  own rules hold here at once (never a fath, in salat «سبحان الله» alone), the teacher is told, and the mode's prompt and
+   *  own rules hold here at once (in salat «سبحان الله» alone and no fath of the app's own), the teacher is told, and the mode's prompt and
    *  tools come with the next handover, due at the next quiet moment, into a new context (promptChanged: a resumed one
    *  keeps its first prompt and tools). The page's writing needs no catching up: the app
    *  keeps it in both modes. Returns the note: sent here for a button, carried in the tool's answer for the voice. */
@@ -4151,7 +4156,6 @@ export class RecitationSession {
     if (this.onPage === (mode === 'mushaf')) return note;
     this.deps.mode = mode;
     this.ev.onEvent(`screen ${mode ?? 'talk'} (${how})`);
-    if (mode === 'mushaf') this.fath.stop(); // a fath under way has no place on the page
     this.promptChanged(`screen ${mode ?? 'talk'}`); // the mode's prompt and tools: a new context at the next quiet moment
     if (how === 'button') {
       if (this.ready && !this.closing) this.send({ realtimeInput: { text: note } });
@@ -4878,9 +4882,10 @@ export class RecitationSession {
       }
       try {
         const m = this.deps.mushaf;
-        // the talk screen's tools are still declared on the page until the handover's new context (a resumed one keeps them)
-        if (this.onPage && (c.name === 'tafsir' || c.name === 'set_riwaya')) {
-          response = { error: c.name === 'tafsir' ? 'لا تفسير في وضع المصحف' : 'وضع المصحف بورش وحدها؛ الروايات الأخرى في شاشة الكلام («ارجع إلى الكلام»)' };
+        // the talk screen's set_riwaya is still declared on the page until the handover's new context (a resumed one
+        // keeps it); the tafsir is the page's too (owner 2026-12-07)
+        if (this.onPage && c.name === 'set_riwaya') {
+          response = { error: 'وضع المصحف بورش وحدها؛ الروايات الأخرى في شاشة الكلام («ارجع إلى الكلام»)' };
         } else if (c.name === 'session_review') {
           this.ev.onEvent(`session review: ${this.runs.length} runs, ${this.redos.length} «أعد»`);
           response = { result: this.sessionReview() };

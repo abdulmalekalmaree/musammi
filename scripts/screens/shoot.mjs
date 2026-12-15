@@ -19,9 +19,11 @@ const OWN = (f) => () => sess(f);
 const ABASA = OWN('2026-12-07T00-34-44-866Z.json'); // 80:8-32 then 4:165: the new place was written above
 const STRAY = OWN('2026-12-07T01-34-21-260Z.json'); // a stray «الله» of 4:167 filled «وظلموا لم يكن»
 const TUFAKUN = OWN('2026-12-08T12-11-17-213Z.json'); // «تُصْرَفُونَ» written as read after «أعِد» on «تؤفكون»
-// VIEWS=412x915,393x873 picks the sizes (default: the two below)
+// VIEWS=412x915,393x873 picks the sizes; VIEW=412 (or any width): that one phone width alone, 915 px high
 const VIEWS = process.env.VIEWS
   ? process.env.VIEWS.split(',').map((v) => ({ name: v.split('x')[0], width: +v.split('x')[0], height: +v.split('x')[1] }))
+  : process.env.VIEW
+  ? [{ name: process.env.VIEW, width: Number(process.env.VIEW), height: 915 }]
   : [
       { name: '393', width: 393, height: 873 },
       { name: '360', width: 360, height: 800 },
@@ -288,6 +290,57 @@ const STATES = {
   },
   'mushaf-more': { path: '/mushaf?p=248', run: async (p) => (await p.waitForTimeout(1200), await p.locator('.mbar .mtool').last().click(), await p.waitForTimeout(400)) },
   'mushaf-index': { path: '/mushaf?p=248', run: async (p) => (await p.waitForTimeout(1200), await p.getByRole('button', { name: 'الفهرس' }).click(), await p.waitForTimeout(400)) },
+  // the button back to the conversation in the page's header (V1 #5): the talk screen after the tap
+  'mushaf-to-talk': {
+    path: '/mushaf?p=248',
+    run: async (p) => {
+      await p.waitForTimeout(1200);
+      await p.getByRole('button', { name: /^شاشة الكلام/ }).click();
+      await p.waitForSelector('.top .brand', { timeout: 3000 });
+    },
+  },
+  // the larger page follows the writing (V1 #8): hidden, zoomed, 12:110-111 written at the page's foot; the newest
+  // word must be inside its page's frame (else the state is reported failed)
+  // the larger page follows the writing (V1 #8): hidden, zoomed (412 px: a line wider than the screen), 12:110 written
+  // to «أنّهم», at the left end of its line, past the screen's edge; that newest word must be inside its page's frame
+  // once the writing has moved it there (else the state is reported failed)
+  'mushaf-zoom-follow': {
+    path: '/mushaf?p=248',
+    store: { extra: { hifz_warsh_page_zoom: '1' } },
+    run: async (p) => {
+      await p.waitForTimeout(1200);
+      await p.locator('.morb').click();
+      await p.waitForFunction(() => window.__fake);
+      await p.locator('.mbar .mtool').first().click();
+      await ev(p, 'ev.onWords([0, 1, 2, 3, 4, 5].map((k) => ({ id: 1708, k })), false)');
+      await p.waitForTimeout(800);
+      const seen = await p.evaluate(() => {
+        const w = [...document.querySelectorAll('.w.fresh')].at(-1);
+        const f = w?.closest('.mpage');
+        if (!w || !f) return 'no fresh word';
+        const a = w.getBoundingClientRect(), b = f.getBoundingClientRect();
+        return a.top >= b.top && a.bottom <= b.bottom && a.left >= b.left && a.right <= b.right ? '' : `newest word at x ${Math.round(a.left)}-${Math.round(a.right)} y ${Math.round(a.top)}-${Math.round(a.bottom)}, frame x ${Math.round(b.left)}-${Math.round(b.right)} y ${Math.round(b.top)}-${Math.round(b.bottom)}`;
+      });
+      if (seen) throw new Error('zoom follow: ' + seen);
+    },
+  },
+  // the guide and the support page (V1 #9): a way back and a name that leads home, neither selectable; «رجوع» from a
+  // page reached from the mushaf page returns to it
+  'guide-top': { path: '/guide.html' },
+  'support-top': { path: '/support.html' },
+  'guide-back': {
+    path: '/mushaf?p=248',
+    run: async (p) => {
+      await p.waitForTimeout(1000);
+      await p.goto(BASE + '/guide.html', { referer: BASE + '/mushaf?p=248', waitUntil: 'networkidle' });
+      const sel = await p.evaluate(() => ['.back', '.brand'].map((q) => getComputedStyle(document.querySelector(q)).userSelect).join());
+      if (sel !== 'none,none') throw new Error('guide: back/brand selectable: ' + sel);
+      await p.locator('.back').click();
+      await p.waitForSelector('.mtop', { timeout: 4000 });
+      const app = await p.evaluate(() => ['.mtop', '.mbar button'].map((q) => getComputedStyle(document.querySelector(q)).userSelect).join());
+      if (app !== 'none,none') throw new Error('app chrome selectable: ' + app);
+    },
+  },
   'mushaf-say': { path: '/mushaf?p=248', run: async (p) => (await p.waitForTimeout(1200), await p.getByRole('button', { name: 'ماذا أستطيع أن أقول؟' }).click(), await p.waitForTimeout(400)) },
 };
 for (const size of SIZES) {

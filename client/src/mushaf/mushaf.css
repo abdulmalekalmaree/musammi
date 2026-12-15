@@ -348,6 +348,13 @@
   align-items: center;
 }
 
+/* the way back to the conversation (index.css .mode-btn), a little smaller to keep the page's height */
+.mtop .mtalk {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+}
+
 .mstatus-text {
   overflow: hidden;
   text-overflow: ellipsis;

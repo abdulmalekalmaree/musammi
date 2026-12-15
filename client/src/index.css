@@ -56,6 +56,18 @@ button {
   cursor: pointer;
 }
 
+/* the app's own buttons and headers are not text to select (owner 2026-12-07 00:40, 21:41: «وهذه التحديد لا أدري أصلا
+   لماذا هي موجودة»): a long press on them selected their words. What he recited and the teacher's words stay
+   selectable, to copy. */
+button,
+.top,
+.mtop,
+.mbar,
+.msheet-head {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 :focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 3px;

@@ -1,6 +1,6 @@
 // The mushaf mode: the words a hidden page writes. Every printed word of every ayah is reached when the ayah is
 // recited as printed; through the session, a stretch writes its words, «أعد» takes them back and marks the place,
-// «افتح» gives no fath, and turning to a page opens it for the tracker and the teacher.
+// «افتح» gives the fath from the recording (owner 2026-12-07), and turning to a page opens it for the tracker and the teacher.
 // Build: client/node_modules/.bin/esbuild test/mushaf_words.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/mwords.mjs
 // Run:   node /tmp/hw/mwords.mjs   (from the repo root; exit 1 on a failure)
 import { readFileSync } from 'node:fs';
@@ -119,8 +119,22 @@ const heard = (x: any, from: number, to: number) => n(x.c).split(' ').slice(from
   s.handle({ serverContent: { inputTranscription: { text: heard(x, 0, 4) + ' ' } } });
   s.you = '';
   s.handle({ serverContent: { inputTranscription: { text: 'افتح ' } } });
-  check('«افتح» asks no fath', !events.some((e) => e.startsWith('fath')), events.filter((e) => e.startsWith('fath')));
+  check('«افتح» asks the fath (owner 2026-12-07: «لماذا لا فتح هنا؟»)', events.some((e) => e.startsWith('fath? (طلب القارئ الفتح)')), events.filter((e) => e.startsWith('fath')));
   check('turning to a page sends its text to the teacher', sent.some((x) => x.includes('الصفحة 562')), sent.length);
+}
+{
+  // 12-07 00:54 on the page (2:121 Warsh): «يا بني إسرائيل اذكروا نعمتي | التي أنعمت علي | وأني فضلتكم», then he stopped;
+  // the same evening he asked for «افتح» there (rec 12-07 00:40, 11:09). The fath is the recording's, from his place on.
+  const { s, events } = session();
+  const x = ayah(2, 121);
+  s.openAt(x.id, x.p);
+  for (const t of ['يا بني إسرائيل اذكروا نعمتي', 'التي أنعمت عليكم', 'وأني فضلتكم']) {
+    s.handle({ serverContent: { inputTranscription: { text: t + ' ' } } });
+    s.you = '';
+  }
+  s.handle({ serverContent: { inputTranscription: { text: 'افتح ' } } });
+  const asked = events.find((e) => e.startsWith('fath? ('));
+  check('12-07 00:54 words, then «افتح» on the page: the fath from «على العالمين»', !!asked && n(asked).includes(n('على العالمين')), events.filter((e) => e.startsWith('fath')));
 }
 console.log(fails ? `${fails} failing` : 'all ok');
 process.exit(fails ? 1 : 0);

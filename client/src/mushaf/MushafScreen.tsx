@@ -274,6 +274,11 @@ export const MushafScreen: React.FC<Props> = (p) => {
           {p.praying && <span className="prayer">في الصلاة</span>}
           <span className="mstatus-text">{line}</span>
         </span>
+        {/* back to the conversation at a glance, as its book button leads here (owner 2026-12-07 00:40, 01:33: «هناك
+            طريقة مرئية للانتقال إلى وضع المصحف ولا توجد طريقة مرئية قريبة للانتقال إلى وضع الكلام») */}
+        <button className="mode-btn mtalk" onClick={p.onTalk} aria-label="شاشة الكلام: الكلام بدل صفحة المصحف" title="شاشة الكلام">
+          <Mic size={18} aria-hidden="true" />
+        </button>
       </header>
 
       <main className="mstage">
@@ -437,7 +442,7 @@ export const MushafScreen: React.FC<Props> = (p) => {
         <Sheet title="المزيد" onClose={closeSheet} className="mmore">
           {p.active && p.position && <p className="mwhere">{p.position}</p>}
           <p className="mmore-help">
-            اضغط الدائرة واقرأ من الصفحة التي أمامك: يسكت شيخك ما دمتَ مصيباً، ويقول «أعِد» عند الخطأ. لا فتح هنا: أظهِر الصفحة بالعين، أو اضغط عليها مطوّلاً. واضغط علامة آخر الآية لتسمعها أو تقرأ منها أو تضع عليها علامة.
+            اضغط الدائرة واقرأ من الصفحة التي أمامك: يسكت شيخك ما دمتَ مصيباً، ويقول «أعِد» عند الخطأ. وإذا وقفتَ فقل «افتح» يفتح عليك بصوت القارئ المسجّل، أو أظهِر الصفحة بالعين، أو اضغط عليها مطوّلاً. واضغط علامة آخر الآية لقائمتها: «استمع» (بعدد مرات «التكرار»)، و«من هنا» إلى آخر السورة، و«أقرأ من هنا»، و«الترجمة» مكتوبةً و«ترجمة مسموعة»، و«المتشابهات»، و«علامة» تجدها في الفهرس، و«نسخ» و«مشاركة»، ومعها موضع الآية: صفحتها وجزؤها وحزبها.
           </p>
           <nav className="mmore-list" aria-label="المزيد">
             <button type="button" onClick={() => setSheet('say')}>

@@ -107,12 +107,22 @@
       margin-block-start: 40px; padding-block-start: 18px; border-block-start: 1px solid var(--rule);
       color: var(--faint); font-size: 0.92rem; display: flex; flex-direction: column; gap: 6px;
     }
+    /* the way back (owner 2026-12-07 00:40, 21:41: «هنا لا يوجد طريقة للرجوع إلى الوراء… حتى إن ضغطت «المسمع» لا يردني»):
+       an installed app has no browser bar to go back with. The name leads home; neither is text to select. */
+    .back {
+      display: inline-flex; align-items: center; gap: 6px; min-block-size: 44px;
+      color: var(--parchment-dim); text-decoration: none; font-size: 0.98rem;
+    }
+    .back::before { content: '→'; color: var(--ink); }
+    a.brand { color: var(--parchment); text-decoration: none; }
+    header, .back, .brand, .btn, button { -webkit-user-select: none; user-select: none; }
   </style>
 </head>
 <body>
 <main>
   <header>
-    <p class="brand">المُسَمِّع</p>
+    <a class="back" href="/">رجوع إلى التطبيق</a>
+    <a class="brand" href="/">المُسَمِّع</a>
     <p class="lead">شيخ يسمع حفظك للقرآن بصوتك: يسكت على الصواب، ويقول «أعِد» عند الخطأ، ويفتح عليك إذا نسيت. برواية ورش أصلاً، وبسبع روايات أخرى من مصاحف مجمع الملك فهد.</p>
     <p class="lead">يعمل بمفتاح مجاني من Google باسمك أنت. أربع خطوات، في نحو دقيقتين:</p>
   </header>
@@ -159,7 +169,7 @@
   <ul class="plain">
     <li>اضغط الدائرة، وقل ما ستقرأ («سأقرأ سورة الملك») ثم اقرأ. يسكت شيخك ما دمتَ مصيباً.</li>
     <li>إذا نسيت فقل <span class="say">«افتح»</span>، فيُسمعك التطبيق الكلمات التالية بصوت القارئ المسجّل. وفي الصلاة يفتح عليك وحده إذا سكتَّ وسط الآية.</li>
-    <li>وصفحة المصحف بدل شاشة الكلام: قل <span class="say">«افتح المصحف»</span> أو اضغط زرّ المصحف أعلى الشاشة؛ أخفِ كتابتها فتكتب ما تقرؤه صواباً في موضعه. و<span class="say">«ارجع إلى الكلام»</span> يعيدك.</li>
+    <li>وصفحة المصحف بدل شاشة الكلام: قل <span class="say">«افتح المصحف»</span> أو اضغط زرّ المصحف أعلى الشاشة؛ أخفِ كتابتها فتكتب ما تقرؤه صواباً في موضعه. و<span class="say">«ارجع إلى الكلام»</span> أو زرّ الكلام أعلى الصفحة يعيدك.</li>
     <li>قل <span class="say">«اختبرني»</span> لأسئلة من المصحف، واسأله عن معنى آية فيجيبك من تفسير ابن جُزَيّ.</li>
     <li>للصلاة: اضغط ثم كبّر واقرأ. تُظلم الشاشة وحدها، فاتركها مفتوحة.</li>
   </ul>
@@ -183,5 +193,15 @@
     <p>المُسَمِّع مفتوح المصدر: <a href="https://github.com/kmbenjel/musammi" dir="ltr">github.com/kmbenjel/musammi</a></p>
   </footer>
 </main>
+<script>
+  // back where he came from in the app (the mushaf page, the conversation), else the app's home; the key stays in
+  // the app's own storage, so «/» opens it as his
+  document.querySelector('.back').addEventListener('click', (e) => {
+    if (history.length > 1 && document.referrer.startsWith(location.origin + '/') && !/\/(guide|support)/.test(new URL(document.referrer).pathname)) {
+      e.preventDefault();
+      history.back();
+    }
+  });
+</script>
 </body>
 </html>

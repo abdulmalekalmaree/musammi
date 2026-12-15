@@ -124,10 +124,23 @@ const check = (label: string, ok: boolean, info: unknown = '') => {
   }
   const page = commandsFor('mushaf').flatMap((g) => g.items.map((c) => c.say));
   const talk = commandsFor(undefined).flatMap((g) => g.items.map((c) => c.say));
-  check('the page offers no fath, no tafsir, no other riwaya', !page.includes('افتح') && !page.includes('ما معنى هذه الآية؟') && !page.includes('سأقرأ لقالون') && !page.includes('افتح المصحف') && page.includes('ارجع إلى الكلام'), page.length);
+  check('the page offers «افتح» and the tafsir (owner 2026-12-07), no other riwaya', page.includes('افتح') && page.includes('ما معنى هذه الآية؟') && !page.includes('سأقرأ لقالون') && !page.includes('افتح المصحف') && page.includes('ارجع إلى الكلام'), page.length);
   check('the conversation offers them, and the way to the page', talk.includes('افتح') && talk.includes('ما معنى هذه الآية؟') && talk.includes('سأقرأ لقالون') && talk.includes('افتح المصحف') && !talk.includes('ارجع إلى الكلام'), talk.length);
   check('the salat’s words are said, never typed', COMMAND_GROUPS.find((g) => g.id === 'salat')!.items.every((c) => c.voice) && COMMAND_GROUPS.filter((g) => g.id !== 'salat').every((g) => g.items.every((c) => !c.voice)));
   check('the page’s prompt tells of the menu, the sheet and the settings', ['علامة آخر الآية', 'ماذا أستطيع أن أقول؟', 'تكبير الصفحة', 'لون الصفحة', 'وصلك مكتوباً'].every((w) => prompts.mushaf.includes(w)));
+  // V1 #5 (owner 2026-12-07 00:40, 01:33): a visible way back to the conversation from the page
+  check('the page’s «عن التطبيق» names the button back to the conversation', prompts.mushaf.includes('بزرّ الكلام أعلى الشاشة'));
+  check('…and the page has it in its header', /<header className="mtop">[\s\S]*?onClick=\{p\.onTalk\}[\s\S]*?<\/header>/.test(readFileSync('client/src/mushaf/MushafScreen.tsx', 'utf8')));
+  // V1 #6 (owner 2026-12-07 00:40, 12:05: «هنا ينبغي الإشارة إلى المميزات الأخرى… لأن الآن هناك ترجمة»): the «المزيد»
+  // help line names every option of the ayah's menu, as AyahMenu.tsx labels them
+  {
+    const menu = readFileSync('client/src/mushaf/AyahMenu.tsx', 'utf8');
+    const labels = [...menu.matchAll(/<span(?: aria-live="polite")?>\s*([^<{]+?)\s*(?:<bdi>|<\/span>|\{)/g)].map((x) => x[1].trim()).filter((x) => x && x !== 'نُسخت');
+    const help = readFileSync('client/src/mushaf/MushafScreen.tsx', 'utf8').match(/<p className="mmore-help">([\s\S]*?)<\/p>/)?.[1] ?? '';
+    const absent = labels.filter((l) => !help.includes(`«${l}»`));
+    check('the «المزيد» help names every option of the ayah menu', labels.length >= 9 && absent.length === 0, { labels, absent });
+    check('…and no «لا فتح هنا» (V1 #3)', !help.includes('لا فتح'), '');
+  }
   check('…and the conversation’s of the sheet and the guide', prompts.talk.includes('ماذا أستطيع أن أقول؟') && prompts.talk.includes('دليل البدء'));
 }
 

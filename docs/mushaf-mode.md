@@ -19,23 +19,23 @@
 
 بدل شاشة الكلام، **صفحة المصحف** أمامك: مصحف المدينة (مجمع الملك فهد، ١٤٤١)، رواية ورش عن نافع من طريق الأزرق، بخط ورش الذي في المُسَمِّع، خمسة عشر سطراً مستوية في كل صفحة، وأرقام الآيات بالأرقام العادية (1، 2، 3).
 
-- **من المُسَمِّع نفسه:** قل «افتح المصحف» (أو «أرني صفحة المصحف») أو اضغط زرّ المصحف أعلى الشاشة، قبل الجلسة أو في أثنائها، فتحلّ الصفحة محلّ شاشة الكلام مفتوحةً على موضعك وعليها ما قرأتَه صواباً. و«ارجع إلى الكلام» (أو «شاشة الكلام» من القائمة) تعيد شاشة الكلام.
+- **من المُسَمِّع نفسه:** قل «افتح المصحف» (أو «أرني صفحة المصحف») أو اضغط زرّ المصحف أعلى الشاشة، قبل الجلسة أو في أثنائها، فتحلّ الصفحة محلّ شاشة الكلام مفتوحةً على موضعك وعليها ما قرأتَه صواباً. و«ارجع إلى الكلام» (أو زرّ الكلام أعلى الصفحة، أو «شاشة الكلام» من القائمة) تعيد شاشة الكلام.
 - **أظهِر الكتابة أو أخفِها** بزرّ العين، أو بصوتك: «أخفِ الكتابة». إذا أخفيتَها كتب التطبيق ما تقرؤه صواباً في موضعه من الصفحة، كلمةً كلمة، وآخر كلمة بالأخضر لحظة. وإذا بدأتَ من وسط الصفحة ظهر ما قبل موضعك منها.
 - **«أعِد»** عند الخطأ كما في المُسَمِّع: يمحو التطبيق ما كتبه من ذلك المقطع، ويعلّم موضع الخطأ بالأحمر، ويبقى أثره خفيفاً في الصفحة إلى آخر الجلسة.
 - **الأسطر مستوية بالكشيدة** كما في المطبوع، موزّعة على كلمات السطر بالتساوي.
-- **لا فتح أبداً**، لا عند السكوت ولا عند الطلب: الصفحة بين يديك، أظهِرها بالعين، أو اضغط عليها مطوّلاً فتظهر ما دمتَ ضاغطاً.
+- **الفتح إذا قلتَ «افتح»** (أو «ما بعدها؟») كما في المُسَمِّع: يشغّله التطبيق بصوت القارئ المسجّل من موضعك إلى أقرب وقف، ولا فتح من تلقاء شيخك. والصفحة بين يديك أيضاً: أظهِرها بالعين، أو اضغط عليها مطوّلاً فتظهر ما دمتَ ضاغطاً.
 - **قلّب إلى صفحة** فأنت تقرأ منها. **واقرأ من موضع آخر قاصداً** فتنتقل الصفحة إليه، وتنقلب وحدها حين تتمّ آخر سطر فيها.
 - **«أسمعني…»** يتلو العيون الكوشي، فتنتقل الصفحة إلى موضعه ظاهرةً، وتُعلَّم الكلمة التي يتلوها، ثم تعود الكتابة كما كانت.
 - **الترجمة المسموعة**: «أسمعني ترجمة الآية بالفرنسية»، «اقرأ لي معاني سورة الملك بالإنجليزية»: تسجيلٌ بشري لترجمة معاني منشورة، آيةً آية، فتنتقل الصفحة إلى الآية المترجمة ظاهرةً؛ و«مع التلاوة» تُسمعك كل آية بصوت القارئ ثم ترجمتها. اثنتان وعشرون لغة، والإسبانية والسواحيلية سوراً كاملة. يوقفها اللمس أو «حسبك»، وليست في الصلاة.
 - **الصلاة** كما في المُسَمِّع: كبّر واقرأ، تُظلم الشاشة، ولا يقول شيخك إلا «سبحان الله» على الخطأ، ولا فتح.
-- **«اختبرني»**، و**«حفّظني سورة الملك»** (التلقين: تنتقل الصفحة إلى الخطوة ظاهرةً ما دام القارئ يتلوها)، و«اقرأ لي الآية التي تشبهها في سورة طه»، والقارئ بالاسم وعدد المرات، و«شغّل ما قلت»، و«راجع الجلسة»، والجلسات السابقة، و«حسبك»، والمكتبة (البدور الزاهرة، النشر، الإتقان) كما هي. **لا تفسير** في هذا الوضع، ولا رواية غير ورش.
+- **«اختبرني»**، و**«حفّظني سورة الملك»** (التلقين: تنتقل الصفحة إلى الخطوة ظاهرةً ما دام القارئ يتلوها)، و«اقرأ لي الآية التي تشبهها في سورة طه»، والقارئ بالاسم وعدد المرات، و«شغّل ما قلت»، و«راجع الجلسة»، والجلسات السابقة، و«حسبك»، والمكتبة (البدور الزاهرة، النشر، الإتقان) كما هي. و**التفسير** كما في المُسَمِّع («ما معنى هذه الآية؟»: ابن جُزَيّ وتفاسير الشاملة). ولا رواية غير ورش.
 - **الحرف الذي تقرؤه بقراءة حفص** يُكتب في الصفحة بلون حفص الأخضر، كما في شاشة الكلام، وتمحوه إعادتُك الكلمة على ورش.
 - **«المحادثة»** في قائمة «المزيد»: الجلسة مكتوبةً كما في شاشة الكلام (ما قرأتَه، والكلمة التي لم يتابعها التطبيق باهتة، وكلام شيخك كله)، وموضعك. ويبقى كلام الشيخ فوق الصفحة أطول إذا طال، ولمسُه يفتح المحادثة. وفي القائمة أيضاً «إنهاء الجلسة».
 - **ترجمة المعاني** بست وثلاثين لغة من QuranEnc.com: «ترجم لي الآية بالفرنسية» أو «الترجمة» في قائمة الآية تظهر الآية وترجمتها ومصدرها؛ و«اقرأ لي ترجمتها» بلغة لا تسجيل لها (الإندونيسية مثلاً) يقرؤها شيخك من النص المخزَّن كما هو، وبلغة لها تسجيل يُسمعك التسجيل. الترجمات بعدّ حفص وعلى قراءته، فتُعلَّم آيات الفرش بـ«الترجمة على قراءة حفص». ولا سطر للترجمة تحت التلاوة في هذا الوضع. ولا ترجمة في الصلاة.
 - **الفهرس**: السور بصفحاتها، والأجزاء والأحزاب، وعلاماتك، وخانة «اذهب إلى» لرقم صفحة أو لسورة وآية («الكهف 10»، «18:10»). والرابط `?p=50` يفتح الصفحة 50.
 - **اضغط علامة آخر الآية** فتُفتح قائمتها بجانبها: «استمع» (بعدد مرات «التكرار») و«من هنا» إلى آخر السورة، بصوت القارئ المسجّل، ولو قبل بدء الجلسة وبلا مفتاح؛ و«أقرأ من هنا»؛ و«المتشابهات» (الآيات التي تشبهها في ألفاظها، تنتقل إليها)؛ و«الترجمة» و«ترجمة مسموعة» (بلغة الترجمة التي اخترتَها، وإلا بلغة هاتفك، ولو قبل الجلسة: توقفها الدائرة؛ وتختفيان في الصلاة)؛ و«علامة»؛ و«نسخ» و«مشاركة»؛ وموضع الآية: صفحتها وجزؤها وحزبها وربعه وثمنه.
 - **«ماذا أقول؟»** أسفل الصفحة (وفي شاشة الكلام تحت الدائرة، مع «دليل البدء»): ما تطلبه من شيخك مجموعاتٍ بأمثلتها. في أثناء الجلسة يُرسَل المثال الذي تضغطه إلى شيخك مكتوباً.
-- **الإعدادات** في «المزيد»: لون الصفحة (ليلي، ورقي، أسود)، و«تكبير الصفحة» (تكبر وتُمرَّر بالإصبع وأسطرها الخمسة عشر كما هي)، وإخفاء الكتابة، والقارئ، ومرات «استمع»، وعدد الآيات في كل تشغيل، ومستوى صوت الشيخ، والسمع الثاني قبل «أعِد».
+- **الإعدادات** في «المزيد»: لون الصفحة (ليلي، ورقي، أسود)، و«تكبير الصفحة» (تكبر وتُمرَّر بالإصبع وأسطرها الخمسة عشر كما هي، وتتحرك وحدها إلى الكلمة التي تُكتب)، وإخفاء الكتابة، والقارئ، ومرات «استمع»، وعدد الآيات في كل تشغيل، ومستوى صوت الشيخ، والسمع الثاني قبل «أعِد».
 - **الكلمة التي لم يتابعها التطبيق** تُكتب في موضعها من الصفحة المخفية باهتةً، كما في شاشة الكلام، حتى تعيدها.
 
 </div>
@@ -50,13 +50,13 @@ detection, exams, recordings and the stop word «حسبك». What differs:
 |---|---|---|
 | Screen | the conversation: what you recited (as printed, when right) and the teacher's replies | the mushaf page; the teacher's last remark floats over it for 7 s (up to 25 s when long; a tap opens it), and the menu's «المحادثة» shows the whole session as the conversation writes it |
 | Riwayat | eight | Warsh only |
-| Fath | on «افتح» (in the reciter's recorded voice); in prayer also after 3.5 s of silence mid-ayah and on istiṭʿām | **never**; on «افتح» the teacher whispers «أظهِر الصفحة» |
+| Fath | on «افتح» (in the reciter's recorded voice); in prayer also after 3.5 s of silence mid-ayah and on istiṭʿām | on «افتح», as on the conversation (the recording; owner 2026-12-07: «لكن «افتح» ينبغي أن تشتغل أيضا»); none of the app's own |
 | In prayer | «سبحان الله» on a mistake, and the fath | «سبحان الله» on a mistake, **no fath** (any other reply is muted by the app, not only by the prompt; a «أعِد» the teacher says there is played as the recorded «سبحان الله») |
 | The teacher's own voice | words of the mushaf near the place are muted while he recites (an unasked fath) | the same whatever his last stretch looked like, unless he asked in words; praise («أحسنت») over a recitation that goes on is muted too (it stays after a correction, at a surah's end, at the end of a passage he said he would recite («سأقرأ من الآية 1 إلى 10», «سأقرأ خمس آيات»: passage.ts), when he asks) |
 | Another surah asked for by voice | opened | opened and shown at once; asked for in one or two words: the teacher asks first |
 | `open_mushaf` on talk in another language that names no place (both transcriptions) | opened | not opened (`otherTongue`), his place stays; a number, «surah», «verse», «page», «sourate» or the surah's name in it, the call again within 30 s once he has spoken again (not at once), a typed or tapped request, or no second reading: opened |
 | A bare command of one or two words («اقرأ», «شغّل», «افتح الآن») that the second ear did not hear | run | not run (`madeUp`): the transcription writes these words for the end of an ayah or a guest's other language; said again within 30 s, typed or tapped, or with no second reading: run |
-| Tafsir | Ibn Juzay, and the owner's Shamela tafsirs | none (the tool is not declared) |
+| Tafsir | Ibn Juzay, and the owner's Shamela tafsirs | the same (owner 2026-12-07: «كل المزايا الموجودة في وضع الكلام لا يوجد مسوغ لإلغائها في وضع المصحف») |
 | «أرني الآية» | a card with the ayah | the page of that ayah, shown |
 | A recording | plays | plays, turns to its page, shows it, follows al-Kushi word by word |
 | Translations | a sheet over the conversation (the «الترجمة» link under a shown ayah, «ترجمة المعاني بلغات أخرى» before a session, or by voice), and optionally a line under each ayah finished | the same sheet over the page (the ayah menu's «الترجمة», or by voice); no line under the recitation (the sheet does not offer it here) |
@@ -66,7 +66,7 @@ detection, exams, recordings and the stop word «حسبك». What differs:
 
 It is the same app, in a second mode: at the path `/mushaf` from the start, or switched to inside al-Musammiʿ by
 voice («افتح المصحف», the `set_option` tool with `screen=mushaf`) or the book button in the header, and back with
-«ارجع إلى الكلام» or the menu's «شاشة الكلام». The same origin, so a Gemini key or private link already saved in
+«ارجع إلى الكلام», the button at the page's top left (since 2026-12-15) or the menu's «شاشة الكلام». The same origin, so a Gemini key or private link already saved in
 al-Musammiʿ serves it too, with nothing to enter again, and the same Worker with its secrets. The address follows
 the mode, so a reload keeps it, and an app installed from `/mushaf` («تثبيت التطبيق») opens on the page. Everything
 mode-specific is behind `mode: 'mushaf'` in the session and the prompt, so al-Musammiʿ itself behaves exactly as
@@ -138,7 +138,7 @@ shows:
   on past it or opens another place (then `null`). It answers the 11-09 finding «a real «أعِد», and no hint of where
   to start again». The rendering is minimal on purpose (the page's design is not this module's): `MushafMarks.expect`
   and one rule in `mushaf.css`, `.w.expect`, a thin red line under the word's place, hidden or not. The word itself
-  is never shown: no fath on the page; a long press shows the page as before.
+  is not shown by this mark: «افتح» plays it from the recording; a long press shows the page as before.
 
 These follow a screen recording of the behaviour the owner wanted (Tarteel, Hafs, Maryam 49–50): the page before
 the starting point appears once the place is found, the newest word is green, and the places of mistakes stay
@@ -175,16 +175,16 @@ marked on the page.
 ### 4. The teacher
 
 `systemInstruction(riwaya, 'mushaf')` ([`prompt.ts`](../client/src/live/prompt.ts)) is the same prompt with the
-fath rules replaced by "never give a fath", no tafsir, no other riwaya, and its own «عن التطبيق». `liveConfig`
-drops the `tafsir` and `set_riwaya` tools. The mode travels in the token request (`/api/live/token`, `mode`), or into
+salat's own fath taken out (on «افتح» the app plays the recording, as on the conversation), no other riwaya, and its own «عن التطبيق». `liveConfig`
+drops the `set_riwaya` tool (the `tafsir` stays, as on the conversation). The mode travels in the token request (`/api/live/token`, `mode`), or into
 the token the browser mints with the reciter's own key.
 
 ### 5. Entering and leaving mid-session
 
 The mode is app state (`mushafMode` in [`App.tsx`](../client/src/App.tsx)), set from the path at load and switched by
 `set_option screen` (the teacher's tool, on «افتح المصحف» / «ارجع إلى الكلام») or the two buttons. The session keeps
-running: `RecitationSession.setMode()` changes `deps.mode`, so the session's own rules hold at once (no fath clip,
-in salat nothing but «سبحان الله» on the page), tells the teacher in a note what holds from now on, and makes the handover
+running: `RecitationSession.setMode()` changes `deps.mode`, so the session's own rules hold at once (in salat
+nothing but «سبحان الله» on the page, and no fath of the app's own), tells the teacher in a note what holds from now on, and makes the handover
 due at the next quiet moment (the connection counts as 450 s old). That handover opens a new context with the mode's
 prompt and tools, told where the reciter is with the mushaf text: a resumed session keeps the prompt and tools it was
 opened with and ignores the new token's (probe 2026-11-10, archive/campaign-2026-11-10/N4-skills-data.md). The page's state (the words written, where «أعِد» fell) is kept by the
@@ -224,7 +224,9 @@ goes; none has logic of its own for what the session already does.
   (`quiet.ts`, measured only).
 - **The larger page**: the font goes past what fits (`prefs.ts zoomedFont`) and the page scrolls inside its frame, its
   15 lines unbroken. A page held by its height (a wide window, a phone turned sideways) grows to the width and scrolls
-  down only; one held by its width (a phone upright) grows by a third and is also moved sideways.
+  down only; one held by its width (a phone upright) grows by a third and is also moved sideways. It follows the writing by
+  itself (owner 2026-12-07): the word being written (or played, or sent back to by «أعِد») out of sight or on the
+  frame's last line moves the frame (not the pager) to it (`MushafView.tsx`, `follow`).
 - **The page's tones**: night (the app's own), paper and black, as custom properties on the root while the page is
   the screen ([`controls.css`](../client/src/mushaf/controls.css)).
 - The sheets ([`Sheet.tsx`](../client/src/mushaf/Sheet.tsx)) are native modal dialogs: the browser keeps the focus
@@ -261,12 +263,12 @@ Nothing of its own: it ships with al-Musammiʿ (`npx wrangler deploy`), with its
 - every printed word of all 6,214 ayat is reached when the ayah is recited as printed;
 - the layout places every printed word once, in order;
 - entering and leaving the mode ([`test/screen_switch.ts`](../test/screen_switch.ts)): `set_option screen` and the buttons
-  switch the mode and tell the teacher, «افتح المصحف» asks no fath while «افتح» alone does and never on the page,
+  switch the mode and tell the teacher, «افتح المصحف» asks no fath while «افتح» alone does, on both screens,
   another riwaya is switched to Warsh first, `show_ayah` is a card on the conversation and the page on the mushaf;
 - through the session: a stretch writes its words and the page follows, «أعِد» takes them back and marks the place,
   a dropped word is written once the stretch passes, and so is one lost between two stretches; «صٓ» is written after
-  the stretch that follows it, «افتح» asks
-  no fath, and turning to a page sends its text to the teacher.
+  the stretch that follows it, «افتح» plays
+  the fath, and turning to a page sends its text to the teacher.
 
 [`test/mushaf_ui.ts`](../test/mushaf_ui.ts) checks the page's controls: the facts line on the whole mushaf, the go-to's
 parsing, the similar ayat, bookmarks, the examples against the prompt of each screen, and the session's side
