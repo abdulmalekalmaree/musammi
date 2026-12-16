@@ -147,6 +147,11 @@ export class PauseSegmenter {
     return false;
   }
 
+  /** The adaptive noise floor (RMS), read-only: the session's salat lapse tells his murmur from the room's quiet by it. */
+  get noiseFloor(): number {
+    return this.floor;
+  }
+
   /** His own level (RMS); 0 until it is known. Measured with NOISE off too (the session's «mic max» event names it). */
   get ownLevel(): number {
     return this.ownN >= NOISE.warm ? Math.exp(this.own) : 0;

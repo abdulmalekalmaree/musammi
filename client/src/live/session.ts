@@ -160,6 +160,18 @@ const QUOTA_RETRY_MS = 10_000; // a reconnect's try refused for the quota: the n
 const IDLE_MS = 3 * 60 * 1000; // no recitation and no reply from the teacher for this long → end (saves the quota)
 const PRAYER_IDLE_MS = 20 * 60 * 1000; // sujud, tashahhud and du'a are long silences
 const LAPSE_MS = 3500; // in salat: silence inside an ayah this long → the fath (outside salat only when asked, user 2026-11-06)
+// The salat lapse when his voice went on under the pause line (owner 12-16, review-1215 s-lapse lean 1: «verify before a
+// salat fath, only when the stretch had voice»; X24b §3.1, P2 §2: b111 68.1 s and d32 23.4 s, the fath played words he had
+// just said, his quiet stretch never cut so never written): the stretch since the last cut holds voice the transcript has
+// not had (a frame over the line, or LAPSE_MURMUR_MS of murmur: over MURMUR_K × the noise floor and MURMUR_MIN, under the
+// line) → cut first, and choose the fath once its words are back (LAPSE_SETTLE_MS after the first ones), at the held
+// turn's end, or at LAPSE_VERIFY_MS with nothing back: then from the place as it was (no worse than before). A stretch
+// already cut (the usual stop: written, then silence) gets its fath at once, as before.
+const LAPSE_VERIFY_MS = 500;
+const LAPSE_SETTLE_MS = 100;
+const LAPSE_MURMUR_MS = 200;
+const MURMUR_K = 3;
+const MURMUR_MIN = 0.003;
 // («ماذا بعد؟» too: 11-09 23:10, 135 s, the teacher said the words in its own voice; «فماذا بعد الحق» 10:32 has its «ف»)
 const FATH_ASKED = /(^| )(ا?فتح|تفتح|ما بعدها|ما بعده|و?ماذا بعد(ها|ه)?)( |$)/; // «افتح» / «افتح عليّ» / «ما بعدها؟»
 // A chunk that is the request alone: never his recitation, even where the mushaf's next word is «فَافْتَحْ» (11-22 23:10:
@@ -846,6 +858,11 @@ export class RecitationSession {
   private droppedAt = 0;
   private afterDrop: string[] = []; // notes for the next connection (a tool that answered while reconnecting)
   private lapseSent = false; // one nudge per stop
+  // (salat lapse) murmurMs: ms of murmur (under the pause line, over the room's quiet) since the last cut; lapseHold: the
+  // lapse waits for the words of the stretch it just cut (LAPSE_VERIFY_MS), words: some came back
+  private murmurMs = 0;
+  private lapseHold: { at: number; words: boolean } | null = null;
+  private lapseTimer: ReturnType<typeof setTimeout> | undefined;
   // A fath was asked for: the generation that closes the empty activity comes first and says nothing; reopening
   // then (the reciter is often already repeating) cancels the fath itself, so the turn waits for it.
   private fathPending = false;
@@ -2590,6 +2607,7 @@ export class RecitationSession {
       this.stretchBegan ||= now;
       this.voiceFrom ??= Math.max(0, this.tapePos - pcm.length - TAPE_BEFORE);
     } else this.quietRun += 100;
+    if (!deaf && !this.seg.speaking && this.seg.level > Math.max(MURMUR_K * this.seg.noiseFloor, MURMUR_MIN)) this.murmurMs += 100;
 
     // Client-side barge-in for long answers only: a one-word «أعد» must play over the recitation.
     this.voicedRunMs = this.seg.speaking ? this.voicedRunMs + 100 : 0;
@@ -2654,8 +2672,17 @@ export class RecitationSession {
     // Not when the last stretch does not read at the tracker's place (a fath from there would be wrong words).
     if (!deaf && !this.noOwnFath && this.praying && !this.lapseSent && this.seg.silentMs >= LAPSE_MS &&
         this.tracker.midAyah() && this.tracker.leftInAyah() >= 2 && this.tracker.onTrack && now - this.lastRecitedAt < 15000) {
-      this.askFath('توقّف المصلي');
-      return;
+      if (!this.stretchVoiced && this.murmurMs < LAPSE_MURMUR_MS) {
+        this.askFath('توقّف المصلي');
+        return;
+      }
+      // his voice since the last cut is not written yet: cut now (below), and choose the fath once its words are back
+      this.lapseSent = true;
+      this.lapseHold = { at: now, words: false };
+      this.ev.onEvent(`lapse: voice since the last cut (${this.stretchVoiced} ms, murmur ${this.murmurMs} ms): cut first`);
+      clearTimeout(this.lapseTimer);
+      this.lapseTimer = setTimeout(() => this.lapseDecide('timeout'), LAPSE_VERIFY_MS);
+      this.cutOwed = true;
     }
     if (cut || (this.cutOwed && this.seg.silentMs >= DEFAULT_PAUSES.pauseMs)) {
       this.cutOwed = false;
@@ -2684,6 +2711,7 @@ export class RecitationSession {
       this.stretchLoud = 0;
       const his = this.stretchHis >= UNHEARD_HIS_MS; // (UNHEARD_HIS)
       this.stretchHis = 0;
+      this.murmurMs = 0;
       this.cutMatched = false;
       this.cutWords = 0;
       this.cutCount++;
@@ -3511,16 +3539,42 @@ export class RecitationSession {
   /** The fath: in salat when the reciter stopped or repeated where they stopped (asking for what follows), out of it
    *  when asked. The words come from the default reciter's recording (fath.ts); only a recording without word timings
    *  for this surah leaves them to the model's whisper. */
-  private askFath(what: string) {
+  private askFath(what: string, cutDone = false) {
     this.lapseSent = true; // one fath per stop
+    if (this.lapseHold) {
+      clearTimeout(this.lapseTimer);
+      this.lapseHold = null;
+    }
     const next = this.tracker.nextPhrase();
     this.ev.onEvent(`fath? (${what}) ${next}`);
-    this.send({ realtimeInput: { activityEnd: {} } });
+    // (cutDone: a salat lapse that cut first, the turn still closed: its activityEnd is sent, none is open)
+    if (!cutDone) this.send({ realtimeInput: { activityEnd: {} } });
     this.answered = false;
     this.closing = true;
     this.finishYou();
     clearTimeout(this.hardTimer);
     this.playFath(what, next);
+  }
+
+  /** The salat lapse held for the words of the stretch it cut (onMic): decided at the first of its words back (plus
+   *  LAPSE_SETTLE_MS), the held turn's end, or LAPSE_VERIFY_MS. No fath when he speaks again or the fath can no longer
+   *  play; else the lapse rule again on the place the words gave (none came: the place as it was, as before). */
+  private lapseDecide(how: 'words' | 'turn end' | 'timeout') {
+    const h = this.lapseHold;
+    if (!h) return;
+    this.lapseHold = null;
+    clearTimeout(this.lapseTimer);
+    const ms = Date.now() - h.at;
+    const t = this.tracker;
+    const no = this.stopped || !this.ready || this.switching ? 'the session is not up'
+      : !this.praying || this.noOwnFath ? 'no longer in salat on this screen'
+      : this.stretchVoiced > 0 || this.seg.speaking ? 'he speaks again'
+      : this.fathClip || this.mushafAudio || this.myVoice || this.longAnswer() ? 'something plays'
+      : !(t.midAyah() && t.leftInAyah() >= 2 && t.onTrack && Date.now() - this.lastRecitedAt < 15000)
+        ? `his place is now ${t.current() ? `${t.current()!.s}:${t.current()!.a}` : '?'}${t.midAyah() ? `, ${t.leftInAyah()} left` : ', not mid-ayah'}${t.onTrack ? '' : ', off track'}`
+      : '';
+    this.ev.onEvent(`lapse hold ${ms} ms (${how}${h.words ? '' : ', no words'}): ${no ? `dropped, ${no}` : 'fath'}`);
+    if (!no) this.askFath('توقّف المصلي', this.closing);
   }
 
   private async playFath(what: string, next: string) {
@@ -3914,6 +3968,16 @@ export class RecitationSession {
   private handle(msg: any) {
     this.lastServerAt = Date.now();
     const sc0 = msg.serverContent;
+    // a salat lapse waiting for the words of the stretch it cut: their first ones (settled), or the held turn's end (once
+    // this message is handled: the turn reopened, so the end was that stretch's answer, not a stale one)
+    const hold = this.lapseHold;
+    if (hold && sc0?.inputTranscription?.text?.trim() && !hold.words) {
+      hold.words = true;
+      clearTimeout(this.lapseTimer);
+      this.lapseTimer = setTimeout(() => this.lapseDecide('words'), Math.max(0, Math.min(LAPSE_SETTLE_MS, hold.at + LAPSE_VERIFY_MS - Date.now())));
+    }
+    if (hold && (sc0?.generationComplete || sc0?.turnComplete))
+      setTimeout(() => this.lapseHold === hold && !this.closing && this.lapseDecide('turn end'), 0);
     if (sc0?.inputTranscription?.text?.trim() || sc0?.generationComplete || sc0?.turnComplete || msg.toolCall) {
       this.lastAliveAt = Date.now();
       this.cutsSinceAlive = 0;
