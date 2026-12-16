@@ -273,6 +273,7 @@ export class LiveEar implements Ear {
   revive() {
     if (this.closed || this.wanted || !this.gaveUp) return;
     this.retryAt = 0;
+    this.fails = 0; // its full tries again, not the one try of warm() (Codex 12-16: one blip after a revive put it off again)
     this.warm();
   }
 
