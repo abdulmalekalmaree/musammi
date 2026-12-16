@@ -147,6 +147,11 @@ export class PauseSegmenter {
     return false;
   }
 
+  /** The adaptive noise floor (RMS), read-only: the session's salat lapse tells his murmur from the room's quiet by it. */
+  get noiseFloor(): number {
+    return this.floor;
+  }
+
   /** His own level (RMS); 0 until it is known. Measured with NOISE off too (the session's «mic max» event names it). */
   get ownLevel(): number {
     return this.ownN >= NOISE.warm ? Math.exp(this.own) : 0;
@@ -180,4 +185,35 @@ export class PauseSegmenter {
     this.silentMs = 0;
     this.sinceOwn = 0;
   }
+}
+
+// ── the time his voice had in a stretch (the pace guard on a first place, session.ts tooFast) ──
+// 12-15 21:25: he said «لكن الله يشهد بما أنزل إليك» (4:165), six words in 4.0 s; Google's live transcript wrote sixteen
+// words of 6:20 for it, an ayah it knows by heart, and the app placed him there. The words written are measured against
+// the time his voice had for them: from the first to the last frame at his own level. Not the segmenter's «voice»: the
+// room before his first word (0.01–0.03 RMS, his voice 0.1–0.4) was voice to it, 6.4 s for the 4.0 s he spoke.
+export const LOUD = {
+  share: 0.25, // a frame under this share of his level in the stretch is not his voice at its level
+  top: 0.75, // his level: this quantile of the stretch's frames the segmenter took for voice
+  // His level under this (RMS): a quiet voice, of which the segmenter misses 13–87 % of the frames (quiet.ts): its time
+  // is not known, nothing is measured (11-08 23:02, level 0.008: twelve words right, one frame of «voice»). His normal
+  // voice: 0.035–0.19 (the median of its frames), the 12-15 stretch 0.25.
+  min: 0.04,
+  maxFrames: 3000, // frames kept of one stretch (5 min): a longer one is measured whole
+};
+
+/** The time his voice had in a stretch: the ms from its first to its last frame at his level in it, and that level
+ *  (`top`). `levels`: one RMS per frame, from the stretch's first sound on; Infinity: a frame his voice cannot be told
+ *  in (a long answer plays), counted as his; `voiced`: the frames the segmenter took for voice. No voice: 0 ms. */
+export function loudSpan(levels: number[], voiced: boolean[], frameMs = 100): { ms: number; top: number } {
+  const own = levels.filter((v, i) => voiced[i] && Number.isFinite(v)).sort((a, b) => a - b);
+  const top = own.length ? own[Math.min(own.length - 1, Math.floor(own.length * LOUD.top))] : 0;
+  const line = own.length ? top * LOUD.share : Infinity;
+  let first = -1, last = -1;
+  for (let i = 0; i < levels.length; i++)
+    if (levels[i] >= line) {
+      if (first < 0) first = i;
+      last = i;
+    }
+  return { ms: first < 0 ? 0 : (last - first + 1) * frameMs, top };
 }

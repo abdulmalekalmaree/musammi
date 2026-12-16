@@ -9,11 +9,13 @@
 //  4. a session he ended himself is not started again when the page comes back;
 //  5. update.ts reloads only when idle, and the App's idle includes a start still connecting (12-06 X11/X20);
 //  6. the env line says how the page was loaded (navigate/reload, +discarded, +update) and its age; the mark update.ts
-//     leaves is read once and only names the load: a page it reloaded still starts like any launch.
+//     leaves is read once and only names the load;
+//  7. the first open of a new build (update.ts's reload or a cold launch onto it) waits for his tap (owner's lean
+//     2026-12-16, e-autostart); once a session started on that build, the next open starts by itself again.
 // Build: client/node_modules/.bin/esbuild test/auto_start.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/as.mjs
 // Run:   node /tmp/hw/as.mjs   (exit 1 on a failure)
 import { readFileSync } from 'node:fs';
-import { AUTO_HIDDEN_MS, AutoStart, UPDATE_RELOAD_KEY, UPDATE_RELOAD_MS, markUpdateReload, pageLoad, takeUpdateReload } from '../client/src/utils/autoStart';
+import { AUTO_HIDDEN_MS, AutoStart, STARTED_BUILD_KEY, UPDATE_RELOAD_KEY, UPDATE_RELOAD_MS, markUpdateReload, newBuild, pageLoad, startedBuild, takeUpdateReload } from '../client/src/utils/autoStart';
 import { envLine } from '../client/src/utils/device';
 
 let now = 0;
@@ -189,7 +191,9 @@ function make(hiddenAtLaunch = false) {
   const app = readFileSync('client/src/App.tsx', 'utf8');
   check("App's idle for update.ts includes a start still connecting (startedAt)",
     /reloadIfStale\(\(\) => !session\.current && !startedAt\.current, \(\) => markUpdateReload\(\)\)/.test(app));
-  check('App starts the installed app as before (no reload argument)', /auto\.launched\(\);/.test(app));
+  check('App starts the installed app unless the build is new (e-autostart)', /auto\.launched\(newBuild\(BUILD\)\) === 'update'/.test(app));
+  check('App: a session starting on this build clears the gate (start() → startedBuild(BUILD))', /autoRun\.current\.started\(auto\);\s*startedBuild\(BUILD\);/.test(app));
+  check('App: the held open is said (note) and logged in the next session', app.includes('setNote(UPDATE_NOTE)') && app.includes("onEvent('auto-start: held (new build), started by his tap')"));
 }
 
 function tabStore() {
@@ -210,12 +214,12 @@ function tabStore() {
   markUpdateReload(tab, 10_000);
   check('a mark from the future (clock moved back): none', takeUpdateReload(tab, 5000) === false);
   check('no sessionStorage (node): none, no throw', takeUpdateReload(undefined, 0) === false);
-  // a page update.ts reloaded still starts by itself, like any launch (the lead held X11's «no auto-start» back)
+  // a page update.ts reloaded is on a new build: it waits for his tap (owner's lean 2026-12-16, e-autostart; until then
+  // it started as any launch)
   now = 0;
   timers.clear();
   const r = make();
-  r.w.auto.launched();
-  check('a page reloaded by update.ts starts as any launch', r.w.starts.length === 1 && r.w.auto.state === 'running');
+  check('a page reloaded by update.ts (a new build) waits for his tap', r.w.auto.launched(true) === 'update' && r.w.starts.length === 0 && r.w.auto.state === 'none');
   const g2 = globalThis as any;
   const real = performance.getEntriesByType.bind(performance);
   (performance as any).getEntriesByType = (t: string) => (t === 'navigation' ? [{ type: 'reload' }] : real(t));
@@ -238,4 +242,46 @@ function tabStore() {
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
+{
+  console.log('\n## 7. the first open of a new build waits for one tap (e-autostart)');
+  now = 0;
+  timers.clear();
+  const ls = tabStore();
+  check('no build started yet (first open after this deploy): new', newBuild('index-B.js', ls) === true);
+  startedBuild('index-A.js', ls);
+  check('another build started before: new', newBuild('index-B.js', ls) === true);
+  check('the same build: not new', newBuild('index-A.js', ls) === false);
+  check("dev ('' build): never new", newBuild('', ls) === false);
+  check('no storage: never new (such a browser still starts by itself)', newBuild('index-B.js', null) === false);
+  const throwing = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); }, removeItem() {} };
+  check('storage that throws: never new, no throw', newBuild('index-B.js', throwing) === false);
+  startedBuild('index-B.js', throwing); // no throw
+  startedBuild('', ls);
+  check("startedBuild('') leaves the stored build", ls.m.get(STARTED_BUILD_KEY) === 'index-A.js');
+
+  // same build: starts as today
+  const a = make();
+  check('same build: starts by itself', a.w.auto.launched(newBuild('index-A.js', ls)) === 'started' && a.w.starts.length === 1 && a.w.auto.state === 'running');
+  // new build: held; his tap starts it; the next launch starts by itself
+  const b = make();
+  check('new build: held, nothing started', b.w.auto.launched(newBuild('index-B.js', ls)) === 'update' && b.w.starts.length === 0 && b.w.auto.state === 'none');
+  advance(60_000);
+  check('…and nothing starts later by itself', b.w.starts.length === 0);
+  b.w.auto.started(false); // his tap (App start() → started(false), startedBuild(BUILD))
+  startedBuild('index-B.js', ls);
+  check('after his tap the stored build is the new one', ls.m.get(STARTED_BUILD_KEY) === 'index-B.js' && b.w.auto.state === 'none');
+  const c = make();
+  check('the next open of that build starts by itself', c.w.auto.launched(newBuild('index-B.js', ls)) === 'started' && c.w.starts.length === 1);
+  // hidden at launch on a new build: shown → still held
+  const d = make(true);
+  check('hidden + new build: held', d.w.auto.launched(newBuild('index-C.js', ls)) === 'update' && d.w.auto.state === 'none');
+  d.w.hidden = false;
+  d.w.auto.visibility();
+  advance(20_000);
+  check('…shown: still nothing starts (the gate holds until a tap)', d.w.starts.length === 0);
+  // hidden at launch, same build: as before
+  const e = make(true);
+  check('hidden + same build: starts when shown, as before', e.w.auto.launched(newBuild('index-B.js', ls)) === 'again' && (e.w.hidden = false, e.w.auto.visibility(), e.w.starts.length === 1));
+}
+
 process.exit(fails ? 1 : 0);

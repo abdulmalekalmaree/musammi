@@ -14,7 +14,20 @@ export class RecitationSession {
     this.ev.onState('listening'); // (at once: a state the page script sets next is not overtaken)
   }
   stop() {}
-  openAt() {}
+  // (check_ui_1216.mjs: the talk screen's ayah menu reads these; openAt true: the place was set)
+  openAt(...args: unknown[]) {
+    ((window as any).__opened ??= []).push(args);
+    return true;
+  }
+  setMode(...args: unknown[]) {
+    ((window as any).__modes ??= []).push(args);
+  }
+  stopPlace() {
+    return undefined;
+  }
+  endedAt() {
+    return undefined;
+  }
   place() {
     return undefined;
   }
@@ -26,6 +39,9 @@ export class RecitationSession {
     return true;
   }
   stopMushaf() {}
-  playAyat() {}
+  async playAyat(...args: unknown[]) {
+    ((window as any).__played ??= []).push(args);
+    return '';
+  }
   option() {}
 }

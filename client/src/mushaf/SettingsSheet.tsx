@@ -2,6 +2,8 @@
 // playback, the writing) or not at all (the second ear, a key in localStorage), and the page's own (its tone, the
 // larger page, how often «استمع» repeats). A voice setting goes the voice's own way: through the session's set_option
 // path while one runs, and into the saved options it reads at its start otherwise (App.tsx changeOption).
+// The same sheet opens from the talk screen's gear (owner's lean 2026-12-16 on a-writing: «الحوار» left the talk screen's
+// bar for a switch here, «كتابة الحوار»; off, the default, is «القرآن وحده»); there its own heading comes first.
 import React from 'react';
 import { RECITERS } from '../live/audio';
 import type { Options } from '../live/session';
@@ -23,6 +25,12 @@ interface Props {
   onZoom: (on: boolean) => void;
   tone: Tone;
   onTone: (t: Tone) => void;
+  /** «كتابة الحوار»: the talk screen writes the conversation's lines (and the hidden page its dim words); off is
+   *  «القرآن وحده», the default */
+  talkWriting: boolean;
+  onTalkWriting: (on: boolean) => void;
+  /** opened from the talk screen: its heading first */
+  talk?: boolean;
   active: boolean;
   onClose: () => void;
 }
@@ -67,12 +75,25 @@ export const SettingsSheet: React.FC<Props> = (p) => {
   const reciter = reciters.find((r) => r.name === p.options.reciter)?.name ?? reciters[0].name;
   const per = Math.min(10, Math.max(1, Number(p.options.ayat_per_play) || 1));
   const voice = VOICES.some((v) => v.key === p.options.voice) ? p.options.voice! : 'normal';
+  const talkRows = (
+    <>
+      <h3>شاشة الكلام</h3>
+      <Switch
+        label="كتابة الحوار (كلامك وكلام الشيخ)"
+        about="تُكتب الجلسة سطوراً كما سُمعت: كلامك وكلام الشيخ، والكلمة التي لم يتابعها التطبيق باهتة، وكذلك في صفحة المصحف المخفية. ومطفأً «القرآن وحده»: كلمات المصحف التي قرأتَها صواباً، بأرقام آياتها."
+        on={p.talkWriting}
+        onToggle={p.onTalkWriting}
+      />
+    </>
+  );
   return (
     <Sheet title="الإعدادات" tall onClose={p.onClose} className="settings">
+      {p.talk && talkRows}
       <h3>الصفحة</h3>
       <Choice name="tone" legend="لون الصفحة" value={p.tone} items={TONES.map((t) => ({ key: t.key, name: t.name }))} onPick={p.onTone} />
       <Switch label="تكبير الصفحة" about="تكبر الصفحة وتُمرَّر بالإصبع، وأسطرها الخمسة عشر كما هي. أدِر الهاتف عرضاً لتملأ الأسطر الشاشة." on={p.zoom} onToggle={p.onZoom} />
       <Switch label="إخفاء الكتابة" about="يُكتب ما تقرؤه صواباً في موضعه. وبصوتك: «أخفِ الكتابة»." on={p.hidden} onToggle={p.onHidden} />
+      {!p.talk && talkRows}
 
       <h3>الاستماع</h3>
       <fieldset className="set-row">

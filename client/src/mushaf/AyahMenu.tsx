@@ -20,10 +20,12 @@ interface Props {
   onClose: () => void;
   onListen: (onward: boolean) => void;
   onRepeat: () => void;
-  onReadFrom: () => void;
-  onBookmark: () => void;
+  // the page's own entries: absent on the talk screen outside Warsh (owner's lean 2026-12-16, d-ayah-menu), and the
+  // menu shows them only when given, as «الترجمة»
+  onReadFrom?: () => void;
+  onBookmark?: () => void;
   copyText: string;
-  loadSimilar: () => Promise<SimilarAyah[]>;
+  loadSimilar?: () => Promise<SimilarAyah[]>;
   /** name of the surah an ayah is in, for the similar list */
   surahName: (s: number) => string;
   onGo: (ayahId: number) => void;
@@ -91,7 +93,7 @@ export const AyahMenu: React.FC<Props> = (p) => {
   };
   const showSimilar = () => {
     setSimilar('loading');
-    p.loadSimilar().then(setSimilar, () => setSimilar([]));
+    p.loadSimilar?.().then(setSimilar, () => setSimilar([]));
   };
 
   const act = (fn: () => void) => () => {
@@ -114,7 +116,7 @@ export const AyahMenu: React.FC<Props> = (p) => {
         التكرار <bdi>×{p.repeat}</bdi>
       </span>
     </button>,
-    <button key="read" type="button" onClick={act(p.onReadFrom)} aria-label={p.active ? 'أقرأ من هنا: يتابعك شيخك من هذه الآية' : 'أقرأ من هنا: تبدأ الجلسة من هذه الآية'}>
+    p.onReadFrom && <button key="read" type="button" onClick={act(p.onReadFrom)} aria-label={p.active ? 'أقرأ من هنا: يتابعك شيخك من هذه الآية' : 'أقرأ من هنا: تبدأ الجلسة من هذه الآية'}>
       <Mic size={20} aria-hidden="true" />
       <span>أقرأ من هنا</span>
     </button>,
@@ -130,11 +132,11 @@ export const AyahMenu: React.FC<Props> = (p) => {
         <span>ترجمة مسموعة</span>
       </button>
     ),
-    <button key="similar" type="button" onClick={showSimilar}>
+    p.loadSimilar && <button key="similar" type="button" onClick={showSimilar}>
       <Layers size={20} aria-hidden="true" />
       <span>المتشابهات</span>
     </button>,
-    <button key="mark" type="button" className={p.bookmarked ? 'lit' : ''} onClick={p.onBookmark} aria-pressed={p.bookmarked} aria-label={p.bookmarked ? 'أزل العلامة' : 'ضع علامة'}>
+    p.onBookmark && <button key="mark" type="button" className={p.bookmarked ? 'lit' : ''} onClick={p.onBookmark} aria-pressed={p.bookmarked} aria-label={p.bookmarked ? 'أزل العلامة' : 'ضع علامة'}>
       {p.bookmarked ? <BookmarkCheck size={20} aria-hidden="true" /> : <Bookmark size={20} aria-hidden="true" />}
       <span>علامة</span>
     </button>,

@@ -409,6 +409,44 @@ button,
   color: var(--hafs-ink);
 }
 
+/* the ayah's number: a tap opens the ayah's menu (owner's lean 2026-12-16, d-ayah-menu). The same look as before; the
+   target reaches past the digits (a ring of 8 px) without moving the line */
+.line.you .ayah-num {
+  position: relative;
+  padding: 0 4px;
+  margin: 0 -4px;
+  line-height: inherit;
+  border-radius: 8px;
+  vertical-align: baseline;
+}
+.line.you .ayah-num::after {
+  content: '';
+  position: absolute;
+  inset: -8px -6px;
+}
+.line.you .ayah-num:active {
+  background: var(--night-2);
+}
+
+/* a word from the talk screen's ayah menu (a bookmark set, why a recording does not play) */
+.talk-toast {
+  position: fixed;
+  inset-inline: 12px;
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  z-index: 5;
+  margin-inline: auto;
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  padding: 6px 16px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--night-3) 94%, transparent);
+  border: 1px solid var(--rule);
+  color: var(--parchment);
+  font-family: var(--ui);
+  font-size: 0.92rem;
+  text-align: center;
+}
+
 .line.you.live::after {
   content: '';
   display: inline-block;

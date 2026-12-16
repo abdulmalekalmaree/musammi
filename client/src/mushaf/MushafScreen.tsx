@@ -42,6 +42,9 @@ export interface PageControls {
   /** the second ear (live/ear.ts) */
   ear: boolean;
   onEar: (on: boolean) => void;
+  /** the settings' «كتابة الحوار» (off: «القرآن وحده»): the dim words on the hidden page follow it */
+  talkWriting: boolean;
+  onTalkWriting: (on: boolean) => void;
   /** «استمع» (one ayah) / «من هنا» (on to the surah's end), `times` times; resolves to '' or why it does not play */
   onListen: (ayah: CompactAyah, onward: boolean, times: number) => Promise<string>;
   /** «أقرأ من هنا»: the teacher's place with a session, where the next one starts without; false: the place is not
@@ -111,11 +114,16 @@ interface Props {
   renderHistory: (onClose: () => void) => React.ReactNode;
   renderTalk: (onClose: () => void) => React.ReactNode; // this session as the conversation screen writes it
   controls: PageControls;
+  /** an ayah to go to and point at once the page is drawn: a similar ayah picked in the talk screen's ayah menu (n: a
+   *  new pick each time) */
+  pointAt?: { id: number; n: number } | null;
+  onPointed?: () => void;
 }
 
-// The mutashabihat built from the mushaf's text (half a megabyte): fetched when «المتشابهات» is first asked for.
+// The mutashabihat built from the mushaf's text (half a megabyte): fetched when «المتشابهات» is first asked for (here,
+// or in the talk screen's ayah menu in Warsh, App.tsx).
 let groups: Promise<MutashabihGroup[]> | null = null;
-const loadGroups = () =>
+export const loadGroups = () =>
   (groups ??= fetch('/riwayat/warsh/mutashabihat.json')
     .then((r) => (r.ok ? r.json() : []))
     .then((x) => (Array.isArray(x) ? (x as MutashabihGroup[]) : []))
@@ -223,6 +231,15 @@ export const MushafScreen: React.FC<Props> = (p) => {
     const page = pageOfAyah(id) ?? book?.quran.get(id)?.p;
     if (page) go(page, id);
   };
+  // a similar ayah picked on the talk screen: as if picked from this page's own menu, once the page is there
+  const pointedFor = useRef(0);
+  useEffect(() => {
+    if (!p.pointAt || pointedFor.current === p.pointAt.n || !p.layout || !book || !pageOf) return;
+    pointedFor.current = p.pointAt.n;
+    goAyah(p.pointAt.id);
+    p.onPointed?.(); // used once: a page opened again later must not go back to it (RV16 B1)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.pointAt, p.layout, book, pageOf]);
 
   // a laptop has no finger to swipe with: the arrows turn the page (the next one is to the left)
   const turn = useRef((_by: number) => {});
@@ -449,6 +466,8 @@ export const MushafScreen: React.FC<Props> = (p) => {
           onZoom={setZoom}
           tone={tone}
           onTone={setTone}
+          talkWriting={controls.talkWriting}
+          onTalkWriting={controls.onTalkWriting}
           active={p.active}
           onClose={closeSheet}
         />

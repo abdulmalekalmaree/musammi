@@ -935,5 +935,152 @@ await run('13. a session put away ends when it was put away', async () => {
   check('put away and back before his last recitation: no earlier end', m.s.stopped === true && m.s.endedAt?.() === undefined, { stopped: m.s.stopped, endedAt: m.s.endedAt?.() });
 });
 
+// ── 14. the deaf reconnect of 12-08 12:19 (I1 #26, «لا يكتب شيئاً») ─────────────────────────────────────────
+// Room noise at 0.02-0.04 for 80 s (whisper hears no speech 296-432 s), four stretches cut of it with no word back; at
+// 432 s he began 39:21 and the cut that ended the noise called the connection deaf («no reply in 82s with voice»). The
+// resumed connection then wrote «به زرعا» of 30 s of loud recitation, with generation ends on nothing: those counted as
+// answers, and at 464 s the next deaf check resumed the same context again; he quit at 477 s.
+const noise = () => Float32Array.from({ length: 1600 }, (_, i) => 0.04 * Math.sin((2 * Math.PI * 300 * i) / 16000)); // RMS 0.028
+// (a pause of 1.5 s: a stretch is cut whether the session takes him as reciting or talking, TALK_PAUSES)
+async function said(s: any, ms: number, f = tone) {
+  await mic(s, ms, f);
+  await mic(s, 1500);
+}
+async function reciteCut(s: any, maxMs: number, until: () => boolean = () => false) {
+  const end = now + maxMs;
+  while (now < end && !until() && !s.stopped) await said(s, 4000);
+}
+const deafNow = (m: Made) => m.events(/^reconnect: (no reply|resumed and still deaf)/);
+
+await run('14a. stretches of room noise nothing comes back from do not make his first loud stretch a deaf reconnect', async () => {
+  const m = make();
+  const { s } = m;
+  await begin(m);
+  net.text = wordsOf(26, 69).join(' ');
+  await stretch(s, 3000); // heard and written
+  await advance(1500);
+  net.answer = 'none'; // the room's noise: nothing written, nothing answered
+  for (let i = 0; i < 8; i++) await said(s, 2500, noise);
+  const noiseCuts = m.events(/^cut /).length;
+  net.answer = 'words';
+  net.text = wordsOf(26, 70).join(' ');
+  s.micFrames = 1; // (the 30 s «mic max» window holds his voice at the cut)
+  await said(s, 4000); // he begins: his first loud stretch
+  check('the noise was cut into stretches with no word back', noiseCuts >= 5, { noiseCuts });
+  check('…and the cut of his first loud stretch does not call the connection deaf (12-08: «no reply in 82s with voice»)', deafNow(m).length === 0 && up(s), deafNow(m));
+  await reciteCut(s, 20_000);
+  check('…he is heard on the same connection', deafNow(m).length === 0 && m.events(/^reconnected/).length === 0 && s.cutsUnheard < 3, { deaf: deafNow(m), cutsUnheard: s.cutsUnheard });
+  // a deaf connection is still found once three stretches that held his voice go unanswered
+  net.answer = 'none';
+  await reciteCut(s, 30_000, () => deafNow(m).length > 0);
+  check('…while three loud stretches unanswered over 15 s still reconnect', deafNow(m).length === 1 && /^\S+ reconnect: no reply in \d+s with voice/.test(deafNow(m)[0]), deafNow(m));
+});
+
+/** The deaf check's first reconnect, resumed with the handle (3 loud stretches with no answer, 15 s). */
+async function deafOnce(m: Made) {
+  const { s } = m;
+  await begin(m);
+  net.text = wordsOf(26, 69).join(' ');
+  await stretch(s, 3000);
+  await advance(1500);
+  net.answer = 'none';
+  await reciteCut(s, 40_000, () => deafNow(m).length > 0);
+  await mic(s, 1500, tone); // reconnected (≈1 s) while he recites on
+}
+
+await run('14b. 12-08 432-464 s: a resumed connection that writes a scrap and ends turns on nothing goes to a new context', async () => {
+  const m = make();
+  const { s } = m;
+  await deafOnce(m);
+  check('the first deaf reconnect resumes with the handle', deafNow(m).length === 1 && m.events(/^reconnected \(with resume handle\)/).length === 1, m.events(/^reconnect/));
+  const at = now;
+  net.answer = 'gen'; // generation ends on nothing: «gen heard=0»
+  await said(s, 4000);
+  last().msg({ serverContent: { inputTranscription: { text: 'به زرعا' } } }); // 447 s: the scrap
+  await reciteCut(s, 40_000, () => deafNow(m).length > 1);
+  const d = deafNow(m);
+  check('still deaf on 10 s of his voice with 2 words written: the next cut goes to a new context', d.length === 2 && /resumed and still deaf: 2 words written of \d+s of his voice, new context/.test(d[1]) && parseFloat(d[1]) - sec(at - T0) <= 25,
+    { d, after: d[1] && Math.round(parseFloat(d[1]) - sec(at - T0)) });
+  await mic(s, 3000, tone);
+  check('…reconnected in a new context', m.events(/^reconnected \(new context\)/).length === 1 && up(s), m.events(/^reconnected/));
+  net.answer = 'words';
+  net.text = wordsOf(26, 71).join(' ');
+  await reciteCut(s, 30_000);
+  check('…which hears him: no more reconnects', deafNow(m).length === 2 && s.cutsUnheard < 3 && !s.deafProbe, { d: deafNow(m), probe: s.deafProbe });
+});
+
+await run('14c. 12-08 464 s: the resumed connection falls silent after a scrap: the second deaf check is a new context, not a second resume', async () => {
+  const m = make();
+  const { s } = m;
+  await deafOnce(m);
+  net.answer = 'gen';
+  await said(s, 3000);
+  last().msg({ serverContent: { inputTranscription: { text: 'به زرعا' } } });
+  net.answer = 'none'; // then nothing at all (450-464 s)
+  await reciteCut(s, 40_000, () => deafNow(m).length > 1);
+  await mic(s, 3000, tone);
+  const d = deafNow(m);
+  check('the second deaf reconnect drops the handle (12-08: «reconnected (with resume handle)» again)', d.length === 2 && /new context/.test(d[1]) && m.events(/^reconnected \(new context\)/).length === 1, { d, back: m.events(/^reconnected/) });
+});
+
+await run('14d. a resumed connection that hears him passes its trial: the deaf check starts again from the handle', async () => {
+  const m = make();
+  const { s } = m;
+  await deafOnce(m);
+  net.answer = 'words';
+  net.text = wordsOf(26, 70).join(' ');
+  await reciteCut(s, 20_000);
+  check('words written: «resumed connection hears», no trial left, the count of deaf reconnects back to 0', m.events(/^resumed connection hears: \d+ words/).length === 1 && !s.deafProbe && s.deadDrops === 0 && deafNow(m).length === 1, { e: m.events(/^resumed/), drops: s.deadDrops });
+  net.answer = 'none';
+  await reciteCut(s, 40_000, () => deafNow(m).length > 1);
+  await mic(s, 1500, tone);
+  check('…a later deaf spell resumes with the handle first, as before', deafNow(m).length === 2 && !/new context/.test(deafNow(m)[1]) && m.events(/^reconnected \(with resume handle\)/).length === 2, deafNow(m));
+});
+
+await run('14e. a quiet resumed connection is not judged on silence: no trial verdict without 10 s of his voice', async () => {
+  const m = make();
+  const { s } = m;
+  await deafOnce(m);
+  net.answer = 'gen';
+  await mic(s, 600); // (his stretch held through the reconnect is cut)
+  await mic(s, 60_000); // he stops to think a minute: the teacher answers nothing
+  check('no reconnect on a minute of silence', deafNow(m).length === 1 && up(s), deafNow(m));
+});
+
+await run('14f. the second ear is told when the teacher\'s connection is back after a drop (12-15 21:24)', async () => {
+  const m = make();
+  const { s } = m;
+  let revived = 0, warmed = 0;
+  s.deps.ear = { feed() {}, cut: async () => null, warm: () => void warmed++, revive: () => void revived++, close() {} };
+  await begin(m);
+  check('the first connection warms the ear, revives nothing', warmed === 1 && revived === 0, { warmed, revived });
+  net.down = true;
+  last().drop(1006);
+  await mic(s, 3000, tone);
+  net.down = false;
+  await mic(s, 5000, tone);
+  check('reconnected after the outage: revive() once', up(s) && m.events(/^reconnected/).length === 1 && revived === 1, { revived, e: m.events(/^reconnect/) });
+});
+
+// ── 15. the «unheard» ring counts stretches that held his voice (T1 12-15 fault 7) ─────────────────────────────
+// 12-15 21:25 (s4), 57-68 s: four cuts of near silence (lvl ≤ 0.005, mic max 0.034, his level 0.050) raised «unheard: 4
+// cuts» and «قرّب الهاتف أو ارفع صوتك» while he said nothing; he ended 1.7 s later.
+await run('15. stretches of near silence do not raise «unheard»; his own unwritten voice still does', async () => {
+  const m = make();
+  const { s } = m;
+  const links: string[] = [];
+  s.ev.onLink = (l: string) => links.push(l);
+  await begin(m);
+  net.text = wordsOf(26, 69).join(' ');
+  await stretch(s, 3000); // his level is known (the tone)
+  await advance(1500);
+  net.answer = 'gen'; // the teacher ends its turns on nothing (s4: «gen heard=0»)
+  for (let i = 0; i < 6; i++) await said(s, 500, noise); // (a rustle, a breath: half a second each, s4's «cut lvl=0.000»)
+  check('six cuts of room sound under half his level: no «unheard», the ring not raised', m.events(/^cut /).length >= 6 && m.events(/^unheard/).length === 0 && !links.includes('unheard'), { cuts: m.events(/^cut /).length, un: m.events(/^unheard/), links });
+  const quiet = () => Float32Array.from({ length: 1600 }, (_, i) => 0.18 * Math.sin((2 * Math.PI * 200 * i) / 16000)); // 0.6 of his level
+  for (let i = 0; i < 5; i++) await said(s, 2000, quiet); // his quieter voice that Google writes nothing of
+  check('…his own voice (0.6 of his level) with no word back: «unheard: 4 cuts» and the ring, as before', m.events(/^unheard: 4 cuts/).length === 1 && links.at(-1) === 'unheard', { un: m.events(/^unheard/), link: links.at(-1) });
+});
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);
