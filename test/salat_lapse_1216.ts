@@ -248,6 +248,32 @@ async function main() {
   }
 
   console.log(fails ? `${fails} FAILED` : 'all passed');
+  // RV16b F1: one stray frame (a knock) in the hold drops it; the rule is armed again, so a real stop still gets its fath
+  {
+    const x = b111();
+    x.s.onMic(frame(VOICE));
+    for (let i = 0; i < 10; i++) x.s.onMic(frame(MURMUR));
+    until(x, 0);
+    await sleep(100);
+    x.s.onMic(frame(VOICE)); // one knock while the turn is closed
+    await sleep(500);
+    x.s.closing = false; // the held turn's answer came, the turn is open again
+    for (let i = 0; i < 80; i++) x.s.onMic(frame(0));
+    await sleep(600);
+    check('RV16b F1: a knock in the hold, then 8 s of silence mid-ayah: the fath still comes', x.faths.length > 0, { faths: x.faths.length, ev: x.events.filter((e) => e.startsWith('lapse') || e.startsWith('fath')) });
+  }
+  // RV16b F2: an «أعِد» already played for the held stretch: no fath after it
+  {
+    const x = b111();
+    x.s.onMic(frame(VOICE));
+    for (let i = 0; i < 10; i++) x.s.onMic(frame(MURMUR));
+    until(x, 0);
+    await sleep(50);
+    x.s.redoPlayedAt = Date.now();
+    await sleep(550);
+    const hold = x.events.find((e) => e.startsWith('lapse hold')) ?? '';
+    check('RV16b F2: an «أعِد» played in the hold: no fath', x.faths.length === 0 && /dropped, an answer came for it/.test(hold), { hold, faths: x.faths.length });
+  }
   process.exit(fails ? 1 : 0);
 }
 main();

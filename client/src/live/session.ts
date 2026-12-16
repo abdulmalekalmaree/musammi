@@ -1726,6 +1726,8 @@ export class RecitationSession {
   stop() {
     this.stopped = true;
     this.ready = false;
+    clearTimeout(this.lapseTimer); // (RV16b F3)
+    this.lapseHold = null;
     clearTimeout(this.idleTimer);
     clearTimeout(this.hardTimer);
     clearTimeout(this.noteTimer);
@@ -2280,6 +2282,11 @@ export class RecitationSession {
    *  into the next connection (a muted remark would mute its first answer, a tool's wait would keep it closed). */
   private connectionLost() {
     this.lostAt = Date.now();
+    if (this.lapseHold) { // (RV16b F3; armed again: the stop gets its fath on the new connection, F1)
+      clearTimeout(this.lapseTimer);
+      this.lapseHold = null;
+      this.lapseSent = false;
+    }
     this.connEpoch++; // a tool still running answers the old connection (see onTools)
     clearTimeout(this.idleTimer);
     clearTimeout(this.hardTimer);
@@ -3570,10 +3577,15 @@ export class RecitationSession {
       : !this.praying || this.noOwnFath ? 'no longer in salat on this screen'
       : this.stretchVoiced > 0 || this.seg.speaking ? 'he speaks again'
       : this.fathClip || this.mushafAudio || this.myVoice || this.longAnswer() ? 'something plays'
+      // (an «أعِد» or another reply already played for the held stretch, or a tool on it: a fath would contradict it, RV16b F2)
+      : this.lastTeacherAt >= h.at || this.redoPlayedAt >= h.at || this.toolPending || this.afterTool ? 'an answer came for it'
       : !(t.midAyah() && t.leftInAyah() >= 2 && t.onTrack && Date.now() - this.lastRecitedAt < 15000)
         ? `his place is now ${t.current() ? `${t.current()!.s}:${t.current()!.a}` : '?'}${t.midAyah() ? `, ${t.leftInAyah()} left` : ', not mid-ayah'}${t.onTrack ? '' : ', off track'}`
       : '';
     this.ev.onEvent(`lapse hold ${ms} ms (${how}${h.words ? '' : ', no words'}): ${no ? `dropped, ${no}` : 'fath'}`);
+    // a drop for anything but his new place arms the rule again: a stray frame (a breath, a knock) in the hold, or a
+    // reconnect, must not leave a real stop with no fath while he stays silent (RV16b F1)
+    if (no && !no.startsWith('his place is now')) this.lapseSent = false;
     if (!no) this.askFath('توقّف المصلي', this.closing);
   }
 
