@@ -13,6 +13,11 @@ import type { Ayah } from './reference';
 
 const WS_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=';
 export const STOP_WORD = 'حسبك';
+// «اسكت» stops it too (11-21 23:26, rec 11:57: «اسكت» said to his own voice played over a fath, ignored; FJ 12-15).
+// Not in the token's vocabulary (token.ts: «حسبك» alone, as measured on 11-01): an everyday word the transcription
+// writes as it is. A recording of an ayah with «اسكن»/«سكت» in it (2:34, 7:18, 7:154…) takes «حسبك» alone (hushIn).
+export const HUSH_WORD = 'اسكت';
+export const STOP_WORDS = [STOP_WORD, HUSH_WORD];
 const BACKLOG_FRAMES = 50; // mic frames (100 ms) kept while it connects: the word may be said at once
 const WINDOW_MS = 3000;
 const FINAL_WAIT_MS = 800; // the final comes ~0.3 s after a window closes; none comes for a silent one
@@ -25,9 +30,27 @@ const MAX_FAILS = 3; // connections in a row that never came up or dropped at on
 const LIVED_MS = 5000; // a connection that lasted this long was no failure
 
 // «حسبك» alone, vowelled or not, not «حسبكم» nor part of «فحسبك»; the transcript may join words with a dot («حسبك.حسبك.»).
-const WORD = new RegExp(`(^|[^ء-ي])${STOP_WORD}(?=[^ء-ي]|$)`);
-const bare = (t: string) => t.replace(/[\u064B-\u0652\u0670]/g, '');
-export const saysStop = (text: string) => WORD.test(bare(text));
+// («أسكت», «إسكت»: the hamza the transcript may put on «اسكت»; the Persian/Urdu letter forms folded first: with no language
+// named the transcription writes «اسکت», Persian kaf U+06A9, for his «اسكت»: the first window's final in 10 of 10 probes
+// of L1's two «اسكت» clips (SMALL16 12-16), which matched nothing, so the playback ran on (L1: 1 run of 2) or stopped a
+// window later when the overlap held the word again)
+const wordOf = (words: string[]) => new RegExp(`(^|[^ء-ي])(${words.join('|')})(?=[^ء-ي]|$)`, 'g');
+const bare = (t: string) =>
+  t.replace(/\u06A9/g, 'ك').replace(/[\u06CC\u06D2]/g, 'ي').replace(/[\u06C1\u06BE\u06D5]/g, 'ه')
+    .replace(/[\u064B-\u0652\u0670]/g, '').replace(/(^|[^ء-ي])[أإآ]سكت(?=[^ء-ي]|$)/g, '$1اسكت');
+export const saysStop = (text: string, words: string[] = STOP_WORDS) => wordOf(words).test(bare(text));
+// The final holds the word and nothing else («حسبك», «حسبك.», «حسبك حسبك.»): what he says to stop it. A hit on the
+// recitation itself comes inside its words («عليك البلاغ» → «حسبك البلاغ»).
+const onlyStop = (text: string, words: string[]) => {
+  const ws = bare(text).split(/[^ء-ي]+/).filter(Boolean);
+  return ws.length > 0 && ws.every((w) => words.includes(w));
+};
+// Said again because it did not stop (owner 12-08 12:15: «احسب احسب احسب… ثلاث مرات ولم يحسبها»; session 12-17-23:
+// «حسبك حسبك.» ×1.19 at 89 s, «حسبك» ×0.53 at 92 s, both refused by LOUDER and the wrong ayah played on): the word
+// alone twice in one final, or alone in a final this soon after one refused, stops the recording at any level. The
+// echo canceller lowers his voice under a loud recording on the phone (the 6 refused in his sessions, 11-08 → 12-14,
+// were all the word alone, at ×0.00–1.28); a false hit of the recitation would have to come alone twice in a row.
+const AGAIN_MS = 10_000;
 
 /** How loud a mic frame is, for feed(). */
 export function frameLevel(pcm: Int16Array): number {
@@ -42,6 +65,9 @@ const NEAR_WORD = /(^| )[وف]?(حسبك|حسبنا|حسبي|حسبه|حسبهم
 
 /** A recording of these ayat would stop itself, so it does not listen: only the tap stops it. */
 export const holdsStopWord = (ayat: Ayah[]) => ayat.some((x) => NEAR_WORD.test(x.c));
+const NEAR_HUSH = /(^| )[وف]?(اسكن|اسكنوا|سكت|اسكت)( |$)/;
+/** The words that stop a recording of these ayat: «حسبك», and «اسكت» unless they hold a word heard like it. */
+export const hushIn = (ayat: Ayah[]) => (ayat.some((x) => NEAR_HUSH.test(x.c)) ? [STOP_WORD] : STOP_WORDS);
 
 export class StopListener {
   private ws: WebSocket | null = null;
@@ -54,11 +80,13 @@ export class StopListener {
   private tail: string[] = []; // the last frames sent
   private levels: number[] = []; // of the last frames
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private refusedAt = 0; // a final that was the word alone, refused as no louder than the recording
 
   constructor(
     private getToken: () => Promise<{ token: string; model: string }>,
-    private heard: () => void,
+    private heard: (said: string) => void,
     private note: (what: string) => void,
+    private words: string[] = STOP_WORDS,
   ) {
     this.connect();
   }
@@ -147,9 +175,17 @@ export class StopListener {
       }
       const final = msg.serverContent?.inputTranscription?.text;
       if (final === undefined || this.closed) return;
-      if (saysStop(final)) {
+      if (saysStop(final, this.words)) {
         const over = this.overRecording();
-        if (over >= LOUDER) return this.heard();
+        if (over >= LOUDER) return this.heard(final);
+        const alone = onlyStop(final, this.words);
+        const twice = alone && (bare(final).match(wordOf(this.words))?.length ?? 0) >= 2;
+        const again = alone && this.refusedAt > 0 && Date.now() - this.refusedAt < AGAIN_MS;
+        if (twice || again) {
+          this.note(`stop word said ${twice ? 'twice' : 'again'}: «${final}» ×${over.toFixed(2)}, heard`);
+          return this.heard(final);
+        }
+        if (alone) this.refusedAt = Date.now();
         this.note(`stop word not louder than the recording: «${final}» ×${over.toFixed(2)}`);
       }
       if (this.open) return;

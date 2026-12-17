@@ -1,0 +1,8 @@
+{
+ "reciter": "laayoun-kouchi",
+ "made": "2026-11-13 12:20 UTC",
+ "by": "scripts/timings/stops.py --review",
+ "words": "d657887afe3265b9",
+ "counts": {"ayah ends joined to the next (no cut there)": 72, "end ayah": 6142, "end ayah: ok": 6142, "end waqf": 3720, "end waqf: ok": 3720, "marks inside ayat": 4914, "marks inside ayat: read through": 1194, "marks inside ayat: the reciter stops": 3720, "start ayah": 6028, "start ayah: ok": 5967, "start ayah: soft": 61, "start waqf": 3720, "start waqf: ok": 3665, "start waqf: soft": 55},
+ "faults": []
+}

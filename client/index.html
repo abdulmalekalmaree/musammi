@@ -60,6 +60,58 @@
       <p>يعمل التطبيق بـ JavaScript. <a href="/guide">دليل البدء</a> · <a href="/support">ادعم المشروع</a> · <a href="https://github.com/kmbenjel/musammi">GitHub</a></p>
     </noscript>
     <div id="root"></div>
+    <!-- Before the app, in the oldest JavaScript: a browser that cannot run it says so instead of showing an empty
+         page, and where the owner's private link is kept his server is told (a session on an old phone left no trace
+         on 2026-11-10). Only errors of the app's own scripts, and only until the app is up (main.tsx sets musammiUp). -->
+    <script>
+      (function () {
+        var told = false;
+        function tell(what, network) {
+          if (told || window.musammiUp) return;
+          told = true;
+          var root = document.getElementById('root');
+          if (root && !root.firstChild)
+            root.innerHTML =
+              '<div style="padding:24px;line-height:1.9;font-family:sans-serif"><h2>المُسَمِّع</h2><p>' +
+              (network
+                ? 'تعذّر تحميل التطبيق. تحقّق من اتصالك بالإنترنت ثم أعد فتح الصفحة.'
+                : 'تعذّر تشغيل التطبيق على هذا المتصفح. حدِّث المتصفح (Chrome 92 أو أحدث) ثم أعد فتح الصفحة.') +
+              '</p><p dir="ltr" style="font-size:12px;opacity:.6">' + String(what).replace(/[<>&]/g, ' ').slice(0, 300) + '</p></div>';
+          try {
+            var k = (location.search.match(/[?&]k=([^&]+)/) || [])[1];
+            var key = k ? decodeURIComponent(k) : localStorage.getItem('hifz_warsh_access_key');
+            if (!key) return;
+            var x = new XMLHttpRequest();
+            x.open('POST', '/api/sessions');
+            x.setRequestHeader('X-Access-Key', key);
+            x.setRequestHeader('Content-Type', 'application/json');
+            var now = new Date().getTime();
+            x.send(JSON.stringify({ at: now, end: now, lines: [], events: ['0s boot failed: ' + String(what).slice(0, 500)], ua: navigator.userAgent }));
+          } catch (e) {}
+        }
+        window.musammiTell = tell;
+        window.addEventListener(
+          'error',
+          function (e) {
+            var t = e.target;
+            if (t && t.tagName) {
+              // a file that did not load: only the app's scripts count (a font or an image missing stops nothing)
+              // (not a third-party one: Cloudflare's analytics beacon, blocked by ad-blockers, reported every load 11-11..11-12)
+              if (t.tagName === 'SCRIPT' && t.src && t.src.indexOf(location.origin) === 0) tell('script not loaded: ' + t.src.split('/').pop(), true);
+              return;
+            }
+            // an error thrown: only in the app's own files (not an extension's script, nor «Script error.» from elsewhere)
+            var file = String(e.filename || '');
+            if (!e.message || file.indexOf(location.origin) !== 0 || /ResizeObserver/.test(e.message)) return;
+            tell(e.message + ' (' + file.split('/').pop() + ':' + e.lineno + ')');
+          },
+          true
+        );
+      })();
+    </script>
+    <script nomodule>
+      window.musammiTell && window.musammiTell('no module scripts');
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

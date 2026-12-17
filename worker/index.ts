@@ -3,6 +3,7 @@
 // - Static app (client/dist, incl. riwayat data and Ibn Juzay's tafsir under /tafsir/) via the ASSETS binding.
 // - /api/live/token: the ephemeral Gemini Live token, with the session prompt for the chosen riwaya (the owner's
 //   key; everyone else brings their own key and mints the same token in the browser, see client/src/live/token.ts).
+//   {listen: true}: the stop word's connection (stopword.ts); {ear: true}: the second ear's (ear.ts).
 // - /api/sessions: sessions kept in KV, saved while they run (one key each); the laptop copies them into sessions/ (scripts/pull_sessions.mjs).
 // - /api/audio: the owner's sessions' audio in R2, 15 s slices under the session's time (client/src/live/recorder.ts).
 // - /api/tafsir, /api/library: Ibn Juzay from the static files, open to everyone; everything else from the laptop's
@@ -11,7 +12,7 @@
 //   people he lets try it. Their sessions are saved with `guest: <name>`; they cannot read sessions or keep audio.
 // - The mushaf mode is the app at /mushaf (same origin: the same keys). Its first host, tarteel-warsh.benjelloun.dev
 //   (wrangler.mushaf.toml), only sends there.
-import { mintListenToken, mintToken } from '../client/src/live/token';
+import { mintEarToken, mintListenToken, mintToken } from '../client/src/live/token';
 
 interface Env {
   ASSETS: { fetch: (req: Request | string) => Promise<Response> };
@@ -48,10 +49,12 @@ function whoIs(req: Request, env: Env): { owner: true } | { guest: string } | nu
 }
 
 async function token(req: Request, env: Env): Promise<Response> {
-  const body = (await req.json().catch(() => ({}))) as { handle?: string; riwaya?: string; listen?: boolean; mode?: string };
+  const body = (await req.json().catch(() => ({}))) as { handle?: string; riwaya?: string; listen?: boolean; ear?: boolean; mode?: string };
   const mode = body.mode === 'mushaf' ? ('mushaf' as const) : undefined;
   try {
-    const t = body.listen ? await mintListenToken(env.GEMINI_API_KEY) : await mintToken(env.GEMINI_API_KEY, { riwaya: body.riwaya, handle: body.handle, model: env.LIVE_MODEL, mode });
+    const t = body.ear ? await mintEarToken(env.GEMINI_API_KEY)
+      : body.listen ? await mintListenToken(env.GEMINI_API_KEY)
+      : await mintToken(env.GEMINI_API_KEY, { riwaya: body.riwaya, handle: body.handle, model: env.LIVE_MODEL, mode });
     return json({ ok: true, token: t.token, model: t.model });
   } catch (e) {
     const msg = String((e as Error)?.message || e);

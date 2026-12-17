@@ -44,8 +44,9 @@ export interface RiwayaData {
   key: RiwayaKey;
   quran: CompactAyah[];
   surahs: SurahMeta[];
-  diffs: Record<string, [string, string][]>; // words read differently from Hafs, by "surah:ayah"
+  diffs: Record<string, [string, string, number?][]>; // words read differently from Hafs, by "surah:ayah" (and which word, where it is said twice)
   toHafs: Record<string, number>; // "surah:ayah" → Hafs global ayah id
+  athman: [number, number, number][]; // the hizb's eighths [surah, ayah, word] (scripts/build_athman.py); [] if not built
 }
 
 let current: RiwayaKey = DEFAULT_RIWAYA;
@@ -67,10 +68,12 @@ export function loadRiwaya(key: RiwayaKey): Promise<RiwayaData> {
     const p = Promise.all([
       get<CompactAyah[]>(key, 'quran.json'),
       get<SurahMeta[]>(key, 'surahs.json'),
-      get<Record<string, [string, string][]>>(key, 'diff.json', {}),
+      get<Record<string, [string, string, number?][]>>(key, 'diff.json', {}),
       get<Record<string, number>>(key, 'to_hafs.json', {}),
-    ]).then(([quran, surahs, diffs, toHafs]) => {
-      const d = { key, quran, surahs, diffs, toHafs };
+      // only Warsh has it yet: a missing file is the app's index.html (SPA fallback), not JSON
+      get<[number, number, number][]>(key, 'athman.json', []).then((x) => (Array.isArray(x) ? x : []), () => []),
+    ]).then(([quran, surahs, diffs, toHafs, athman]) => {
+      const d = { key, quran, surahs, diffs, toHafs, athman };
       loaded.set(key, d);
       return d;
     });
@@ -78,6 +81,11 @@ export function loadRiwaya(key: RiwayaKey): Promise<RiwayaData> {
     cache.set(key, p);
   }
   return cache.get(key)!;
+}
+
+/** The riwaya's ayat when they are loaded already (the Quran-only writing, written at each render). */
+export function loadedQuran(key: RiwayaKey): CompactAyah[] | undefined {
+  return loaded.get(key)?.quran;
 }
 
 /** Switch the riwaya used by the exam generator and lookups below. */

@@ -88,8 +88,13 @@ try {
     now += 6000;
     let r = await tool('open_mushaf', { surah: 16, ayah: 79 });
     check('6 s later, open_mushaf 16:79 unannounced: refused, the tracker stays at 24:40', /لم يُفتح/.test(r?.result ?? '') && t.current()?.s === 24 && events.some((e) => e.startsWith('slip 16:79 (6s after «أعِد» at 24:40)')), { r: String(r?.result).slice(0, 40), at: t.current()?.a, ev: events.filter((e) => e.startsWith('slip')) });
+    // (campaign 12-05, J3 F: `announced` is the model's word; with his last words the slip itself and no surah named,
+    // the place just refused stays refused. 11-26 23:30, 1118 s: Hud 11:86 opened so, the next session judged in Hud)
     r = await tool('open_mushaf', { surah: 16, ayah: 79, announced: true });
-    check('announced: opened', !/لم يُفتح/.test(r?.result ?? '') && t.current()?.s === 16, { at: `${t.current()?.s}:${t.current()?.a}` });
+    check('announced, but he named no place (his last words are the slip): still refused', /لم يُفتح/.test(r?.result ?? '') && t.current()?.s === 24 && events.some((e) => e.startsWith('slip 16:79 again')), { r: String(r?.result).slice(0, 40), at: `${t.current()?.s}:${t.current()?.a}` });
+    hear('أريد سورة النحل ');
+    r = await tool('open_mushaf', { surah: 16, ayah: 79, announced: true });
+    check('announced after «أريد سورة النحل»: opened', !/لم يُفتح/.test(r?.result ?? '') && t.current()?.s === 16, { at: `${t.current()?.s}:${t.current()?.a}` });
     s.tracker = t; t.setRange(rangeFrom(quran, 24, 40)); t.feed(words(24, 40).slice(0, 8).join(' ') + ' ');
     hear(words(24, 40).slice(8, 11).join(' ') + ' ', 'الطير مسخرات ');
     reply('أعِد.');

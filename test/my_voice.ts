@@ -4,16 +4,18 @@
 // from Gemini meanwhile, the orb's tap (stopMushaf) stops it. Drives onMic() with 100 ms frames.
 // Build: client/node_modules/.bin/esbuild test/my_voice.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/voice.mjs
 // Run:   node /tmp/hw/voice.mjs   (from the repo root; exit 1 on a failure)
+import { readFileSync } from 'node:fs';
 import { RecitationSession } from '../client/src/live/session';
+import { PositionTracker, rangeFrom } from '../client/src/live/reference';
 (globalThis as any).WebSocket = { OPEN: 1 };
 
-function session() {
+function session(mushaf: any = { key: 'warsh', quran: [], surahs: [], diffs: {} }) {
   const events: string[] = [], sent: any[] = [], labels: (string | null)[] = [], bufs: Float32Array[] = [];
   let ended: (() => void) | null = null;
   const ev: any = new Proxy({}, {
     get: (_t, k) => (k === 'onEvent' ? (e: string) => events.push(e) : k === 'onMushafAudio' ? (l: string | null) => labels.push(l) : () => {}),
   });
-  const s: any = new RecitationSession({ mushaf: { key: 'warsh', quran: [], surahs: [], diffs: {} } } as any, ev);
+  const s: any = new RecitationSession({ mushaf } as any, ev);
   s.ws = { readyState: 1, bufferedAmount: 0, close() {}, send: (x: string) => sent.push(JSON.parse(x)) };
   s.ready = true;
   s.lastActiveAt = Date.now();
@@ -119,6 +121,68 @@ await (async () => {
   s.judgedAudio = { from: s.tapePos - 16000 * 2, to: s.tapePos, recited: true };
   s.playMyVoice('test');
   check('after recitation: what was last judged (2.0 s)', Math.abs(bufs.at(-1).length / 16000 - 2) < 0.01, { s: bufs.at(-1).length / 16000 });
+  s.stopMyVoice();
+})();
+// 3. User 11-09: «شغّل صوتي … لم يكن ذلك من القراءة المطلوبة بل كلاماً عادياً»: after talk (no «أعد» before it) the
+// replay is the recitation last judged, not the talk; talk said at the end of a recited window is left out.
+await (async () => {
+  const quran: any[] = JSON.parse(readFileSync('client/public/riwayat/warsh/quran.json', 'utf8'));
+  const { s, bufs, labels, voice, pause, reply } = session({ key: 'warsh', quran, surahs: [], diffs: {} });
+  for (const f of ['startTurnAudio', 'extendReference', 'prefetchFath', 'play']) s[f] = () => {};
+  const t = new PositionTracker();
+  t.setRange(rangeFrom(quran, 67, 1));
+  t.matched = 6;
+  s.tracker = t;
+  const ayah = (a: number) => quran.find((x) => x.s === 67 && x.a === a).c;
+  const hear = (text: string) => { s.handle({ serverContent: { inputTranscription: { text: text + ' ' } } }); };
+  voice(0.3, 30); pause(5); hear(ayah(1)); s.finishYou(); reply(''); // 67:1 recited, accepted in silence
+  const recited = s.judgedAudio;
+  check('a recited window: judged as recitation', recited?.recited === true, recited);
+  voice(0.08, 15); pause(5); hear('هل كانت قراءتي صحيحة يا شيخ'); s.finishYou(); reply('نعم، صحيحة.');
+  check('talk after it: judged as talk', s.judgedAudio?.recited === false, s.judgedAudio);
+  const n0 = bufs.length;
+  voice(0.08, 8); pause(5); // the request, said
+  hear('شغل صوتي');
+  const b = bufs.at(-1)!;
+  check('«شغّل صوتي» after talk: the recitation (3.3 s, loud), not the talk', bufs.length === n0 + 1 && labels.at(-1) === 'ما قلتَ' &&
+    Math.abs(b.length - (recited.to - recited.from)) < 1 && rms(b, 8000, b.length - 8000) > 0.15, { n: bufs.length - n0, s: (b?.length / 16000).toFixed(2) });
+  s.stopMyVoice();
+  s.finishYou();
+  reply(''); // the request's own window: talk, nothing replaces the recitation
+  check('the request\'s own window is no recitation', s.judgedAudio?.recited === false && s.recitedAudio.to === recited.to, s.judgedAudio);
+  // 67:2 recited, then «هل أخطأت هنا؟» in the same window before the reply: the replay ends where the recitation's words came
+  voice(0.3, 20); pause(5); hear(ayah(2));
+  const at = s.tapePos;
+  voice(0.05, 15); pause(5); hear('هل أخطأت هنا يا شيخ'); s.finishYou(); reply('لا');
+  const j = s.judgedAudio;
+  check('recitation then talk in one window: judged recitation, ending before the talk', j?.recited === true && j.to === at && j.to < s.lastCutPos, j && { to: j.to, at, cut: s.lastCutPos });
+  s.judgedAudio = null;
+  s.recitedAudio = null;
+  s.redoAudio = null;
+  check('no recitation on the tape: nothing played', s.playMyVoice('test') === 0, '');
+})();
+// 4. Owner 12-07 01:08 08:24: «شغل ما قلت… أسمعني تلاوتي أو أي شيء من هذا القبيل، يعني ينبغي أن يفهمه، وليس كود هكذا».
+// Any wording of it plays his voice; a request for the recorded reciter, a verb alone, or «what did you say» does not.
+await (async () => {
+  const yes = ['شغل ما قلت', 'شغّل ما قلتُه', 'شغل لي ما قلت', 'شغّل لي ما قرأتُه', 'شغل الذي تلوته', 'سمّعني اللي قريت', 'أسمعني تلاوتي',
+    'أسمعني قراءتي من فضلك', 'شغّل لي صوتي', 'أسمعني كلامي', 'عاود لي ما قلت', 'شنو سمعت مني؟', 'ماذا سمعت؟', 'شغّل تسجيلي'];
+  const no = ['أسمعني', 'شغّل', 'اقرأ لي ما قرأت', 'قرا ليا اللي قريت', 'ماذا قلت', 'شغل سورة الملك', 'ما قلت لهم إلا ما أمرتني به'];
+  for (const [said, want] of [...yes.map((x) => [x, true] as const), ...no.map((x) => [x, false] as const)]) {
+    const { s, labels, voice, pause, reply } = session();
+    voice(0.3, 20); pause(5);
+    reply('أعِد.');
+    s.handle({ serverContent: { inputTranscription: { text: said + ' ' } } });
+    const played = labels.at(-1) === 'ما قلتَ';
+    check(`«${said}»: ${want ? 'his voice played' : 'not his voice'}`, played === want, labels);
+    s.stopMyVoice();
+  }
+  // his voice plays and the model, reading «شغّل ما قرأت» as a request for the reciter, calls play_recitation: not run
+  const { s, events, labels, voice, pause, reply, tool } = session();
+  voice(0.3, 20); pause(5);
+  reply('أعِد.');
+  s.handle({ serverContent: { inputTranscription: { text: 'شغل لي ما قرأته ' } } });
+  const r = await tool('play_recitation');
+  check('play_recitation while his own recording plays: not run, his voice goes on', labels.at(-1) === 'ما قلتَ' && s.myVoice && /صوته هو/.test(r?.result ?? '') && events.some((e) => /while his own recording plays/.test(e)), { r: String(r?.result).slice(0, 40) });
   s.stopMyVoice();
 })();
 console.log(fails ? `${fails} FAILED` : 'all passed');

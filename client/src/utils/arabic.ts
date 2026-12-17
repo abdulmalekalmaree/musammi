@@ -28,6 +28,8 @@ export function normalizeArabic(text: string): string {
   s = s.replace(/\u066E/g, 'ئ');
   // Unify alifs
   s = s.replace(/[إأآٱ]/g, 'ا');
+  // the Persian/Urdu letters the transcription sometimes writes («مؤمنین», «سعیر», 11-09 campaign; never in the mushaf data)
+  s = s.replace(/ی/g, 'ي').replace(/ک/g, 'ك').replace(/[ہھۃ]/g, 'ه');
   // Unify yaa / alif maqsoora
   s = s.replace(/[ىيۦے]/g, 'ي');
   // Unify taa marbuta to haa

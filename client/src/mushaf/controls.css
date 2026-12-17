@@ -1,0 +1,843 @@
+/* What rises over the page: the sheets (Sheet.tsx: the index, the settings, «ماذا أستطيع أن أقول؟», «المزيد») and the
+   ayah's menu (AyahMenu.tsx). The app's own ground and ink; no chrome of their own. And the page's tones. */
+
+/* ── a sheet from the bottom ───────────────────────── */
+dialog.msheet {
+  position: fixed;
+  inset: auto 0 0 0;
+  margin: 0 auto;
+  width: 100%;
+  max-width: 640px;
+  max-height: 88vh;
+  max-height: min(88dvh, calc(100dvh - 28px));
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--rule);
+  border-radius: 20px 20px 0 0;
+  background: var(--night);
+  color: var(--parchment);
+  font-family: var(--ui);
+  overflow: hidden;
+  box-shadow: 0 -18px 50px rgba(4, 6, 20, 0.5);
+  overscroll-behavior: contain;
+}
+
+dialog.msheet[open] {
+  display: flex;
+  flex-direction: column;
+  animation: sheet-up 0.22s ease-out;
+}
+
+dialog.msheet.tall {
+  height: 88vh;
+  height: 88dvh;
+}
+
+dialog.msheet::backdrop {
+  background: rgba(5, 8, 24, 0.55);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(28px);
+    opacity: 0;
+  }
+}
+
+.msheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 54px;
+  padding: 8px 18px 4px;
+  flex-shrink: 0;
+}
+
+.msheet-head h2 {
+  font-family: var(--kufi);
+  font-size: 1.2rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--parchment);
+}
+
+.msheet-head .link {
+  margin-top: 0;
+  min-height: 44px;
+  font-family: var(--ui);
+}
+
+.msheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 18px max(18px, env(safe-area-inset-bottom));
+}
+
+.msheet h3 {
+  font-family: var(--kufi);
+  font-size: 1rem;
+  font-weight: 500;
+  color: var(--ink);
+  margin-top: 10px;
+}
+
+/* ── «المزيد» ───────────────────────────────────────── */
+.mmore .mwhere {
+  color: var(--ink);
+}
+
+.mmore-help {
+  color: var(--parchment-dim);
+  font-size: 0.92rem;
+  line-height: 1.85;
+}
+
+.mmore-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.mmore-list > * {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 50px;
+  padding-inline: 4px;
+  border-bottom: 1px solid var(--rule);
+  color: var(--parchment);
+  text-align: start;
+  text-decoration: none;
+  font-size: 1rem;
+}
+
+.mmore-list > :last-child {
+  border-bottom: 0;
+}
+
+.mmore-list svg {
+  color: var(--ink);
+  flex-shrink: 0;
+}
+
+.mmore-list > :active {
+  background: var(--night-2);
+}
+
+.mmore-list .mend,
+.mmore-list .mend svg {
+  color: var(--miss);
+}
+
+/* ── the ayah's menu ───────────────────────────────── */
+dialog.amenu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(340px, calc(100vw - 16px));
+  padding: 10px 8px 8px;
+  border: 1px solid var(--rule);
+  border-top: 2px solid var(--ink);
+  border-radius: 6px 6px 16px 16px;
+  background: var(--night-3);
+  color: var(--parchment);
+  font-family: var(--ui);
+  overflow: visible;
+  box-shadow: 0 18px 44px rgba(4, 6, 20, 0.6);
+}
+
+dialog.amenu[open] {
+  animation: rise 0.16s ease-out;
+}
+
+dialog.amenu::backdrop {
+  background: transparent;
+}
+
+/* it points at the sign it belongs to */
+dialog.amenu::before {
+  content: '';
+  position: absolute;
+  left: var(--caret);
+  top: -14px;
+  margin-left: -7px;
+  border: 7px solid transparent;
+  border-bottom-color: var(--ink);
+}
+
+dialog.amenu.above::before {
+  top: auto;
+  bottom: -14px;
+  border-bottom-color: transparent;
+  border-top-color: var(--rule);
+}
+
+.amenu-head {
+  padding: 0 8px 8px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.amenu-head h2 {
+  font-family: var(--kufi);
+  font-size: 1.05rem;
+  font-weight: 500;
+  line-height: 1.6;
+  color: var(--ink);
+}
+
+.amenu-head p {
+  color: var(--faint);
+  font-size: 0.8rem;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+/* rows that end clean (AyahMenu gridCols: 5 + 5, 3 × 3, 4 + 4); a short last row is centred, never a lone cell at
+   the start of a row */
+.amenu-grid {
+  --cols: 4;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px;
+  padding-top: 6px;
+}
+
+.amenu-grid > button {
+  flex: 0 0 calc((100% - (var(--cols) - 1) * 2px) / var(--cols));
+  min-width: 44px;
+}
+
+/* five columns: a little wider, so each cell keeps ≥ 64 px for its label */
+dialog.amenu.wide {
+  width: min(380px, calc(100vw - 16px));
+}
+
+.amenu-grid button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 58px;
+  padding: 6px 2px;
+  border-radius: 12px;
+  color: var(--parchment-dim);
+  font-size: 0.76rem;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.amenu-grid svg {
+  color: var(--parchment);
+}
+
+.amenu-grid button:active {
+  background: var(--night-2);
+}
+
+.amenu-grid button.lit,
+.amenu-grid button.lit svg {
+  color: var(--ink);
+}
+
+.amenu-similar {
+  display: flex;
+  flex-direction: column;
+  max-height: 46vh;
+  overflow-y: auto;
+  padding: 4px 4px 0;
+}
+
+.amenu-similar > button:not(.link) {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 10px;
+  min-height: 48px;
+  padding: 4px;
+  border-bottom: 1px solid var(--rule);
+  text-align: start;
+}
+
+.amenu-sim-cue {
+  font-family: var(--quran);
+  font-size: 1.2rem;
+  line-height: 1.9;
+  color: var(--parchment);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.amenu-sim-where {
+  color: var(--faint);
+  font-size: 0.82rem;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.amenu-similar .link {
+  align-self: flex-start;
+  margin-top: 2px;
+  min-height: 44px;
+}
+
+.amenu-similar .faint {
+  padding: 10px 4px;
+}
+
+/* ── «ماذا أستطيع أن أقول؟» ─────────────────────────── */
+.cmds-lead,
+.cmds-about {
+  color: var(--parchment-dim);
+  font-size: 0.9rem;
+  line-height: 1.8;
+}
+
+.cmds-about {
+  color: var(--faint);
+  font-size: 0.85rem;
+}
+
+.cmds-group ul {
+  list-style: none;
+  margin-top: 4px;
+}
+
+.cmds-group li {
+  border-bottom: 1px solid var(--rule);
+}
+
+.cmds-group li:last-child {
+  border-bottom: 0;
+}
+
+.cmd {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas: 'say icon' 'hint icon';
+  align-items: center;
+  column-gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 6px 4px;
+  text-align: start;
+}
+
+.cmd:active {
+  background: var(--night-2);
+}
+
+.cmd-say {
+  grid-area: say;
+  color: var(--parchment);
+  font-size: 1.02rem;
+  line-height: 1.6;
+}
+
+.cmd-hint {
+  grid-area: hint;
+  color: var(--faint);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.cmd-icon {
+  grid-area: icon;
+  color: var(--ink);
+  opacity: 0.8;
+}
+
+.cmd-icon.flip {
+  transform: scaleX(-1); /* the paper plane flies with the writing: to the left */
+}
+
+.cmd-how {
+  padding: 2px 4px 10px;
+  color: var(--parchment-dim);
+  font-size: 0.9rem;
+}
+
+.cmd-how strong {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* ── the settings ──────────────────────────────────── */
+.settings fieldset {
+  border: 0;
+  min-width: 0;
+}
+
+.set-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-block: 8px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.set-row legend,
+.set-label {
+  color: var(--parchment);
+  font-size: 0.98rem;
+  padding-bottom: 6px;
+}
+
+.set-about {
+  color: var(--faint);
+  font-size: 0.84rem;
+  line-height: 1.75;
+}
+
+/* a few choices side by side */
+.seg {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.seg label {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  color: var(--parchment-dim);
+  font-size: 0.95rem;
+  cursor: pointer;
+  border-inline-start: 1px solid var(--rule);
+}
+
+.seg label:first-child {
+  border-inline-start: 0;
+}
+
+.seg label.on {
+  background: var(--ink-soft);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.seg input,
+.set-list input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+
+.seg label:focus-within,
+.set-list label:focus-within {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+  border-radius: 10px;
+}
+
+/* the reciters: the one chosen carries the ink dot */
+.set-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.set-list label {
+  position: relative;
+  display: grid;
+  grid-template-columns: 14px 1fr auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 46px;
+  color: var(--parchment-dim);
+  cursor: pointer;
+}
+
+.set-list label::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid var(--faint);
+  justify-self: center;
+}
+
+.set-list label.on {
+  color: var(--parchment);
+}
+
+.set-list label.on::before {
+  border-color: var(--ink);
+  background: var(--ink);
+  box-shadow: 0 0 10px var(--ink);
+}
+
+.set-list small {
+  color: var(--faint);
+  font-size: 0.78rem;
+}
+
+.set-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  color: var(--parchment);
+  font-size: 0.98rem;
+  text-align: start;
+}
+
+.set-switch .knob {
+  position: relative;
+  flex-shrink: 0;
+  width: 46px;
+  height: 26px;
+  border-radius: 13px;
+  border: 1px solid var(--rule);
+  background: var(--night-2);
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.set-switch .knob::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  inset-inline-start: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--faint);
+  transition: inset-inline-start 0.2s ease, background-color 0.2s ease;
+}
+
+.set-switch[aria-checked='true'] .knob {
+  border-color: var(--ink);
+  background: var(--ink-soft);
+}
+
+.set-switch[aria-checked='true'] .knob::after {
+  inset-inline-start: 23px;
+  background: var(--ink);
+}
+
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.stepper button {
+  width: 48px;
+  min-height: 44px;
+  color: var(--ink);
+  font-size: 1.2rem;
+}
+
+.stepper button:disabled {
+  opacity: 0.3;
+}
+
+.stepper output {
+  min-width: 3em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── the index ─────────────────────────────────────── */
+.mindex-sheet .msheet-body {
+  overflow: hidden;
+  padding-bottom: 0;
+}
+
+.mgoto {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.mgoto label {
+  color: var(--parchment-dim);
+  font-size: 0.92rem;
+}
+
+.mgoto input {
+  min-width: 0;
+  min-height: 44px;
+  border-radius: 12px;
+  border: 1px solid var(--rule);
+  background: var(--night-2);
+  color: var(--parchment);
+  font: inherit;
+  font-size: 1rem; /* 16 px: a phone does not zoom into the field */
+  padding-inline: 12px;
+}
+
+.mgoto input::placeholder {
+  color: var(--faint);
+}
+
+.mgoto input[aria-invalid='true'] {
+  border-color: var(--miss);
+}
+
+.mgoto-go {
+  min-height: 44px;
+  padding-inline: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--ink);
+  color: var(--ink);
+}
+
+.mgoto-go:disabled {
+  border-color: var(--rule);
+  color: var(--faint);
+}
+
+.mgoto-miss {
+  color: var(--miss);
+  font-size: 0.85rem;
+  flex-shrink: 0;
+}
+
+.mtabs {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.mtabs button {
+  min-height: 44px;
+  color: var(--faint);
+  font-size: 0.95rem;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+
+.mtabs button.on {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
+  font-weight: 700;
+}
+
+.mindex {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: max(18px, env(safe-area-inset-bottom));
+}
+
+.mindex-row {
+  display: grid;
+  grid-template-columns: 2.4em 1fr auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 50px;
+  padding-inline: 6px;
+  border-bottom: 1px solid var(--rule);
+  text-align: start;
+  flex-shrink: 0;
+}
+
+.mindex-row:active,
+.mpart button:active {
+  background: var(--night-2);
+}
+
+.mindex-no,
+.mindex-page {
+  color: var(--faint);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.mindex-name {
+  font-family: var(--quran);
+  font-size: 1.3rem;
+  color: var(--parchment);
+}
+
+/* the surah the page is in */
+.mindex-row.here .mindex-name,
+.mindex-row.here .mindex-no {
+  color: var(--ink);
+}
+
+.mpart {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 54px;
+  border-bottom: 1px solid var(--rule);
+  flex-shrink: 0;
+}
+
+.mpart-juz {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 54px;
+  padding-inline: 6px;
+  text-align: start;
+  line-height: 1.5;
+}
+
+.mpart-juz .mindex-name {
+  font-family: var(--ui);
+  font-size: 1.02rem;
+}
+
+.mpart-hizb {
+  min-height: 40px;
+  min-width: 5.4em;
+  padding-inline: 10px;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  color: var(--parchment-dim);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.mark {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  border-bottom: 1px solid var(--rule);
+  flex-shrink: 0;
+}
+
+.mark-row {
+  grid-template-columns: 1fr auto;
+}
+
+.mark .mark-row {
+  border-bottom: 0;
+}
+
+.mark-row.last .mindex-name {
+  font-family: var(--ui);
+  font-size: 0.98rem;
+  color: var(--ink);
+}
+
+.mark-text {
+  font-family: var(--quran);
+  font-size: 1.2rem;
+  line-height: 2;
+  color: var(--parchment);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mark-del {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--faint);
+}
+
+.mark-none {
+  padding: 18px 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.msheet[open],
+  dialog.amenu[open] {
+    animation: none;
+  }
+
+  .set-switch .knob,
+  .set-switch .knob::after {
+    transition: none;
+  }
+}
+
+/* ── the page's tones (settings «لون الصفحة»; set on the root while the page is the screen) ──
+   night is the app's own. paper: a page for daylight, the mushaf card's cream and its dark ink. black: for a dark
+   room, and a screen that lights only what is written. */
+:root[data-tone='paper'] {
+  --night: #efe3c6;
+  --night-2: #e6d9b8;
+  --night-3: #f7eed8;
+  --rule: #d2c29b;
+  --parchment: #2a2140;
+  --parchment-dim: #5b5169;
+  --faint: #81788c;
+  --doubt: #66709a;
+  --miss: #b9443c;
+  --hafs-ink: #2f7d4f;
+  color-scheme: light;
+}
+
+:root[data-tone='paper'] body {
+  background: #e8dcbd;
+}
+
+/* the riwaya's saffron is ink for a night page: on paper it is darkened until it can be read */
+:root[data-tone='paper'] .mapp,
+:root[data-tone='paper'] dialog,
+:root[data-tone='paper'] .sheet {
+  --ink: #8a5a16;
+  --ink-soft: color-mix(in srgb, #8a5a16 15%, transparent);
+  --ink-glow: color-mix(in srgb, #8a5a16 32%, transparent);
+}
+
+:root[data-tone='paper'] .w.fresh,
+:root[data-tone='paper'] .is-hidden .w.fresh {
+  color: #2c8a4b;
+}
+
+:root[data-tone='paper'] .msaid,
+:root[data-tone='paper'] .mtoast,
+:root[data-tone='paper'] .mhint,
+:root[data-tone='paper'] dialog.amenu {
+  box-shadow: 0 10px 28px rgba(70, 48, 12, 0.22);
+}
+
+:root[data-tone='paper'] dialog.msheet {
+  box-shadow: 0 -14px 40px rgba(70, 48, 12, 0.2);
+}
+
+:root[data-tone='paper'] dialog.msheet::backdrop {
+  background: rgba(60, 44, 20, 0.35);
+}
+
+:root[data-tone='black'] {
+  --night: #000;
+  --night-2: #0c0e17;
+  --night-3: #141826;
+  --rule: #23283b;
+  --parchment: #d8ceb8;
+  --parchment-dim: #9d9686;
+  --faint: #6c6e83;
+}
+
+:root[data-tone='black'] body {
+  background: #000;
+}

@@ -16,6 +16,7 @@
   --ink-glow: color-mix(in srgb, var(--ink) 35%, transparent);
   --doubt: #8f9ac2; /* a word not followed: a cool grey-blue, unlike any riwaya's ink */
   --miss: #e0675f; /* the «أعد» (the mushaf page's miss colour) */
+  --hafs-ink: #8fc9a3; /* Hafs's ink (riwayat.ts): letters read the Hafs way in a session of another riwaya */
   --ui: 'Tajawal', 'Cairo', 'Noto Sans Arabic', system-ui, sans-serif;
   --kufi: 'Reem Kufi', 'Tajawal', sans-serif;
   --quran: 'Mushaf-warsh', 'Amiri', serif;
@@ -53,6 +54,18 @@ button {
   background: none;
   border: 0;
   cursor: pointer;
+}
+
+/* the app's own buttons and headers are not text to select (owner 2026-12-07 00:40, 21:41: «وهذه التحديد لا أدري أصلا
+   لماذا هي موجودة»): a long press on them selected their words. What he recited and the teacher's words stay
+   selectable, to copy. */
+button,
+.top,
+.mtop,
+.mbar,
+.msheet-head {
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 :focus-visible {
@@ -319,6 +332,19 @@ button {
   animation: turn 1.1s linear infinite;
 }
 
+/* the connection is lost and not back yet: the teacher does not hear him (the turning ring and the line in the miss colour) */
+.orb.busy.lost .halo {
+  border-top-color: var(--miss);
+}
+
+.orb.lost .dot {
+  opacity: 0.35;
+}
+
+.status.lost {
+  color: var(--miss);
+}
+
 @keyframes breathe {
   50% {
     transform: scale(1.12);
@@ -360,16 +386,65 @@ button {
   line-height: 2.05;
 }
 
-/* the words still coming, and a stretch read right, in the mushaf's own words */
+/* the words still coming, and a stretch read right, in the mushaf's own words (class mtext, not mushaf: .mushaf is the page's flex scroller, mushaf.css, and scrambled the Quran-only writing letter by letter from 11-28 to 12-05) */
 .line.you .bright,
-.line.you.mushaf {
+.line.you.mtext {
   color: var(--parchment);
+}
+
+/* the Quran-only writing: a new place he moved to, below the passage before it (owner 2026-12-07 00:34) */
+.line.you.flow.moved {
+  border-top: 1px solid var(--rule);
+  padding-top: 10px;
 }
 
 /* a word of the mushaf his stretch reached but was not followed at: a doubt, not a verdict */
 .line.you .dim {
   color: var(--doubt);
   opacity: 0.75;
+}
+
+/* the letter or two of a word he read the Hafs way (a robust farsh), in Hafs's own ink; his repeat rewrites it */
+.line.you .riwaya-diff {
+  color: var(--hafs-ink);
+}
+
+/* the ayah's number: a tap opens the ayah's menu (owner's lean 2026-12-16, d-ayah-menu). The same look as before; the
+   target reaches past the digits (a ring of 8 px) without moving the line */
+.line.you .ayah-num {
+  position: relative;
+  padding: 0 4px;
+  margin: 0 -4px;
+  line-height: inherit;
+  border-radius: 8px;
+  vertical-align: baseline;
+}
+.line.you .ayah-num::after {
+  content: '';
+  position: absolute;
+  inset: -8px -6px;
+}
+.line.you .ayah-num:active {
+  background: var(--night-2);
+}
+
+/* a word from the talk screen's ayah menu (a bookmark set, why a recording does not play) */
+.talk-toast {
+  position: fixed;
+  inset-inline: 12px;
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  z-index: 5;
+  margin-inline: auto;
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  padding: 6px 16px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--night-3) 94%, transparent);
+  border: 1px solid var(--rule);
+  color: var(--parchment);
+  font-family: var(--ui);
+  font-size: 0.92rem;
+  text-align: center;
 }
 
 .line.you.live::after {
@@ -429,6 +504,14 @@ button {
   border-top: 4px solid var(--ink);
 }
 
+/* on the conversation screen the card keeps to half the stage and scrolls: a long ayah (2:255) ran under the bottom
+   bar, its words over «إنهاء» and the size buttons, and the writing below it had no room at all */
+.stage > .card {
+  flex-shrink: 0;
+  max-height: 50%;
+  overflow-y: auto;
+}
+
 .card-title {
   font-size: 0.85rem;
   color: #6e6280;
@@ -466,6 +549,22 @@ button {
   padding: 6px 10px;
 }
 
+/* «ماذا أستطيع أن أقول؟» and the guide, side by side under the hints */
+.hint-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 14px;
+}
+
+.hint-links .link {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  margin-top: 4px;
+  text-decoration: none;
+}
+
 .bottom {
   display: flex;
   justify-content: center;
@@ -485,6 +584,49 @@ button {
 }
 .small:disabled {
   opacity: 0.35;
+}
+/* One row that never wraps or spills: «إخفاء الكتابة» broke onto two lines, or on one line pushed «أ−» off a 393 px
+   screen (12-05 02:43 and 03:31 recordings). The small buttons keep their width, «إنهاء» gives way. */
+.bottom .small {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 0 min(11px, 2.4vw);
+  /* the phone's large font (24 px base) spilled the row at 360 and 393 px (Codex 12-05): the bar's words follow the
+     screen's width, not the font setting, past their usual size */
+  font-size: min(0.95rem, 3.6vw);
+  min-width: min(38px, 10vw);
+}
+.bottom {
+  gap: min(6px, 1.5vw);
+  flex-wrap: nowrap;
+}
+.bottom .end {
+  flex: 1 1 auto;
+  white-space: nowrap;
+  font-size: min(1rem, 3.9vw);
+  min-width: 4.2em;
+  max-width: 140px;
+  padding: 0 min(10px, 2.4vw);
+}
+/* a toggle as wide as its longer label (App.tsx twoWay): a tap no longer moves «أ+» and squeezes «إنهاء» */
+.two-way {
+  display: inline-grid;
+}
+.two-way > span {
+  grid-area: 1 / 1;
+}
+.two-way > [aria-hidden='true'] {
+  visibility: hidden;
+}
+/* on a narrow phone (360 px) the four small buttons at their widest left «إنهاء» 35 px: they draw closer instead */
+@media (max-width: 400px) {
+  .bottom {
+    gap: 4px;
+  }
+  .bottom .small {
+    padding: 0 8px;
+    font-size: 0.9rem;
+  }
 }
 
 .end {
@@ -620,4 +762,9 @@ button {
   padding-bottom: max(32px, env(safe-area-inset-bottom));
   color: #2a2a2a;
   font-size: 0.9rem;
+}
+
+/* …and says, dimly, when the teacher no longer hears him (no fath would come) */
+.veil.lost {
+  color: #7a3a35;
 }

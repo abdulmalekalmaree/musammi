@@ -1,0 +1,30 @@
+ibn_juzay: 5093 ayat, 2302 pages, 2302 to fetch
+0 / 2302
+100 / 2302
+200 / 2302
+300 / 2302
+400 / 2302
+500 / 2302
+600 / 2302
+700 / 2302
+800 / 2302
+900 / 2302
+1000 / 2302
+1100 / 2302
+1200 / 2302
+1300 / 2302
+1400 / 2302
+1500 / 2302
+1600 / 2302
+1700 / 2302
+1800 / 2302
+1900 / 2302
+2000 / 2302
+2100 / 2302
+2200 / 2302
+2300 / 2302
+Traceback (most recent call last):
+  File "/home/k/projects/hifz-warsh/scripts/export_tafsir.py", line 29, in <module>
+    hafs = json.load(open(os.path.join(BASE, 'data', 'riwayat', 'hafs', 'data.json')))
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/home/k/projects/hifz-warsh/scripts/../data/hafsData_v18.json'

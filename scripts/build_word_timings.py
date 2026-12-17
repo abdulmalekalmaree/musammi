@@ -12,7 +12,8 @@ free time before each word], "j": [the first word of each jumla]}.
   w[0] = the ayah start (middle of the pause before it); a word the aligner has no time for is null in w and g.
 - g[k] = start of word k − end of word k−1 as aligned (0 for the first word): how far before the onset a clip may
   start without reaching into the previous word.
-- j = the jumlas, the unit playback starts at: word 0 (an ayah start always begins one), then every word before which
+- j = the jumlas, the unit playback starts at: word 0 (an ayah start begins one here; a mark may take the 0 out where
+  the reciter joins the ayah to the one before: scripts/timings/overrides.py, stopfix.py), then every word before which
   the reciter stops to breathe: a quiet run of ≥ 300 ms in the audio before the word, or ≥ 200 ms after a printed
   waqf mark (al-Kouchi, al-Baqara: real breaths are mostly ≥ 600 ms; 100–200 ms quiet runs are everywhere inside a
   jumla; at a waqf mark he either stops or joins, < 200 ms). A waqf mark he reads through starts no jumla.

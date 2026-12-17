@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>توقيت الكلمات</title>
+<style>
+  :root { --bg:#fbfaf6; --ink:#1d2a26; --soft:#6b7672; --line:#d9d5c8; --go:#1f6f5c; --warn:#a4521c; --sel:#fff1c9; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141a18; --ink:#e8e6dc; --soft:#98a39e; --line:#34403b; --go:#58b89f; --warn:#e09a5c; --sel:#4a3f17; } }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.6 system-ui, sans-serif; }
+  main { max-width:980px; margin:0 auto; padding:16px; }
+  header { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  select, input, button { font:inherit; color:inherit; background:transparent; border:1px solid var(--line); border-radius:8px; padding:6px 10px; }
+  button { cursor:pointer; } button.go { border-color:var(--go); color:var(--go); } button:disabled { opacity:.4; }
+  #list { display:flex; gap:6px; flex-wrap:wrap; max-height:120px; overflow:auto; margin:12px 0; }
+  #list button { padding:2px 8px; font-size:14px; direction:ltr; } #list button.ok { opacity:.45; text-decoration:line-through; }
+  #why { color:var(--warn); font-size:14px; direction:ltr; text-align:left; white-space:pre-wrap; }
+  #words { display:flex; flex-wrap:wrap; gap:8px; margin:16px 0; font-size:26px; font-family:"KFGQPC Warsh", "Amiri Quran", "Scheherazade New", serif; }
+  .w { border:1px solid var(--line); border-radius:10px; padding:4px 10px; cursor:pointer; position:relative; text-align:center; }
+  .w small { display:block; font:12px system-ui; color:var(--soft); direction:ltr; }
+  .w.j { border-inline-start:4px solid var(--go); } .w.sel { background:var(--sel); } .w.now { outline:2px solid var(--go); } .w.null small { color:var(--warn); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:8px 0; }
+  .hint { color:var(--soft); font-size:14px; }
+  #state { direction:ltr; font:13px ui-monospace, monospace; color:var(--soft); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <select id="reciter"></select>
+    <input id="goto" placeholder="2:255" size="7" dir="ltr">
+    <button id="open">افتح</button>
+    <button id="prev">الآية السابقة</button><button id="next">الآية التالية</button>
+    <span class="hint" id="count"></span>
+  </header>
+  <div id="list"></div>
+  <h2 id="title" dir="ltr" style="text-align:right"></h2>
+  <div id="why"></div>
+  <div id="words"></div>
+  <div class="row">
+    <button class="go" id="pAyah">▶ الآية</button>
+    <button class="go" id="pJumla">▶ جملة الكلمة</button>
+    <button class="go" id="pFrom">▶ من الكلمة</button>
+    <button class="go" id="pTo">▶ إلى الكلمة</button>
+    <button class="go" id="pWord">▶ الكلمة وحدها</button>
+    <button id="stop">■</button>
+  </div>
+  <div class="row">
+    <span>بداية المحدَّد:</span>
+    <button data-d="-200">−200</button><button data-d="-50">−50</button><button data-d="-10">−10</button>
+    <button data-d="10">+10</button><button data-d="50">+50</button><button data-d="200">+200</button>
+    <button id="mark">⏺ هنا (أثناء التشغيل)</button>
+    <button id="jumla">بداية جملة: نعم/لا</button>
+  </div>
+  <div class="row">
+    <button class="go" id="ok">صحيحة كما هي ✓</button>
+    <button class="go" id="save">احفظ التصحيح واقبلها ✓</button>
+    <button id="unmark">امحُ تصحيحات هذه الآية</button>
+    <span id="state"></span>
+  </div>
+  <p class="hint">اختر كلمة ثم استمع. «بداية الآية» هي الكلمة الأولى، و«نهاية الآية» الخانة الأخيرة. الخط الأخضر: بداية جملة (وقف حقيقي للقارئ).
+  القطع كما في التطبيق: من بداية الكلمة ناقص ٣٠ إلى ١٠٠ ملّي ثانية، إلى بداية الكلمة التالية أو نهاية الآية. المفاتيح: مسافة = تشغيل/إيقاف، ← → الكلمة، m = ⏺.</p>
+  <audio id="a" preload="auto"></audio>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const audio = $('a');
+let R = '', L = null, A = null, E = null, sel = 0, stopAt = Infinity, raf = 0;
+const api = async (path, body) => (await fetch(path, body ? { method: 'POST', body: JSON.stringify(body) } : undefined)).json();
+const lead = (k) => (k === 0 ? 0 : Math.max(30, Math.min(100, E.g[k] ?? 0)));
+const onset = (k) => E.w[k] - lead(k);                       // as client/src/live/audio.ts wordsSpan
+const nextTimed = (k) => { for (let m = k; m < E.w.length; m++) if (E.w[m] != null) return m; return -1; };
+const endAfter = (k) => { const m = nextTimed(k + 1); return m < 0 ? E.e : onset(m); };
+const jumlaOf = (k) => ({ first: Math.max(0, ...E.j.filter((m) => m <= k)), next: E.j.find((m) => m > k) ?? E.w.length });
+
+function play(from, to) {
+  cancelAnimationFrame(raf);
+  if (audio.dataset.url !== A.url) { audio.src = A.url; audio.dataset.url = A.url; }
+  stopAt = to / 1000;
+  const start = () => { audio.currentTime = from / 1000; audio.play(); tick(); };
+  audio.readyState >= 1 ? start() : audio.addEventListener('loadedmetadata', start, { once: true });
+}
+function tick() {
+  const t = audio.currentTime * 1000;
+  if (audio.currentTime >= stopAt) { audio.pause(); return draw(); }
+  let k = -1; E.w.forEach((w, i) => w != null && w <= t && (k = i));
+  document.querySelectorAll('.w').forEach((el, i) => el.classList.toggle('now', i === k && t < E.e));
+  $('state').textContent = (t / 1000).toFixed(2) + ' s';
+  if (!audio.paused) raf = requestAnimationFrame(tick);
+}
+function draw() {
+  $('title').textContent = `${L.name} · ${A.k}` + (A.published ? '' : ' · (منشورة بلا توقيت كلمات)') + (A.ok ? ' · ✓' : '');
+  $('why').textContent = [...A.why, A.joined && 'joined: ' + A.joined, ...A.errors].filter(Boolean).join('\n');
+  const box = $('words'); box.textContent = '';
+  [...A.words, '⏹'].forEach((w, k) => {
+    const el = document.createElement('div');
+    const end = k === A.words.length, t = end ? E.e : E.w[k];
+    el.className = 'w' + (!end && E.j.includes(k) ? ' j' : '') + (k === sel ? ' sel' : '') + (t == null ? ' null' : '');
+    el.append(w, Object.assign(document.createElement('small'), { textContent: t == null ? '—' : (t / 1000).toFixed(2) }));
+    el.onclick = () => { sel = k; draw(); };
+    box.append(el);
+  });
+}
+async function openAyah(k) {
+  const r = await api(`/api/ayah?r=${R}&k=${k}`);
+  if (r.error) return ($('state').textContent = r.error);
+  A = r; E = JSON.parse(JSON.stringify(r.entry)); sel = 0; audio.pause(); draw();
+  $('goto').value = k;
+}
+async function loadList() {
+  L = await api('/api/list?r=' + R);
+  const left = L.ayat.filter((x) => !x.ok).length;
+  $('count').textContent = `للاستماع: ${left} من ${L.ayat.length}` + (L.stats.ayat ? ` · الآيات ${L.stats.ayat}` : '');
+  const box = $('list'); box.textContent = '';
+  for (const x of L.ayat) {
+    const b = Object.assign(document.createElement('button'), { textContent: x.k, title: x.why.join('\n'), className: x.ok ? 'ok' : '' });
+    b.onclick = () => openAyah(x.k); box.append(b);
+  }
+}
+function changes() {                                           // the marks that turn the shown entry into the edited one
+  const [s, a] = A.k.split(':').map(Number), m = [], B = A.entry;
+  E.w.forEach((w, k) => { if (w !== B.w[k]) m.push(k ? { s, a, word: k, start: w } : { s, a, start: w }); });
+  if (E.e !== B.e) m.push({ s, a, end: E.e });
+  for (let k = 1; k < E.w.length; k++) if (E.j.includes(k) !== B.j.includes(k)) m.push({ s, a, word: k, jumla: E.j.includes(k) });
+  return m;
+}
+async function save(withChanges) {
+  const [s, a] = A.k.split(':').map(Number);
+  if (E.w.some((w) => w == null)) return ($('state').textContent = 'كلمة بلا توقيت: حدّد بدايتها أولاً');
+  const marks = [...(withChanges ? changes() : []), { s, a, ok: true }];
+  const r = await api('/api/save', { r: R, marks });
+  $('state').textContent = r.errors?.length ? r.errors.join(' | ') : `حُفظ (${marks.length})`;
+  await loadList(); await openAyah(A.k);
+}
+$('pAyah').onclick = () => play(E.w[0], E.e);
+$('pJumla').onclick = () => { const j = jumlaOf(Math.min(sel, E.w.length - 1)); play(onset(j.first), j.next < E.w.length ? onset(j.next) : E.e); };
+$('pFrom').onclick = () => sel < E.w.length && E.w[sel] != null && play(onset(sel), E.e);
+$('pTo').onclick = () => { const k = Math.min(sel, E.w.length - 1); play(onset(jumlaOf(k).first), endAfter(k)); };
+$('pWord').onclick = () => sel < E.w.length && E.w[sel] != null && play(onset(sel), endAfter(sel));
+$('stop').onclick = () => audio.pause();
+document.querySelectorAll('[data-d]').forEach((b) => (b.onclick = () => nudge(Number(b.dataset.d))));
+function nudge(d) { if (sel === E.w.length) E.e += d; else if (E.w[sel] != null) E.w[sel] += d; draw(); }
+$('mark').onclick = () => { const t = Math.round(audio.currentTime * 1000); if (sel === E.w.length) E.e = t; else E.w[sel] = t; if (sel && sel < E.w.length && E.g[sel] == null) E.g[sel] = 0; draw(); };
+$('jumla').onclick = () => { if (!sel || sel >= E.w.length) return; E.j = E.j.includes(sel) ? E.j.filter((k) => k !== sel) : [...E.j, sel].sort((x, y) => x - y); draw(); };
+$('ok').onclick = () => save(false);
+$('save').onclick = () => save(true);
+$('unmark').onclick = async () => { await api('/api/unmark', { r: R, k: A.k }); await loadList(); await openAyah(A.k); };
+$('open').onclick = () => openAyah($('goto').value.trim());
+$('prev').onclick = () => A?.prev && openAyah(A.prev);
+$('next').onclick = () => A?.next && openAyah(A.next);
+$('reciter').onchange = async () => { R = $('reciter').value; await loadList(); const first = L.ayat.find((x) => !x.ok); if (first) openAyah(first.k); };
+document.onkeydown = (e) => {
+  if (e.target.tagName === 'INPUT' || !A) return;
+  if (e.key === ' ') { e.preventDefault(); audio.paused ? $('pJumla').onclick() : audio.pause(); }
+  if (e.key === 'ArrowLeft') { sel = Math.min(E.w.length, sel + 1); draw(); }
+  if (e.key === 'ArrowRight') { sel = Math.max(0, sel - 1); draw(); }
+  if (e.key === 'm') $('mark').onclick();
+};
+(async () => {
+  const rs = await api('/api/reciters');
+  for (const r of rs) $('reciter').append(Object.assign(document.createElement('option'), { value: r.slug, textContent: r.name }));
+  if (rs.length) { $('reciter').value = rs[0].slug; $('reciter').onchange(); }
+})();
+</script>
+</body>
+</html>

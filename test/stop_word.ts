@@ -76,6 +76,56 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
   await tick();
   check('closed: no other connection', FakeSocket.last === before);
 }
+// Said again because it did not stop (owner 12-08 12:15 «احسب احسب احسب… ثلاث مرات ولم يحسبها»; session 12-17-23:
+// «حسبك حسبك.» ×1.19 at 89 s, «حسبك» ×0.53 at 92 s, both refused, 39:28 played on).
+async function listener() {
+  let heard = 0;
+  const notes: string[] = [];
+  const l = new StopListener(async () => ({ token: 't', model: 'm' }), () => heard++, (w) => notes.push(w));
+  for (let i = 0; i < 80; i++) l.feed('r', 0.05); // the recording's level
+  await tick();
+  const ws = FakeSocket.last;
+  ws.onopen();
+  ws.say({ setupComplete: {} });
+  const final = (text: string, level: number) => {
+    l.feed('w', level);
+    ws.say({ serverContent: { inputTranscription: { text } } });
+  };
+  return { l, final, notes, heard: () => heard };
+}
+{
+  const x = await listener();
+  x.final('حسبك حسبك.', 0.05 * 1.19);
+  check('12-17-23 89 s: «حسبك حسبك.» ×1.19, the word alone twice: heard', x.heard() === 1, x.notes);
+  x.l.close();
+}
+{
+  const x = await listener();
+  x.final('حسبك', 0.05 * 1.19);
+  check('the word alone once, no louder: still refused', x.heard() === 0, x.notes);
+  x.final('حسبك', 0.05 * 0.53);
+  check('12-17-23 92 s: alone again ×0.53 within 10 s: heard', x.heard() === 1, x.notes);
+  x.l.close();
+}
+{
+  const x = await listener();
+  x.final('عليك البلاغ حسبك البلاغ', 0.05);
+  x.final('حسبك المبين', 0.05);
+  check('the word among the recitation\'s words, twice in a row: not heard', x.heard() === 0, x.notes);
+  x.final('حسبك. حسبك.', 0.05 * 0.5);
+  check('then the word alone twice: heard', x.heard() === 1, x.notes);
+  x.l.close();
+}
+{
+  const x = await listener();
+  x.final('حسبك', 0.05);
+  (x.l as any).refusedAt = Date.now() - 11_000;
+  x.final('حسبك', 0.05);
+  check('alone again after more than 10 s: refused (a new first)', x.heard() === 0, x.notes);
+  x.final('حسبُكَ', 0.05);
+  check('vowelled, at once after it: heard', x.heard() === 1, x.notes);
+  x.l.close();
+}
 {
   let heard = 0;
   const l = new StopListener(async () => ({ token: 't', model: 'm' }), () => heard++, () => {});

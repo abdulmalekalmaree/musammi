@@ -23,6 +23,13 @@ const cases: [string, string, string][] = [
   ['3:11 ءَالِ', 'ءَالِ', 'ال'],
   ['الصَّلَوٰةَ', 'الصَّلَوٰةَ', 'الصلاه'],
   ['هَٰذَا (as before)', 'هَٰذَا', 'هذا'],
+  // the rasm's «ؤا» at a word's end (26:5 Warsh, his 11-09 22:52 audio: «أنباء» not followed, a false «أعد»)
+  ['26:5 أَنۢبَٰٓؤُاْ', 'أَنۢبَٰٓؤُاْ', 'أنباء'],
+  ['5:31 جَزَٰٓؤُاْ', 'جَزَٰٓؤُاْ', 'جزاء'],
+  ['14:23 اَ۬لضُّعَفَٰٓؤُاْ', 'اَ۬لضُّعَفَٰٓؤُاْ', 'الضعفاء'],
+  ['10:4 يَبْدَؤُاْ', 'يَبْدَؤُاْ', 'يبدأ'],
+  ['14:11 نَبَؤُاْ', 'نَبَؤُاْ', 'نبأ'],
+  ['20:17 أَتَوَكَّؤُاْ (the mushaf\'s order: shadda, then fatha)', '\u0623\u064e\u062a\u064e\u0648\u064e\u0643\u0651\u064e\u0624\u064f\u0627\u0652', 'أتوكأ'],
 ];
 for (const [label, printed, said] of cases) {
   const v = spokenForm(printed);
@@ -35,7 +42,9 @@ check('ZWJ dropped (17:7 Doori)', normalizeArabic('ليس‍وا') === 'ليسو
 // every c is still normalizeArabic(t), in all 8 riwayat
 for (const k of ['warsh', 'qaloon', 'hafs', 'shouba', 'doori', 'soosi', 'bazzi', 'qumbul']) {
   const q: any[] = JSON.parse(readFileSync(`client/public/riwayat/${k}/quran.json`, 'utf8'));
-  const bad = q.filter((x) => normalizeArabic(x.t) !== x.c);
+  // (Warsh's «اللاتي», printed without its dagger alif: c has Hafs's letters «الاتي», scripts/riwayat_repairs.py)
+  const lati = (c: string) => (k === 'warsh' ? c.replace(/(^| )(و?)الاتي(?= |$)/g, '$1$2التي') : c);
+  const bad = q.filter((x) => normalizeArabic(x.t) !== lati(x.c));
   check(`${k}: c = normalizeArabic(t) in every ayah`, bad.length === 0, bad.slice(0, 2).map((x) => `${x.s}:${x.a}`));
   check(`${k}: no ۩ or ZWJ left in c`, !q.some((x) => /[۩‌‍ٮ]/.test(x.c)), '');
 }
@@ -46,6 +55,14 @@ for (const k of ['warsh', 'qaloon', 'hafs', 'shouba', 'doori', 'soosi', 'bazzi',
   t.setRange(rangeFrom(quran, 2, 47));
   const r: any = t.feed('واتقوا يوما لا تجزي نفس عن نفس شيئا ولا يقبل ');
   check('2:47 with «شيئا»: followed', t.matched >= 9, { matched: t.matched, r: JSON.stringify(r).slice(0, 120) });
+}
+// the tracker: 26:5 as Google writes it («أنباء», the rasm has «أنبؤا») is followed word by word, «أنباء» exact
+{
+  const quran: any[] = JSON.parse(readFileSync('client/public/riwayat/warsh/quran.json', 'utf8'));
+  const t = new PositionTracker();
+  t.setRange(rangeFrom(quran, 26, 5));
+  t.feed('فقد كذبوا فسيأتيهم أنباء ما كانوا به يستهزئون ');
+  check('26:5 with «أنباء»: every word followed, «أنباء» among the exact ones', t.matched === 8 && t.exact >= 7, { matched: t.matched, exact: t.exact });
 }
 // MPEG frame headers
 const hdr = (b1: number, b2: number) => new Uint8Array([0xff, b1, b2, 0x00]);
